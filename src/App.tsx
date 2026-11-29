@@ -29,6 +29,7 @@ import { SurvivalRadioPanel } from './components/SurvivalRadioPanel';
 import { GlobalMediaDashboard } from './components/GlobalMediaDashboard';
 import type { GlobalMediaSnapshot, MediaChannelId } from './engine/media/MediaTypes';
 import { FishingModal } from './components/FishingModal';
+import { EndingFinaleModal } from './components/EndingFinaleModal';
 import { ProloguePhase, PrologueSubtitle, StoryCompanion } from './types/prologue';
 import {
   FullGameSave,
@@ -310,6 +311,7 @@ export default function App() {
   const [isFishingOpen, setIsFishingOpen] = useState(false);
   const [isBlueprintModalOpen, setIsBlueprintModalOpen] = useState(false);
   const [isExtractionVictoryOpen, setIsExtractionVictoryOpen] = useState(false);
+  const [isEndingModalOpen, setIsEndingModalOpen] = useState(false);
   const [isCrouching, setIsCrouching] = useState(false);
   const [weaponMods, setWeaponMods] = useState<Record<string, WeaponModId[]>>({});
   const survivorNameRef = useRef('Survivor');
@@ -785,6 +787,7 @@ export default function App() {
           setMediaSnapshot(engineRef.current?.getGlobalMediaSnapshot() ?? null);
           setIsMediaDashboardOpen(true);
         },
+        onOpenEndingModal: () => setIsEndingModalOpen(true),
         onAurelionLocationChange: (loc: { level: string; roomName: string } | null) => setAurelionLocation(loc),
         onOpenNexusElevator: (elevatorId: NexusElevatorId) => {
           setNexusSnapshot(engineRef.current?.getNexusSnapshot() ?? null);
@@ -985,22 +988,33 @@ export default function App() {
     }
   };
 
+  const lastSyncedCoordsRef = useRef<[number, number, number]>([0, 0, 0]);
+
   // Sync player coordinates & base dashboard snapshot smoothly while playing
   useEffect(() => {
     if (gameState !== 'playing') return;
     const timer = setInterval(() => {
       const engine = engineRef.current;
       if (!engine || !engine.player) return;
-      setPlayerCoords([engine.player.position.x, engine.player.position.y, engine.player.position.z]);
+      if (isMapOpen || showMinimap || settings.showCoordinates) {
+        const px = engine.player.position.x;
+        const py = engine.player.position.y;
+        const pz = engine.player.position.z;
+        const [lx, ly, lz] = lastSyncedCoordsRef.current;
+        if (Math.abs(px - lx) >= 0.45 || Math.abs(py - ly) >= 0.45 || Math.abs(pz - lz) >= 0.45) {
+          lastSyncedCoordsRef.current = [px, py, pz];
+          setPlayerCoords([px, py, pz]);
+        }
+      }
       if (isBaseDashboardOpen) {
         setLiveBaseState(engine.getBaseState());
       }
       if (isMapOpen) {
         setMapTelemetryTick((t) => (t + 1) % 1_000_000);
       }
-    }, 300);
+    }, 350);
     return () => clearInterval(timer);
-  }, [gameState, isBaseDashboardOpen, isMapOpen]);
+  }, [gameState, isBaseDashboardOpen, isMapOpen, showMinimap, settings.showCoordinates]);
 
   // Quick-Consume (Medkits, Bandages, Food, Clean Water) from Hotbar or Inventory
   const handleQuickConsume = useCallback(
@@ -1215,6 +1229,7 @@ export default function App() {
     isFishingOpen ||
     isBlueprintModalOpen ||
     isExtractionVictoryOpen ||
+    isEndingModalOpen ||
     isGraphicsManagerOpen ||
     !!activeDialogue ||
     !!activeFriendModal ||
@@ -1606,7 +1621,7 @@ export default function App() {
         if (engine.tryOpenFriendInteraction(e.clientX, e.clientY)) return;
 
         // Check crossbow bolts
-        const hasBolts = inventory.some((s) => s && s.item.id === 'crossbow_bolts' && s.count > 0);
+        const hasBolts = inventoryRef.current.some((s) => s && s.item.id === 'crossbow_bolts' && s.count > 0);
         const consumeBolt = () => {
           let consumed = false;
           setInventory((prev) => {
@@ -1680,7 +1695,6 @@ export default function App() {
     activeDialogue,
     activeFriendModal,
     openChestStructure,
-    inventory,
     settings.mouseSensitivity,
     keybinds,
   ]);
@@ -2063,16 +2077,6 @@ export default function App() {
       {/* In-Game HUD & Modals */}
       {gameState === 'playing' && (
         <>
-          {/* Compact Estate Floor & Room Location Strip while inside THE AURELION */}
-          {aurelionLocation && !isPhotoMode && (
-            <div className="pointer-events-none fixed top-3 left-1/2 z-30 -translate-x-1/2 border border-amber-500/40 bg-neutral-950/90 px-4 py-1.5 rounded-lg shadow-lg text-center">
-              <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-amber-400">
-                THE AURELION · {aurelionLocation.level}
-              </div>
-              <div className="text-xs font-semibold text-neutral-100">{aurelionLocation.roomName}</div>
-            </div>
-          )}
-
           {/* Prologue Cinematic & Subtitle Overlay */}
           <CinematicOverlay
             phase={prologuePhase}
@@ -2081,6 +2085,7 @@ export default function App() {
             objective={prologueObjective}
             onSkipScene={() => {
               if (engineRef.current) {
+                engineRef.current.cinematicDirector?.stopScene();
                 engineRef.current.prologueManager.cinematicCam.endCinematic();
               }
             }}
@@ -2280,6 +2285,14 @@ export default function App() {
                   engineRef.current?.triggerRebirthNGPlus();
                   setIsExtractionVictoryOpen(false);
                 }}
+                locationBanner={
+                  aurelionLocation
+                    ? {
+                        title: `THE AURELION · ${aurelionLocation.level}`,
+                        subtitle: aurelionLocation.roomName,
+                      }
+                    : null
+                }
               />
 
               <SurvivalRadioPanel
@@ -2621,6 +2634,19 @@ export default function App() {
             currentDay={engineRef.current?.storylineManager.campaignDay ?? dayCount}
             prologuePhase={prologuePhase}
             onSelectEnding={(choice) => engineRef.current?.storylineManager.setEndingChoice(choice)}
+            onPlayDayScene={(day) => engineRef.current?.cinematicDirector?.playBestSceneForDay(day)}
+            onOpenEnding={() => setIsEndingModalOpen(true)}
+          />
+
+          {/* Day 20 Rebirth Ending & Directive Modal */}
+          <EndingFinaleModal
+            isOpen={isEndingModalOpen}
+            onClose={() => setIsEndingModalOpen(false)}
+            currentMissionNumber={engineRef.current?.storylineManager.currentMissionNumber ?? 1}
+            endingChoice={engineRef.current?.storylineManager.storyFlags?.endingChoice}
+            completedCount={engineRef.current?.storylineManager.completedMissionNumbers.length ?? 0}
+            onSelectEnding={(choice) => engineRef.current?.storylineManager.setEndingChoice(choice)}
+            onReplayFinaleScene={() => engineRef.current?.cinematicDirector?.playSceneForMission(200)}
           />
 
           {/* Character Progression Modal */}

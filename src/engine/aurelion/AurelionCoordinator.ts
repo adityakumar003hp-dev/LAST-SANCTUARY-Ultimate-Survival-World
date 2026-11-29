@@ -200,8 +200,10 @@ export class AurelionCoordinator {
     const t2 = this.systems.tier2StandardPowered;
     const rl = this.systems.roomLights;
     const syncLights = (lights: THREE.PointLight[], floorVisible: boolean, intensity: number) => {
+      const active = floorVisible && intensity > 0.01;
       for (let i = 0; i < lights.length; i++) {
-        lights[i].visible = floorVisible && intensity > 0.01;
+        lights[i].userData.__floorCulled = !active;
+        lights[i].visible = active;
         lights[i].intensity = intensity;
       }
     };

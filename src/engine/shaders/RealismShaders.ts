@@ -104,51 +104,72 @@ export function enhanceTerrainMaterialWithRealism(mat: THREE.MeshStandardMateria
 
         // Rain wetness absorption & organic puddle darkening on level ground
         float flatMask = smoothstep(0.86, 0.96, vRealWorldNorm.y) * smoothstep(-0.2, 0.35, vRealWorldPos.y);
-        float puddleNoise = rFbm(vRealWorldPos.xz * 0.16);
-        float puddleMask = smoothstep(0.56 - uWetness * 0.18, 0.70 - uWetness * 0.12, puddleNoise) * flatMask * uWetness;
-        diffuseColor.rgb *= mix(1.0, 0.62, uWetness * 0.85);
-        diffuseColor.rgb *= mix(1.0, 0.72, puddleMask);`
+        float puddleMask = 0.0;
+        if (uWetness > 0.01 && flatMask > 0.01) {
+          float puddleNoise = rFbm(vRealWorldPos.xz * 0.16);
+          puddleMask = smoothstep(0.56 - uWetness * 0.18, 0.70 - uWetness * 0.12, puddleNoise) * flatMask * uWetness;
+          diffuseColor.rgb *= mix(1.0, 0.62, uWetness * 0.85);
+          diffuseColor.rgb *= mix(1.0, 0.72, puddleMask);
+        }`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        float rFlat = smoothstep(0.86, 0.96, vRealWorldNorm.y) * smoothstep(-0.2, 0.35, vRealWorldPos.y);
-        float rPuddle = smoothstep(0.56 - uWetness * 0.18, 0.70 - uWetness * 0.12, rFbm(vRealWorldPos.xz * 0.16)) * rFlat * uWetness;
-        roughnessFactor = mix(roughnessFactor, 0.38, uWetness * 0.55);
-        roughnessFactor = mix(roughnessFactor, 0.05, rPuddle);`
+        if (uWetness > 0.01) {
+          roughnessFactor = mix(roughnessFactor, 0.38, uWetness * 0.55);
+          roughnessFactor = mix(roughnessFactor, 0.05, puddleMask);
+        }`
       );
   };
   return mat;
 }
 
+const SHARED_WATER_MATS = new Map<string, THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial>();
+
 /**
  * Photorealistic Gerstner Wave + Fresnel Sky Reflection + Sun Specular Glitter + Rain Ripple Water Material
+ * Pooled per color/mode to eliminate shader recompiles across streamed chunks.
  */
 export function createRealisticWaterMaterial(
   waterColorHex: number = 0x154d69,
-  isPool: boolean = false
-): THREE.MeshPhysicalMaterial {
+  isPool: boolean = false,
+  usePhysicalClearcoat: boolean = true
+): THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial {
+  const poolKey = `${waterColorHex}_${isPool ? 1 : 0}_${usePhysicalClearcoat ? 1 : 0}`;
+  const cached = SHARED_WATER_MATS.get(poolKey);
+  if (cached) return cached;
+
   const rippleNormal = getWaterRippleNormalMap();
   rippleNormal.wrapS = THREE.RepeatWrapping;
   rippleNormal.wrapT = THREE.RepeatWrapping;
+  if (!isPool && rippleNormal.repeat.x < 8) {
+    rippleNormal.repeat.set(16, 16);
+  }
 
-  const mat = new THREE.MeshPhysicalMaterial({
+  const commonParams: THREE.MeshStandardMaterialParameters = {
     color: waterColorHex,
     roughness: isPool ? 0.05 : 0.07,
     metalness: 0.08,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
-    ior: 1.333,
-    reflectivity: 0.94,
     envMapIntensity: 1.65,
     normalMap: rippleNormal,
     normalScale: new THREE.Vector2(isPool ? 0.45 : 1.05, isPool ? 0.45 : 1.05),
     transparent: true,
     opacity: isPool ? 0.82 : 0.88,
-  });
+  };
+
+  const mat = usePhysicalClearcoat
+    ? new THREE.MeshPhysicalMaterial({
+        ...commonParams,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        ior: 1.333,
+        reflectivity: 0.94,
+      })
+    : new THREE.MeshStandardMaterial(commonParams);
 
   const ampScale = isPool ? 0.16 : 1.0;
-  mat.customProgramCacheKey = () => (isPool ? 'realistic_pool_water_v2' : 'realistic_river_water_v2');
+  mat.customProgramCacheKey = () =>
+    `${isPool ? 'realistic_pool_water_v3' : 'realistic_river_water_v3'}_${usePhysicalClearcoat ? 'phys' : 'std'}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = RealismShaderGlobals.uTime;
     shader.uniforms.uWindStrength = RealismShaderGlobals.uWindStrength;
@@ -254,6 +275,8 @@ export function createRealisticWaterMaterial(
       );
   };
 
+  mat.userData.__sharedResource = true;
+  SHARED_WATER_MATS.set(poolKey, mat);
   return mat;
 }
 
@@ -414,88 +437,6 @@ export const CinematicPostShader = {
       col += grain * 0.008;
 
       gl_FragColor = vec4(sanitizeHdr(col), 1.0);
-    }
-  `,
-};
-
-/**
- * High-Speed Camera & Velocity Motion Blur Pass:
- * - Screen-space angular camera reprojection + peripheral forward-speed streak blur
- * - Preserves center crosshair sharpness while accelerating edge flow during sprinting, vehicles, and trains
- * - Uses Interleaved Gradient Noise jitter so 8 taps stay silky smooth with zero banding or ghosting
- * - Early-exits to a single tap when camera & player are stationary (0% idle GPU overhead)
- */
-export const MotionBlurPostShader = {
-  uniforms: {
-    tDiffuse: { value: null },
-    uVelocity: { value: new THREE.Vector2(0, 0) },
-    uRadialStrength: { value: 0.0 },
-    uIntensity: { value: 0.85 },
-    uTime: { value: 0.0 },
-  },
-  vertexShader: /* glsl */ `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform vec2 uVelocity;
-    uniform float uRadialStrength;
-    uniform float uIntensity;
-    uniform float uTime;
-    varying vec2 vUv;
-
-    vec3 sanitizeBlurHdr(vec3 c) {
-      float rx = (c.r >= 0.0 && c.r <= 64.0) ? c.r : 0.0;
-      float gx = (c.g >= 0.0 && c.g <= 64.0) ? c.g : 0.0;
-      float bx = (c.b >= 0.0 && c.b <= 64.0) ? c.b : 0.0;
-      return clamp(vec3(rx, gx, bx), vec3(0.0), vec3(12.0));
-    }
-
-    void main() {
-      vec2 uv = clamp(vUv, vec2(0.001), vec2(0.999));
-      vec2 toEdge = uv - vec2(0.5);
-      float distFromCenter = length(toEdge);
-
-      // Keep reticle/center crisp during forward sprints while panning blurs naturally across frame
-      float radialMask = smoothstep(0.08, 0.72, distFromCenter);
-      float rotMask = mix(0.68, 1.16, clamp(distFromCenter * 1.4, 0.0, 1.0));
-
-      vec2 vel = (uVelocity * rotMask + toEdge * (uRadialStrength * radialMask)) * uIntensity;
-      float velLen = length(vel);
-
-      if (velLen < 0.00035) {
-        gl_FragColor = vec4(sanitizeBlurHdr(texture2D(tDiffuse, uv).rgb), 1.0);
-        return;
-      }
-
-      float maxBlur = 0.036;
-      if (velLen > maxBlur) {
-        vel *= (maxBlur / velLen);
-      }
-
-      // Temporal Interleaved Gradient Noise breaks up discrete step banding
-      float framePhase = mod(uTime * 60.0, 29.0);
-      float ign = fract(
-        52.9829189 * fract(dot(gl_FragCoord.xy + vec2(framePhase * 7.13, framePhase * 5.71), vec2(0.06711056, 0.00583715)))
-      );
-      float jitter = ign - 0.5;
-
-      vec3 accum = vec3(0.0);
-      float totalWeight = 0.0;
-
-      for (int i = 0; i < 8; i++) {
-        float t = ((float(i) + 0.5 + jitter * 0.75) / 8.0) - 0.5;
-        vec2 sampleUv = clamp(uv + vel * t, vec2(0.001), vec2(0.999));
-        float w = 1.0 - abs(t) * 0.65;
-        accum += sanitizeBlurHdr(texture2D(tDiffuse, sampleUv).rgb) * w;
-        totalWeight += w;
-      }
-
-      gl_FragColor = vec4(accum / max(0.001, totalWeight), 1.0);
     }
   `,
 };

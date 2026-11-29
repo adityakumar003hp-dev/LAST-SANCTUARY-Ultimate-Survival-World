@@ -25,6 +25,7 @@ import {
   NEXUS_FLOORS,
   NEXUS_STAIRWELL,
   NexusElevatorId,
+  getNexusFloorForLocalY,
 } from './nexus/NexusConfig';
 
 export class PlayerController {
@@ -91,6 +92,20 @@ export class PlayerController {
   public aurelionElevatorsSnapshot?: Record<'main' | 'service' | 'private', { currentY: number; stops: readonly string[] }>;
   public nexusElevatorsSnapshot?: Record<NexusElevatorId, { currentY: number }>;
 
+  // Cached limb/viewmodel bone references (avoid per-frame scene-tree getObjectByName)
+  private boneLeftLeg?: THREE.Object3D;
+  private boneRightLeg?: THREE.Object3D;
+  private boneLeftShin?: THREE.Object3D;
+  private boneRightShin?: THREE.Object3D;
+  private boneLeftArm?: THREE.Object3D;
+  private boneRightArm?: THREE.Object3D;
+  private boneLeftForearm?: THREE.Object3D;
+  private boneRightForearm?: THREE.Object3D;
+  private boneTorso?: THREE.Object3D;
+  private boneHead?: THREE.Object3D;
+  private fpRightArmObj?: THREE.Object3D;
+  private fpLeftArmObj?: THREE.Object3D;
+
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, worldSeed: number = 42) {
     this.scene = scene;
     this.camera = camera;
@@ -99,6 +114,16 @@ export class PlayerController {
     // Build procedural survivor avatar
     this.avatarGroup = this.createPlayerAvatar();
     this.scene.add(this.avatarGroup);
+    this.boneLeftLeg = this.avatarGroup.getObjectByName('leftLeg');
+    this.boneRightLeg = this.avatarGroup.getObjectByName('rightLeg');
+    this.boneLeftShin = this.avatarGroup.getObjectByName('leftShin');
+    this.boneRightShin = this.avatarGroup.getObjectByName('rightShin');
+    this.boneLeftArm = this.avatarGroup.getObjectByName('leftArm');
+    this.boneRightArm = this.avatarGroup.getObjectByName('rightArm');
+    this.boneLeftForearm = this.avatarGroup.getObjectByName('leftForearm');
+    this.boneRightForearm = this.avatarGroup.getObjectByName('rightForearm');
+    this.boneTorso = this.avatarGroup.getObjectByName('torso');
+    this.boneHead = this.avatarGroup.getObjectByName('head');
 
     // Initial position flush with terrain
     const startY = getTerrainHeight(this.position.x, this.position.z, this.worldSeed);
@@ -107,7 +132,7 @@ export class PlayerController {
 
     // Held item group attached to right forearm so elbow flex tracks the weapon
     this.heldToolGroup = new THREE.Group();
-    const rightForearm = this.avatarGroup.getObjectByName('rightForearm') || this.avatarGroup.getObjectByName('rightArm');
+    const rightForearm = this.boneRightForearm || this.boneRightArm;
     if (rightForearm) {
       rightForearm.add(this.heldToolGroup);
       if (rightForearm.name === 'rightForearm') {
@@ -120,6 +145,8 @@ export class PlayerController {
     // First-person tactical viewmodel attached directly to camera
     this.fpHeldToolGroup = new THREE.Group();
     this.fpViewmodelGroup = this.createFirstPersonViewmodel();
+    this.fpRightArmObj = this.fpViewmodelGroup.getObjectByName('fpRightArm');
+    this.fpLeftArmObj = this.fpViewmodelGroup.getObjectByName('fpLeftArm');
     this.fpViewmodelGroup.visible = this.cameraView === 'first';
     this.camera.add(this.fpViewmodelGroup);
     if (!this.camera.parent) {
@@ -139,10 +166,19 @@ export class PlayerController {
     this.socialAction = action === 'Stop Dance' ? '' : action;
     this.socialActionTimer = action === 'Dance' ? 60 : action === 'Stop Dance' ? 0 : 1.8;
     if (action === 'Stop Dance') {
-      ['leftArm', 'rightArm', 'leftLeg', 'rightLeg', 'leftForearm', 'rightForearm', 'leftShin', 'rightShin'].forEach(name => {
-        const part = this.avatarGroup.getObjectByName(name);
-        if (part) part.rotation.set(0, 0, 0);
-      });
+      const limbs = [
+        this.boneLeftArm,
+        this.boneRightArm,
+        this.boneLeftLeg,
+        this.boneRightLeg,
+        this.boneLeftForearm,
+        this.boneRightForearm,
+        this.boneLeftShin,
+        this.boneRightShin,
+      ];
+      for (let i = 0; i < limbs.length; i++) {
+        limbs[i]?.rotation.set(0, 0, 0);
+      }
     }
   }
 
@@ -1191,16 +1227,16 @@ export class PlayerController {
 
     // Articulated multi-joint posture & limb animation (skip if house interaction controller is authoritatively animating limbs)
     if (!this.isHouseInteracting) {
-      const leftLeg = this.avatarGroup.getObjectByName('leftLeg');
-      const rightLeg = this.avatarGroup.getObjectByName('rightLeg');
-      const leftShin = this.avatarGroup.getObjectByName('leftShin');
-      const rightShin = this.avatarGroup.getObjectByName('rightShin');
-      const leftArm = this.avatarGroup.getObjectByName('leftArm');
-      const rightArm = this.avatarGroup.getObjectByName('rightArm');
-      const leftForearm = this.avatarGroup.getObjectByName('leftForearm');
-      const rightForearm = this.avatarGroup.getObjectByName('rightForearm');
-      const torso = this.avatarGroup.getObjectByName('torso');
-      const head = this.avatarGroup.getObjectByName('head');
+      const leftLeg = this.boneLeftLeg;
+      const rightLeg = this.boneRightLeg;
+      const leftShin = this.boneLeftShin;
+      const rightShin = this.boneRightShin;
+      const leftArm = this.boneLeftArm;
+      const rightArm = this.boneRightArm;
+      const leftForearm = this.boneLeftForearm;
+      const rightForearm = this.boneRightForearm;
+      const torso = this.boneTorso;
+      const head = this.boneHead;
 
       if (this.isSleeping) {
         this.avatarGroup.rotation.x = THREE.MathUtils.damp(this.avatarGroup.rotation.x, 0, 8, delta);
@@ -1307,10 +1343,10 @@ export class PlayerController {
     // Player-side social animation is timed with the selected friend gesture.
     if (!this.isHouseInteracting && this.socialActionTimer > 0 && this.socialAction) {
       this.socialActionTimer = Math.max(0, this.socialActionTimer - delta);
-      const leftArm = this.avatarGroup.getObjectByName('leftArm');
-      const rightArm = this.avatarGroup.getObjectByName('rightArm');
-      const leftLeg = this.avatarGroup.getObjectByName('leftLeg');
-      const rightLeg = this.avatarGroup.getObjectByName('rightLeg');
+      const leftArm = this.boneLeftArm;
+      const rightArm = this.boneRightArm;
+      const leftLeg = this.boneLeftLeg;
+      const rightLeg = this.boneRightLeg;
       const wave = Math.sin(performance.now() * 0.012);
       const lift = this.socialAction === 'Dance' ? 1.05 + wave * 0.18 : this.socialAction === 'Clap' ? 0.95 : 0.72;
       if (leftArm) leftArm.rotation.z = lift;
@@ -1339,8 +1375,8 @@ export class PlayerController {
       !this.isHouseInteracting;
     this.fpViewmodelGroup.visible = showFP;
     if (showFP) {
-      const fpRight = this.fpViewmodelGroup.getObjectByName('fpRightArm');
-      const fpLeft = this.fpViewmodelGroup.getObjectByName('fpLeftArm');
+      const fpRight = this.fpRightArmObj;
+      const fpLeft = this.fpLeftArmObj;
       const breathX = Math.cos(this.idlePhase * 0.5) * 0.004;
       const breathY = Math.sin(this.idlePhase) * 0.006;
       const walkBobX = isMoving ? Math.cos(this.stridePhase) * (this.isSprinting ? 0.022 : 0.012) : 0;
@@ -1463,6 +1499,24 @@ export class PlayerController {
         aurRelZ >= AURELION_ATRIUM_VOID.minZ &&
         aurRelZ <= AURELION_ATRIUM_VOID.maxZ;
 
+      const insideNexusEnvelope =
+        inCommandCentre && this.position.y >= 0.0 && this.position.y <= 31.6;
+      let activeNexusLiftCfg: (typeof NEXUS_ELEVATORS)[NexusElevatorId] | null = null;
+      if (insideNexusEnvelope) {
+        const cmdRelX = this.position.x - (-74);
+        const cmdRelZ = this.position.z - 62;
+        for (const elevId of ['liftA', 'liftB'] as const) {
+          const cfg = NEXUS_ELEVATORS[elevId];
+          if (Math.hypot(cmdRelX - cfg.localX, cmdRelZ - cfg.localZ) < 1.55) {
+            activeNexusLiftCfg = cfg;
+            break;
+          }
+        }
+      }
+      const nexusFloor = insideNexusEnvelope ? getNexusFloorForLocalY(this.position.y) : null;
+      const isNexusRoof = insideNexusEnvelope && this.position.y >= 30.6;
+      const nexusCeilingY = nexusFloor ? nexusFloor.floorY + nexusFloor.ceilingHeight : 31.05;
+
       // Sample along line of sight to detect wall/roof/ground clipping
       const stepCount = 5;
       const hasStructures = buildingMgr.structures.length > 0;
@@ -1472,7 +1526,7 @@ export class PlayerController {
         const testY = headY + dirY * testDist;
         const testZ = headZ + dirZ * testDist;
 
-        // Ground terrain check (skipped inside streamed building interiors & Aurelion sub-levels)
+        // Ground terrain check (skipped inside streamed building interiors, Aurelion & Nexus sub-levels)
         if (insideAurelionEnvelope && aurelionLvl) {
           const relTestX = testX - (-26);
           const relTestZ = testZ - 38;
@@ -1487,13 +1541,25 @@ export class PlayerController {
             safeDistance = Math.max(0.85, testDist - 0.35);
             break;
           }
-        } else if (!inStreamedInterior) {
+        } else if (insideNexusEnvelope && nexusFloor && !isNexusRoof) {
+          const relTestX = testX - (-74);
+          const relTestZ = testZ - 62;
+          const hitOuterWall =
+            Math.abs(relTestX) >= 11.2 - 0.35 ||
+            Math.abs(relTestZ) >= 9.2 - 0.35;
+          const hitSlab =
+            testY >= nexusCeilingY - 0.28 || testY <= nexusFloor.floorY + 0.25;
+          if (hitOuterWall || hitSlab) {
+            safeDistance = Math.max(0.85, testDist - 0.35);
+            break;
+          }
+        } else if (!inStreamedInterior && !insideNexusEnvelope) {
           const groundHeight = getTerrainHeight(testX, testZ) + 0.4;
           if (testY <= groundHeight) {
             safeDistance = Math.max(1.2, testDist - 0.3);
             break;
           }
-        } else if (this.interiorStreamingManager) {
+        } else if (inStreamedInterior && this.interiorStreamingManager) {
           const ceilY = this.interiorStreamingManager.getInteriorCeilingY();
           if (testY >= ceilY - 0.35 || testY <= effectiveGroundY + 0.3) {
             safeDistance = Math.max(1.2, testDist - 0.3);
@@ -1502,7 +1568,7 @@ export class PlayerController {
         }
 
         // Placed structure collision check
-        if (hasStructures && !inStreamedInterior && !insideAurelionEnvelope) {
+        if (hasStructures && !inStreamedInterior && !insideAurelionEnvelope && !insideNexusEnvelope) {
           let hitStructure = false;
           for (const s of buildingMgr.structures) {
             const sdx = Math.abs(s.position[0] - testX);
@@ -1525,19 +1591,22 @@ export class PlayerController {
         }
       }
 
-      if (activeElevatorCfg) {
+      if (activeElevatorCfg || activeNexusLiftCfg) {
         safeDistance = Math.min(safeDistance, 1.32);
       } else if (insideAurelionEnvelope) {
         safeDistance = Math.min(safeDistance, aurelionLvl?.isOutdoorCrown ? 3.6 : 2.65);
+      } else if (insideNexusEnvelope) {
+        safeDistance = Math.min(safeDistance, isNexusRoof ? 3.6 : 2.65);
       } else if (inStreamedInterior) {
         safeDistance = Math.min(safeDistance, 2.85);
       }
 
       // Smooth camera distance pull-in
+      const inAnyLift = Boolean(activeElevatorCfg || activeNexusLiftCfg);
       this.currentCamDistance = THREE.MathUtils.damp(
         this.currentCamDistance,
         safeDistance,
-        activeElevatorCfg ? 28 : 18,
+        inAnyLift ? 28 : 18,
         delta
       );
 
@@ -1549,6 +1618,14 @@ export class PlayerController {
         const shaftMaxX = -26 + activeElevatorCfg.localX + activeElevatorCfg.cabW * 0.42;
         const shaftMinZ = 38 + activeElevatorCfg.localZ - activeElevatorCfg.cabD * 0.42;
         const shaftMaxZ = 38 + activeElevatorCfg.localZ + activeElevatorCfg.cabD * 0.42;
+        targetX = THREE.MathUtils.clamp(targetX, shaftMinX, shaftMaxX);
+        targetZ = THREE.MathUtils.clamp(targetZ, shaftMinZ, shaftMaxZ);
+        targetY = THREE.MathUtils.clamp(targetY, this.position.y + 0.4, this.position.y + 2.25);
+      } else if (activeNexusLiftCfg) {
+        const shaftMinX = -74 + activeNexusLiftCfg.localX - activeNexusLiftCfg.cabW * 0.42;
+        const shaftMaxX = -74 + activeNexusLiftCfg.localX + activeNexusLiftCfg.cabW * 0.42;
+        const shaftMinZ = 62 + activeNexusLiftCfg.localZ - activeNexusLiftCfg.cabD * 0.42;
+        const shaftMaxZ = 62 + activeNexusLiftCfg.localZ + activeNexusLiftCfg.cabD * 0.42;
         targetX = THREE.MathUtils.clamp(targetX, shaftMinX, shaftMaxX);
         targetZ = THREE.MathUtils.clamp(targetZ, shaftMinZ, shaftMaxZ);
         targetY = THREE.MathUtils.clamp(targetY, this.position.y + 0.4, this.position.y + 2.25);
@@ -1572,6 +1649,10 @@ export class PlayerController {
         } else {
           targetY = Math.max(targetY, aurelionLvl.floorY + 0.28);
         }
+      } else if (insideNexusEnvelope && nexusFloor && !isNexusRoof) {
+        targetX = THREE.MathUtils.clamp(targetX, -74 - (11.2 - 0.35), -74 + (11.2 - 0.35));
+        targetZ = THREE.MathUtils.clamp(targetZ, 62 - (9.2 - 0.35), 62 + (9.2 - 0.35));
+        targetY = THREE.MathUtils.clamp(targetY, nexusFloor.floorY + 0.28, nexusCeilingY - 0.28);
       } else if (inStreamedInterior && this.interiorStreamingManager) {
         const ceilY = this.interiorStreamingManager.getInteriorCeilingY();
         targetY = Math.min(targetY, ceilY - 0.35);
@@ -1588,8 +1669,8 @@ export class PlayerController {
       }
 
       // Smooth camera movement interpolation (tighter vertical tracking inside moving elevator cabs)
-      const camDampXZ = activeElevatorCfg ? 32 : 22;
-      const camDampY = activeElevatorCfg ? 46 : 22;
+      const camDampXZ = inAnyLift ? 32 : 22;
+      const camDampY = inAnyLift ? 46 : 22;
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetX, camDampXZ, delta);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetY, camDampY, delta);
       this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetZ, camDampXZ, delta);

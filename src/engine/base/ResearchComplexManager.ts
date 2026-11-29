@@ -30,6 +30,7 @@ export class ResearchComplexManager {
   public readonly interactionPoints: FacilityInteractionPoint[] = [];
   private animatedLightMesh: THREE.Mesh | null = null;
   private meteorMesh: THREE.Mesh | null = null;
+  private chamberCrystalMeshes: Array<{ id: number; mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }> = [];
   private animTimer = 0;
 
   constructor(
@@ -251,6 +252,110 @@ export class ResearchComplexManager {
       this.box(this.root, 'TowerCameraArm', x + (x > 0 ? -0.4 : 0.4), 5.8, z, 0.6, 0.12, 0.12, metalDark);
       this.box(this.root, 'TowerCameraHousing', x + (x > 0 ? -0.8 : 0.8), 5.75, z, 0.35, 0.2, 0.2, glowCyan);
     }
+
+    // 7. Remote Crystal Research Facility Wing (East Annex: Chambers 1-5 + Reception + Director Office + Sixth Link Terminal)
+    this.buildCrystalChambersWing(concrete, wallGrey, roofDark, glassCyan, trimSteel, hazardYellow, glowCyan, glowViolet);
+  }
+
+  private buildCrystalChambersWing(
+    concrete: THREE.Material,
+    wallGrey: THREE.Material,
+    roofDark: THREE.Material,
+    glassCyan: THREE.Material,
+    trimSteel: THREE.Material,
+    hazardYellow: THREE.Material,
+    glowCyan: THREE.Material,
+    glowViolet: THREE.Material
+  ) {
+    const wing = new THREE.Group();
+    wing.name = 'Crystal_Research_Chambers_1_to_5';
+    wing.position.set(35.0, 0, -1.0);
+    this.root.add(wing);
+
+    this.box(wing, 'CrystalWingFoundation', 0, 0.08, 0, 21, 0.26, 36, concrete);
+
+    // Reception, Director's Office, Power Room & Shelter Wing (West edge of annex)
+    const adminSpecs = [
+      { id: 'crystal_reception', name: 'Crystal Facility Reception & Security', x: -5.0, z: 12.0, clue: 'Biometric clearance logged. 5 active crystal containment vaults linked to this wing.' },
+      { id: 'crystal_director_office', name: 'Facility Director Office (Dr. Morales)', x: -5.0, z: 3.5, clue: 'Dr. Elena Morales notes: Crystals 1–5 stabilize the pathogen only when bridged to Crystal 6 at AURELION.' },
+      { id: 'crystal_power_shelter', name: 'Facility Power Room & Emergency Shelter', x: -5.0, z: -5.0, clue: 'Deep-core containment batteries and 24-bed bunker shelter rated for Blood Moon surges.' },
+      { id: 'crystal_sixth_link', name: 'Sixth Resonance Diagnostic Terminal', x: -5.0, z: -13.0, clue: 'CHAMBER 6 ABSENT ON SITE — Resonance link locked remotely to Crystal 6 anchored inside AURELION Courtyard.' },
+    ];
+
+    for (const a of adminSpecs) {
+      const ag = new THREE.Group();
+      ag.position.set(a.x, 0, a.z);
+      wing.add(ag);
+      this.box(ag, `${a.id}_base`, 0, 1.85, 0, 7.6, 3.3, 6.6, wallGrey);
+      this.box(ag, `${a.id}_roof`, 0, 3.65, 0, 8.0, 0.35, 7.0, roofDark);
+      this.box(ag, `${a.id}_win`, -3.85, 1.9, 0, 0.1, 1.3, 4.2, glassCyan);
+      this.box(ag, `${a.id}_badge`, -3.9, 3.0, 0, 0.12, 0.32, 4.6, a.id === 'crystal_sixth_link' ? glowViolet : glowCyan);
+
+      this.interactionPoints.push({
+        id: `interact_${a.id}`,
+        facilityId: a.id,
+        name: a.name,
+        prompt: `[E] Inspect ${a.name}`,
+        position: new THREE.Vector3(this.centerX + 35.0 + a.x - 4.6, this.root.position.y + 1.0, this.centerZ - 1.0 + a.z),
+        radius: 3.5,
+        storyClue: a.clue,
+      });
+    }
+
+    // 5 Separate Isolated Crystal Containment Chambers (Chambers 1..5 along East row)
+    const chamberLabels = [
+      'Chamber 1 — Thermal Crystal (Crystal 1)',
+      'Chamber 2 — Kinetic Crystal (Crystal 2)',
+      'Chamber 3 — Bio-Mutagenic Crystal (Crystal 3)',
+      'Chamber 4 — Atmospheric Crystal (Crystal 4)',
+      'Chamber 5 — Acoustic Crystal (Crystal 5)',
+    ];
+    const crystalColors = [0xff6b35, 0x38bdf8, 0xa855f7, 0x22d3ee, 0x10b981];
+
+    const cGeo = new THREE.OctahedronGeometry(0.7, 0);
+    this.geometries.push(cGeo);
+
+    for (let i = 0; i < 5; i++) {
+      const cz = -13.6 + i * 6.8;
+      const cg = new THREE.Group();
+      cg.name = `Crystal_Chamber_${i + 1}`;
+      cg.position.set(5.2, 0, cz);
+      wing.add(cg);
+
+      this.box(cg, `Chamber${i + 1}_Pad`, 0, 0.2, 0, 7.2, 0.35, 5.4, concrete);
+      this.box(cg, `Chamber${i + 1}_Walls`, 0, 1.95, 0, 6.8, 3.2, 5.0, wallGrey);
+      this.box(cg, `Chamber${i + 1}_Roof`, 0, 3.7, 0, 7.2, 0.35, 5.4, roofDark);
+      this.box(cg, `Chamber${i + 1}_Glass`, -3.45, 1.9, 0, 0.12, 2.0, 3.4, glassCyan);
+      this.box(cg, `Chamber${i + 1}_Stripe`, -3.5, 3.2, 0, 0.14, 0.28, 4.2, hazardYellow);
+      this.cylinder(cg, `Chamber${i + 1}_Pedestal`, 0, 0.7, 0, 0.8, 1.0, 0.8, trimSteel);
+
+      const cMat = this.material(crystalColors[i], 0.18, 0.8, crystalColors[i]);
+      const cMesh = new THREE.Mesh(cGeo, cMat);
+      cMesh.position.set(-1.5, 1.85, 0);
+      cMesh.visible = false; // Populated once recovered on Day 12–13
+      cg.add(cMesh);
+      this.chamberCrystalMeshes.push({ id: i + 1, mesh: cMesh, mat: cMat });
+
+      this.interactionPoints.push({
+        id: `interact_chamber_${i + 1}`,
+        facilityId: `crystal_chamber_${i + 1}`,
+        name: chamberLabels[i],
+        prompt: `[E] Inspect ${chamberLabels[i]} Console`,
+        position: new THREE.Vector3(this.centerX + 35.0 + 5.2 - 4.4, this.root.position.y + 1.0, this.centerZ - 1.0 + cz),
+        radius: 3.4,
+        storyClue: `${chamberLabels[i]} — Containment fields sealed. Requires Crystal 6 remote harmonics from AURELION for complete cure lock.`,
+      });
+    }
+  }
+
+  public syncCrystalChambers(flags: { c1: boolean; c2: boolean; c3: boolean; c4: boolean; c5: boolean; sixthLinked?: boolean }) {
+    const activeMap = [flags.c1, flags.c2, flags.c3, flags.c4, flags.c5];
+    for (let i = 0; i < this.chamberCrystalMeshes.length; i++) {
+      const entry = this.chamberCrystalMeshes[i];
+      const occupied = Boolean(activeMap[i]);
+      entry.mesh.visible = occupied;
+      entry.mat.emissiveIntensity = occupied ? (flags.sixthLinked ? 2.2 : 1.1) : 0.0;
+    }
   }
 
   private buildFacilityInterior(
@@ -458,6 +563,15 @@ export class ResearchComplexManager {
     for (const b of buildingSpecs) {
       phys.registerBoxCollider(`rc_fac_${b.id}`, 'building', [ox + b.x, oy + 2.0, oz + b.z], b.w, 3.8, b.d);
     }
+
+    // 5. East Crystal Chambers Wing Colliders
+    for (const az of [12.0, 3.5, -5.0, -13.0]) {
+      phys.registerBoxCollider(`rc_cwing_admin_${az}`, 'building', [ox + 30.0, oy + 2.0, oz - 1.0 + az], 7.6, 3.6, 6.6);
+    }
+    for (let i = 0; i < 5; i++) {
+      const cz = -13.6 + i * 6.8;
+      phys.registerBoxCollider(`rc_chamber_${i + 1}`, 'building', [ox + 40.2, oy + 2.0, oz - 1.0 + cz], 6.8, 3.6, 5.0);
+    }
   }
 
   public update(delta: number): void {
@@ -466,6 +580,11 @@ export class ResearchComplexManager {
       // Eerie slow rotation and pulsing emission
       this.meteorMesh.rotation.y += delta * 0.45;
       this.meteorMesh.rotation.x = Math.sin(this.animTimer * 1.2) * 0.15;
+    }
+    for (const ch of this.chamberCrystalMeshes) {
+      if (ch.mesh.visible) {
+        ch.mesh.rotation.y += delta * 0.85;
+      }
     }
   }
 
@@ -512,6 +631,8 @@ export class ResearchComplexManager {
           engine.updateQuestProgress('secret_lab_origin', 1);
         }
 
+        engine.storylineManager?.notifyMissionInteraction(playerPos, 1);
+        engine.triggerAutoSave?.();
         return true;
       }
     }

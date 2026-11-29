@@ -5,7 +5,7 @@ const DB_NAME = 'LastSanctuaryRebirthDB';
 const DB_VERSION = 1;
 const STORE_SAVES = 'saves';
 const STORE_METADATA = 'save_metadata';
-export const CURRENT_SAVE_VERSION = 4;
+export const CURRENT_SAVE_VERSION = 5;
 
 // Serialize writes per slot so an older checkpoint can never overtake a newer one.
 const slotWriteQueues = new Map<string, Promise<void>>();

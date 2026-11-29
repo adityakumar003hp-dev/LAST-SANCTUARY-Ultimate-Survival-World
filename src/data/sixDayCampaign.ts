@@ -1,6 +1,6 @@
 /**
  * Compatibility bridge for older imports. The active campaign is the canonical
- * 12-day / 96-mission LAST SANCTUARY: REBIRTH catalogue.
+ * 20-day / 200-mission LAST SANCTUARY: REBIRTH catalogue.
  */
 import {
   LAST_SANCTUARY_CAMPAIGN,
@@ -24,7 +24,7 @@ export type SixDayMission = {
 };
 
 export const SIX_DAY_CAMPAIGN_TITLE = CAMPAIGN_TITLE;
-export const SIX_DAY_CAMPAIGN_TAGLINE = 'Twelve days. Four friends. One world to save.';
+export const SIX_DAY_CAMPAIGN_TAGLINE = 'Twenty days. Four friends. One world reborn.';
 export const SIX_DAY_CAMPAIGN: SixDayMission[] = LAST_SANCTUARY_CAMPAIGN.map((event) => ({
   id: event.id,
   day: event.day,

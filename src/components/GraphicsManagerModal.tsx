@@ -47,7 +47,7 @@ const PRESET_CARDS: Array<{
     id: 'balanced',
     label: '4K Cinema Balanced',
     tag: 'Balanced Clarity',
-    specs: 'Up to 1.35x Scale · 2048px Shadows · 4x AF',
+    specs: 'Up to 1.35x Scale · 1024px Shadows · 4x AF',
   },
   {
     id: 'quality',
@@ -59,13 +59,13 @@ const PRESET_CARDS: Array<{
     id: 'ultra_5x',
     label: 'Ultra Realistic 5x',
     tag: 'High Fidelity',
-    specs: 'Up to 2.0x Scale · 3072px Shadows · 16x AF · 4-Chunk',
+    specs: 'Up to 2.0x Scale · 1024px Shadows · 8x AF · 3-Chunk',
   },
   {
     id: 'absolute_realism',
     label: 'Absolute Realism',
     tag: 'Experimental · Max Engine Fidelity',
-    specs: 'Up to 2.0x Scale · 3072px Shadows · 16x AF · 5-Chunk · Max Lighting',
+    specs: 'Up to 2.0x Scale · 1024px Shadows · 16x AF · 5-Chunk · Max Lighting',
     flagship: true,
   },
 ];
@@ -574,49 +574,6 @@ export const GraphicsManagerModal: React.FC<GraphicsManagerModalProps> = ({
                     />
                   </button>
                 </div>
-
-                <div className="flex items-center justify-between gap-2 sm:col-span-2 pt-2 border-t border-neutral-800/70">
-                  <div className="flex flex-col">
-                    <span className="text-xs font-semibold text-neutral-200">Cinematic Speed Motion Blur</span>
-                    <span className="text-[10px] text-neutral-400">
-                      Camera-velocity &amp; high-speed sprint/vehicle directional blur
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={Boolean(snap?.isSoftwareGl)}
-                    onClick={() => applyPatch({ motionBlurEnabled: !effectiveCfg.motionBlurEnabled })}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-40 ${
-                      effectiveCfg.motionBlurEnabled ? 'bg-amber-500' : 'bg-neutral-800'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        effectiveCfg.motionBlurEnabled ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                {effectiveCfg.motionBlurEnabled && (
-                  <div className="flex flex-col gap-1.5 sm:col-span-2">
-                    <div className="flex items-center justify-between text-xs font-semibold text-neutral-300">
-                      <span>Motion Blur Shutter Strength</span>
-                      <span className="font-mono tabular-nums text-amber-300">
-                        {Math.round(effectiveCfg.motionBlurIntensity * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min="0.25"
-                      max="1.5"
-                      step="0.05"
-                      value={effectiveCfg.motionBlurIntensity}
-                      onChange={(e) => applyPatch({ motionBlurIntensity: parseFloat(e.target.value) })}
-                      className="accent-amber-500 cursor-pointer"
-                    />
-                  </div>
-                )}
               </div>
 
               {/* Shadow Res & Anisotropy Selectors */}

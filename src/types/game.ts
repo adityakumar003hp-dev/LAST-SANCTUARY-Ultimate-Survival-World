@@ -337,8 +337,6 @@ export interface GraphicsManagerConfig {
   shadowResolution: 0 | 512 | 1024 | 2048 | 3072;
   postProcessingEnabled: boolean;
   bloomEnabled: boolean;
-  motionBlurEnabled: boolean;
-  motionBlurIntensity: number; // 0.25..1.5
   dynamicResolutionEnabled: boolean;
   dynamicResolutionMinScale: number; // 0.60..0.90
   anisotropyLevel: 1 | 4 | 8 | 16;
@@ -365,8 +363,6 @@ export interface GraphicsManagerSnapshot {
   shadowsEnabled: boolean;
   postProcessingEnabled: boolean;
   bloomEnabled: boolean;
-  motionBlurEnabled: boolean;
-  motionBlurIntensity: number;
   dynamicResolutionEnabled: boolean;
   dynamicResolutionMinScale: number;
   dynamicResolutionScale: number;
@@ -589,7 +585,9 @@ export type VehicleType =
   | 'camera_crew_van'
   | 'radio_van'
   | 'news_helicopter'
-  | 'emergency_broadcast_truck';
+  | 'emergency_broadcast_truck'
+  | 'orion_truck'
+  | 'orion_boss_suv';
 
 export interface VehicleState {
   id: string;
@@ -630,13 +628,13 @@ export interface StoryObjectiveState {
 }
 
 export interface StoryCheckpointData {
-  campaignDay: number; // 1 to 12
-  missionNumber: number; // 1 to 96
-  missionId: string; // e.g. 'LS_D12_08'
+  campaignDay: number; // 1 to 20
+  missionNumber: number; // 1 to 200
+  missionId: string; // e.g. 'LS_D20_10'
   missionTitle: string;
   missionDescription: string;
   location: string;
-  checkpointId: string; // e.g. 'checkpoint_m53_lab_power'
+  checkpointId: string; // e.g. 'checkpoint_m105_orion9_briefing'
   checkpointPosition: [number, number, number];
   activeObjective: string;
   objectives: StoryObjectiveState[];
@@ -645,7 +643,7 @@ export interface StoryCheckpointData {
   progressPercent: number; // 0 to 100
   completedMissionNumbers: number[];
   storyFlags: Record<string, any>;
-  isFreeExplorationUnlocked: boolean; // true if Mission 96 genuinely completed
+  isFreeExplorationUnlocked: boolean; // true if Mission 200 genuinely completed
   unlockedFacilities?: string[];
   weatherState?: string;
 }

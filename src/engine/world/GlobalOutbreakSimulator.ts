@@ -1137,9 +1137,15 @@ export class GlobalOutbreakSimulator {
       this.scene.remove(impact.group);
       impact.group.traverse((child) => {
         if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
+          if (child.geometry && !child.geometry.userData?.__sharedResource) {
+            child.geometry.dispose();
+          }
           const materials = Array.isArray(child.material) ? child.material : [child.material];
-          materials.forEach((material) => material.dispose());
+          materials.forEach((material) => {
+            if (material && !material.userData?.__sharedResource) {
+              material.dispose();
+            }
+          });
         }
       });
     });
@@ -1155,7 +1161,15 @@ export class GlobalOutbreakSimulator {
     this.scene.remove(ped.group);
     ped.group.traverse((child) => {
       if (child instanceof THREE.Mesh) {
-        child.geometry?.dispose?.();
+        if (child.geometry && !child.geometry.userData?.__sharedResource) {
+          child.geometry.dispose();
+        }
+        const materials = Array.isArray(child.material) ? child.material : [child.material];
+        materials.forEach((material) => {
+          if (material && !material.userData?.__sharedResource) {
+            material.dispose();
+          }
+        });
       }
     });
   }

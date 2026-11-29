@@ -14,7 +14,7 @@ import { saveGameToSlot } from './storage';
 import { ITEMS } from '../data/items';
 
 export function createTestSave(
-  type: 'mission_5' | 'mission_17_halfway' | 'mission_67_partial' | 'mission_70_research' | 'mission_96_completed',
+  type: 'mission_5' | 'mission_17_halfway' | 'mission_67_partial' | 'mission_70_research' | 'mission_96_completed' | 'mission_200_completed',
   slotId?: string
 ): FullGameSave {
   const now = Date.now();
@@ -360,26 +360,26 @@ export function createTestSave(
     };
   }
 
-  // mission_96_completed
+  // mission_96_completed / mission_200_completed (Day 20 Rebirth Epilogue)
   return {
     metadata: {
-      id: slotId || 'test_mission_96',
-      name: 'Day 12 • Mission 96 (A New Dawn - FREE EXPLORATION)',
+      id: slotId || 'test_mission_200',
+      name: 'Day 20 • Mission 200 (Last Sanctuary: Rebirth - FREE EXPLORATION)',
       characterName: 'Aria',
-      dayCount: 12,
+      dayCount: 20,
       timeString: '06:00',
       timestamp: now,
       difficulty: 'standard',
       gameMode: 'story',
-      campaignDay: 12,
-      missionNumber: 96,
-      missionTitle: 'A New Dawn',
-      checkpointId: 'checkpoint_m96_sanctuary_dawn',
+      campaignDay: 20,
+      missionNumber: 200,
+      missionTitle: 'Last Sanctuary: Rebirth',
+      checkpointId: 'checkpoint_m200_rebirth_dawn',
       progressPercent: 100,
       isFreeExploration: true,
     },
     worldSeed: 42,
-    playerPosition: [954, 0.5, 22],
+    playerPosition: [-26, 0.5, 22],
     playerRotation: 0,
     playerStats: {
       health: 120,
@@ -393,10 +393,10 @@ export function createTestSave(
       oxygen: 100,
       maxOxygen: 100,
       xpToNextLevel: 5000,
-      xp: 15000,
-      level: 15,
+      xp: 35000,
+      level: 20,
       skillPoints: 5,
-      skills: { strength: 4, endurance: 4, engineering: 4, survival: 3 },
+      skills: { strength: 5, endurance: 5, engineering: 5, survival: 5 },
     },
     inventory: [
       { item: ITEMS['canned_beans'], count: 12 },
@@ -419,28 +419,35 @@ export function createTestSave(
     selectedHotbarIndex: 0,
     structures: [],
     quests: [],
-    gameTimeMinutes: 360, // 06:00 AM Dawn
-    dayCount: 12,
-    nightHordeCountDefeated: 9,
+    gameTimeMinutes: 360,
+    dayCount: 20,
+    nightHordeCountDefeated: 19,
     storyCheckpoint: {
-      campaignDay: 12,
-      missionNumber: 96,
-      missionId: 'LS_D12_08',
-      missionTitle: 'A New Dawn',
-      missionDescription: 'Defeat the threat, send a regional rescue signal and establish the Last Sanctuary.',
+      campaignDay: 20,
+      missionNumber: 200,
+      missionId: 'LS_D20_10',
+      missionTitle: 'Last Sanctuary: Rebirth',
+      missionDescription: 'Celebrate humanity’s survival and unlock permanent Reborn Free Exploration across the open world.',
       location: 'sanctuary',
-      checkpointId: 'checkpoint_m96_sanctuary_dawn',
-      checkpointPosition: [954, 0.5, 22],
-      activeObjective: 'Sanctuary Established — Infinite Free Exploration Active',
+      checkpointId: 'checkpoint_m200_rebirth_dawn',
+      checkpointPosition: [-26, 0.5, 22],
+      activeObjective: 'Reborn World Active — Permanent Free Exploration',
       objectives: [
-        { id: 'obj_96_0', description: 'Watch the ending scene', current: 1, target: 1, completed: true },
-        { id: 'obj_96_1', description: 'Return to the open world', current: 1, target: 1, completed: true },
+        { id: 'obj_200_0', description: 'Witness the Rebirth Finale with your friends', current: 1, target: 1, completed: true },
+        { id: 'obj_200_1', description: 'Continue exploring your living reborn world', current: 1, target: 1, completed: true },
       ],
       completedObjectivesCount: 2,
       totalObjectivesCount: 2,
       progressPercent: 100,
-      completedMissionNumbers: Array.from({ length: 96 }, (_, i) => i + 1),
-      storyFlags: { signalSent: true, sanctuarySecured: true, endingChoice: 'united_survivors' },
+      completedMissionNumbers: Array.from({ length: 200 }, (_, i) => i + 1),
+      storyFlags: {
+        signalSent: true,
+        sanctuarySecured: true,
+        endingChoice: 'united_survivors',
+        worldReborn: true,
+        crystals: { c1: true, c2: true, c3: true, c4: true, c5: true, c6_at_aurelion: true, c6_analyzed: true, c6_frequency_locked: true },
+        railway: { clearedTracks: true, generatorOnline: true, substationOnline: true, signalsOnline: true, testRunDone: true, operational: true },
+      },
       isFreeExplorationUnlocked: true,
       unlockedFacilities: ['sample_storage', 'scientist_quarters', 'quarantine_ward', 'research_command', 'biology_lab', 'meteor_lab', 'infection_testing', 'genetics_lab', 'medical_research', 'secret_lab'],
     },
@@ -455,5 +462,5 @@ export async function seedAllVerificationTestSaves(): Promise<void> {
   await saveGameToSlot(createTestSave('mission_17_halfway', 'slot_2'));
   await saveGameToSlot(createTestSave('mission_67_partial', 'slot_3'));
   await saveGameToSlot(createTestSave('mission_70_research', 'slot_m70'));
-  await saveGameToSlot(createTestSave('mission_96_completed', 'slot_m96'));
+  await saveGameToSlot(createTestSave('mission_200_completed', 'slot_m96'));
 }

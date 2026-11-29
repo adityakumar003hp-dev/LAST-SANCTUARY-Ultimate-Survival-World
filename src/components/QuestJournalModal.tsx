@@ -1,7 +1,14 @@
 import React, { useState } from 'react';
-import { X, BookOpen, CheckCircle2, Circle, Award, Calendar, Compass, Train, MapPin, Check } from 'lucide-react';
+import { X, BookOpen, CheckCircle2, Circle, Award, Calendar, Compass, Train, MapPin, Check, Sparkles, Shield } from 'lucide-react';
 import { Quest } from '../types/game';
-import { LAST_SANCTUARY_CAMPAIGN, CAMPAIGN_TITLE, CAMPAIGN_DAY_COUNT, CAMPAIGN_ENDINGS, CampaignEvent } from '../data/lastSanctuaryCampaign';
+import {
+  LAST_SANCTUARY_CAMPAIGN,
+  CAMPAIGN_TITLE,
+  CAMPAIGN_DAY_COUNT,
+  CAMPAIGN_EVENTS_PER_DAY,
+  CAMPAIGN_EVENT_COUNT,
+  CAMPAIGN_ENDINGS,
+} from '../data/lastSanctuaryCampaign';
 import { RESEARCH_STORY_UNLOCKS, RESEARCH_FACILITY_INDEX } from '../data/researchComplex';
 import type { ResearchStoryUnlock, ResearchFacilityDefinition } from '../data/researchComplex';
 
@@ -12,6 +19,8 @@ interface QuestJournalModalProps {
   currentDay?: number;
   prologuePhase?: string | null;
   onSelectEnding?: (choice: 'local_rebuild' | 'united_survivors' | 'unknown_horizon') => void;
+  onPlayDayScene?: (day: number) => void;
+  onOpenEnding?: () => void;
 }
 
 export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
@@ -19,30 +28,32 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
   onClose,
   quests,
   currentDay = 1,
-  prologuePhase,
   onSelectEnding,
+  onPlayDayScene,
+  onOpenEnding,
 }) => {
   const [activeTab, setActiveTab] = useState<'directives' | 'campaign'>('directives');
-  const [selectedDay, setSelectedDay] = useState<number>(Math.max(1, Math.min(12, currentDay)));
+  const [selectedDay, setSelectedDay] = useState<number>(Math.max(1, Math.min(CAMPAIGN_DAY_COUNT, currentDay)));
 
   if (!isOpen) return null;
 
-  // Filter the 12-day campaign missions for the selected day
   const dayEvents = LAST_SANCTUARY_CAMPAIGN.filter((e) => e.day === selectedDay);
   const currentDayTitle = dayEvents[0]?.dayTitle || `DAY ${selectedDay}`;
+  const dayStartMission = (selectedDay - 1) * CAMPAIGN_EVENTS_PER_DAY + 1;
+  const dayEndMission = selectedDay * CAMPAIGN_EVENTS_PER_DAY;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-4">
       <div className="flex h-[88vh] w-full max-w-4xl flex-col rounded-2xl bg-neutral-950/98 border border-neutral-800 shadow-2xl text-neutral-100 overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-neutral-800 px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 px-5 py-4">
           <div className="flex items-center gap-3">
             <div className="rounded-xl bg-amber-500/15 p-2 text-amber-400">
               <BookOpen className="h-5 w-5" />
             </div>
             <div>
               <p className="text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-amber-400">
-                Operations Chronicle • Day {currentDay}
+                Operations Chronicle • Day {currentDay} of {CAMPAIGN_DAY_COUNT}
               </p>
               <h2 className="text-base sm:text-lg font-bold tracking-wide">Survivor Chronicle & Mission Log</h2>
             </div>
@@ -69,7 +80,7 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
                 }`}
               >
                 <Calendar className="h-3.5 w-3.5" />
-                <span>12-Day Campaign (96)</span>
+                <span>20-Day Campaign (200)</span>
               </button>
             </div>
 
@@ -85,13 +96,12 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
 
         {/* Content Body */}
         {activeTab === 'directives' ? (
-          /* Quests Container */
           <div className="flex-1 overflow-y-auto p-5 sm:p-6 flex flex-col gap-5">
             {quests.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full text-center py-12 text-neutral-500">
                 <Compass className="h-10 w-10 mb-3 opacity-40 text-amber-500" />
                 <p className="text-sm font-semibold">No active field directives at this time.</p>
-                <p className="text-xs text-neutral-500 mt-1">Check the 12-Day Campaign tab or explore the world to receive new orders.</p>
+                <p className="text-xs text-neutral-500 mt-1">Check the 20-Day Campaign tab or explore the world to receive new orders.</p>
               </div>
             ) : (
               quests.map((quest) => (
@@ -106,7 +116,7 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
                   <div className="flex items-start justify-between">
                     <div>
                       <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-400 block mb-1">
-                        Chapter {quest.chapter} Mission
+                        Day {quest.chapter} Mission
                       </span>
                       <h3 className="text-base font-bold text-neutral-100">{quest.title}</h3>
                       <p className="mt-1 text-xs text-neutral-300 leading-relaxed max-w-xl">
@@ -121,7 +131,6 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
                     )}
                   </div>
 
-                  {/* Objectives */}
                   <div className="mt-4 pt-4 border-t border-neutral-800/80 flex flex-col gap-2.5">
                     <span className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">
                       Directives
@@ -145,7 +154,6 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
                     ))}
                   </div>
 
-                  {/* Rewards */}
                   <div className="mt-4 pt-3 border-t border-neutral-800/60 flex items-center gap-2 text-xs text-amber-300">
                     <Award className="h-4 w-4 text-amber-400" />
                     <span className="font-semibold">Rewards:</span>
@@ -161,12 +169,12 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
             )}
           </div>
         ) : (
-          /* 12-Day Campaign Container */
+          /* 20-Day Campaign Container */
           <div className="flex-1 flex flex-col overflow-hidden">
             {/* Day Selector Ribbon */}
-            <div className="flex items-center gap-2 px-5 py-3 border-b border-neutral-800/80 bg-neutral-900/40 overflow-x-auto">
+            <div className="flex items-center gap-1.5 px-5 py-3 border-b border-neutral-800/80 bg-neutral-900/40 overflow-x-auto">
               <span className="text-[11px] font-mono text-neutral-400 uppercase font-semibold mr-1 shrink-0">
-                Campaign Timeline:
+                Days 1–20:
               </span>
               {Array.from({ length: CAMPAIGN_DAY_COUNT }, (_, i) => i + 1).map((day) => {
                 const isSelected = selectedDay === day;
@@ -176,7 +184,7 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
                   <button
                     key={day}
                     onClick={() => setSelectedDay(day)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                    className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                       isSelected
                         ? 'bg-amber-500 text-neutral-950 font-bold shadow-md shadow-amber-500/10'
                         : isCurrent
@@ -186,7 +194,7 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
                         : 'bg-neutral-950 text-neutral-500 border border-neutral-900 hover:text-neutral-300'
                     }`}
                   >
-                    <span>Day {day}</span>
+                    <span>D{day}</span>
                     {isPast && <Check className="h-3 w-3 text-emerald-400" />}
                     {isCurrent && <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />}
                   </button>
@@ -195,27 +203,68 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
             </div>
 
             {/* Selected Day Banner */}
-            <div className="flex items-center justify-between px-5 py-3 bg-neutral-900/60 border-b border-neutral-800/60">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 bg-neutral-900/60 border-b border-neutral-800/60">
               <div>
                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-400">
-                  {CAMPAIGN_TITLE} • Day {selectedDay} of 12
+                  {CAMPAIGN_TITLE} • Day {selectedDay} of {CAMPAIGN_DAY_COUNT}
                 </span>
                 <h3 className="text-sm sm:text-base font-bold text-neutral-100">{currentDayTitle}</h3>
               </div>
-              <span className="text-xs font-mono text-neutral-400">
-                8 Missions ({selectedDay * 8 - 7}–{selectedDay * 8} of 96)
+              <div className="flex flex-wrap items-center gap-2">
+                {onPlayDayScene && (
+                  <button
+                    onClick={() => {
+                      onPlayDayScene(selectedDay);
+                      onClose();
+                    }}
+                    className="rounded-lg border border-amber-500/50 bg-amber-950/50 hover:bg-amber-900/70 px-2.5 py-1 text-[11px] font-bold text-amber-200 cursor-pointer transition-all"
+                  >
+                    Watch Day {selectedDay} Scene
+                  </button>
+                )}
+                {selectedDay === 20 && onOpenEnding && (
+                  <button
+                    onClick={() => {
+                      onClose();
+                      onOpenEnding();
+                    }}
+                    className="rounded-lg border border-emerald-500/50 bg-emerald-950/60 hover:bg-emerald-900/70 px-2.5 py-1 text-[11px] font-bold text-emerald-200 cursor-pointer transition-all"
+                  >
+                    Open Rebirth Finale
+                  </button>
+                )}
+                <span className="text-xs font-mono text-neutral-400">
+                  10 Missions ({dayStartMission}–{dayEndMission} of {CAMPAIGN_EVENT_COUNT})
+                </span>
+              </div>
+            </div>
+
+            {/* Crystal / Network Continuity Indicator */}
+            <div className="flex flex-wrap items-center gap-2 px-5 py-2 bg-neutral-950/80 border-b border-neutral-900 text-[11px] font-mono">
+              <span className="inline-flex items-center gap-1 rounded bg-cyan-950/50 border border-cyan-800/50 px-2 py-0.5 text-cyan-300">
+                <Sparkles className="h-3 w-3" /> Crystal 6 Anchored @ Aurelion Courtyard
+              </span>
+              <span className="inline-flex items-center gap-1 rounded bg-indigo-950/50 border border-indigo-800/50 px-2 py-0.5 text-indigo-300">
+                <Shield className="h-3 w-3" /> Crystals 1–5 Chambers @ Outpost 7 Facility
+              </span>
+              <span className="inline-flex items-center gap-1 rounded bg-amber-950/50 border border-amber-800/50 px-2 py-0.5 text-amber-300">
+                <Train className="h-3 w-3" /> Railway Restoration @ X=340 · ORION-9 @ (220,-90)
               </span>
             </div>
 
             {/* Events Scroll Area */}
             <div className="flex-1 overflow-y-auto p-5 sm:p-6 grid gap-4">
-              {selectedDay === 12 && quests.some((q) => q.id === 'ls_campaign_m94') && (
+              {selectedDay === 20 && quests.some((q) => q.id === 'ls_campaign_m198') && (
                 <div className="rounded-xl border border-amber-700/50 bg-amber-950/20 p-4">
-                  <h4 className="text-sm font-bold text-amber-200">Choose the campaign ending path</h4>
-                  <p className="mt-1 text-xs text-neutral-300">This decision shapes the final cinematic. It does not remove any existing world locations or systems.</p>
+                  <h4 className="text-sm font-bold text-amber-200">Choose Humanity’s Rebirth Directive</h4>
+                  <p className="mt-1 text-xs text-neutral-300">This choice shapes the Day 20 Rebirth finale without erasing any existing world locations or progress.</p>
                   <div className="mt-3 grid gap-2 sm:grid-cols-3">
                     {CAMPAIGN_ENDINGS.map((ending) => (
-                      <button key={ending.id} onClick={() => onSelectEnding?.(ending.id as 'local_rebuild' | 'united_survivors' | 'unknown_horizon')} className="rounded-lg border border-amber-700/50 bg-neutral-900 px-3 py-2 text-left hover:bg-amber-950/40">
+                      <button
+                        key={ending.id}
+                        onClick={() => onSelectEnding?.(ending.id as 'local_rebuild' | 'united_survivors' | 'unknown_horizon')}
+                        className="rounded-lg border border-amber-700/50 bg-neutral-900 px-3 py-2 text-left hover:bg-amber-950/40 cursor-pointer"
+                      >
                         <span className="block text-xs font-bold text-amber-200">{ending.title}</span>
                         <span className="mt-1 block text-[11px] text-neutral-400">{ending.description}</span>
                       </button>
@@ -226,19 +275,21 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
               {(() => {
                 const campaignQuest = quests.find((q) => q.id.startsWith('ls_campaign_m'));
                 const activeMissionNumber = campaignQuest
-                  ? parseInt(campaignQuest.id.replace('ls_campaign_m', '')) || (currentDay * 8 - 7)
-                  : currentDay * 8 - 7;
+                  ? parseInt(campaignQuest.id.replace('ls_campaign_m', ''), 10) || dayStartMission
+                  : dayStartMission;
 
                 return dayEvents.map((evt) => {
                   const isMissionDone = evt.mission < activeMissionNumber || (evt.mission === activeMissionNumber && campaignQuest?.completed);
                   const isMissionActive = evt.mission === activeMissionNumber && !campaignQuest?.completed;
                   const researchUnlock = RESEARCH_STORY_UNLOCKS.find((entry: ResearchStoryUnlock) => entry.mission === evt.mission);
-                  const researchFacility = researchUnlock ? RESEARCH_FACILITY_INDEX.find((facility: ResearchFacilityDefinition) => facility.id === researchUnlock.facilityId) : undefined;
+                  const researchFacility = researchUnlock
+                    ? RESEARCH_FACILITY_INDEX.find((facility: ResearchFacilityDefinition) => facility.id === researchUnlock.facilityId)
+                    : undefined;
 
-                  // Use live objectives from quest if this is the active mission
-                  const displayObjectives = isMissionActive && campaignQuest
-                    ? campaignQuest.objectives.map((o) => ({ desc: o.description, done: o.completed, current: o.current, target: o.target }))
-                    : evt.objectives.map((desc) => ({ desc, done: isMissionDone, current: isMissionDone ? 1 : 0, target: 1 }));
+                  const displayObjectives =
+                    isMissionActive && campaignQuest
+                      ? campaignQuest.objectives.map((o) => ({ desc: o.description, done: o.completed, current: o.current, target: o.target }))
+                      : evt.objectives.map((desc) => ({ desc, done: isMissionDone, current: isMissionDone ? 1 : 0, target: 1 }));
 
                   return (
                     <div
@@ -253,26 +304,30 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
-                            isMissionActive
-                              ? 'text-neutral-950 bg-amber-400 border-amber-300 font-extrabold'
-                              : 'text-amber-400 bg-amber-950/60 border-amber-800/40'
-                          }`}>
-                            M{evt.mission.toString().padStart(2, '0')}
+                          <span
+                            className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
+                              isMissionActive
+                                ? 'text-neutral-950 bg-amber-400 border-amber-300 font-extrabold'
+                                : 'text-amber-400 bg-amber-950/60 border-amber-800/40'
+                            }`}
+                          >
+                            M{evt.mission.toString().padStart(3, '0')}
                           </span>
                           <h4 className="text-sm font-bold text-neutral-100">{evt.title}</h4>
                         </div>
 
                         <div className="flex items-center gap-2 flex-wrap text-[11px]">
                           <span className="rounded bg-violet-950/50 border border-violet-800/50 px-2 py-0.5 text-violet-200">{evt.friendFocus}</span>
-                          {evt.cinematic && <span className="rounded bg-rose-950/50 border border-rose-800/50 px-2 py-0.5 text-rose-200">Cinematic: {evt.cinematic.title}</span>}
-                          {/* Location Tag */}
+                          {evt.cinematic && (
+                            <span className="rounded bg-rose-950/50 border border-rose-800/50 px-2 py-0.5 text-rose-200">
+                              Cinematic: {evt.cinematic.title}
+                            </span>
+                          )}
                           <span className="flex items-center gap-1 rounded bg-neutral-800/80 border border-neutral-700/60 px-2 py-0.5 text-neutral-300">
                             <MapPin className="h-3 w-3 text-cyan-400" />
                             <span className="capitalize">{evt.location.replace(/_/g, ' ')}</span>
                           </span>
 
-                          {/* Railway Tag if present */}
                           {evt.railwayControl && (
                             <span className="flex items-center gap-1 rounded bg-sky-950/60 border border-sky-800/60 px-2 py-0.5 text-sky-300 font-mono">
                               <Train className="h-3 w-3 text-sky-400" />
@@ -280,7 +335,6 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
                             </span>
                           )}
 
-                          {/* Status Badge */}
                           {isMissionDone ? (
                             <span className="flex items-center gap-1 rounded bg-emerald-950/80 border border-emerald-700/60 px-2 py-0.5 text-emerald-400 font-bold">
                               <CheckCircle2 className="h-3 w-3" />
@@ -303,8 +357,10 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
                       {researchFacility && researchUnlock && (
                         <div className="mt-3 rounded-lg border border-cyan-900/60 bg-cyan-950/20 p-3">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">Research Facility • {researchFacility.classification}</span>
-                            <span className="text-[10px] font-mono text-cyan-500">DAY 8 INTEL</span>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                              Research Facility • {researchFacility.classification}
+                            </span>
+                            <span className="text-[10px] font-mono text-cyan-500">CLASSIFIED INTEL</span>
                           </div>
                           <p className="mt-1 text-xs font-semibold text-cyan-100">{researchFacility.name}</p>
                           <p className="mt-1 text-[11px] text-neutral-300">{researchFacility.purpose}</p>
@@ -312,7 +368,6 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
                         </div>
                       )}
 
-                      {/* Objectives List */}
                       <div className="mt-3 pt-3 border-t border-neutral-800/60 flex flex-col gap-1.5">
                         <div className="flex items-center justify-between">
                           <span className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wider">
@@ -349,19 +404,22 @@ export const QuestJournalModal: React.FC<QuestJournalModalProps> = ({
                 });
               })()}
             </div>
-            {selectedDay === 12 && (
+
+            {selectedDay === 20 && (
               <div className="mx-5 mb-4 rounded-xl border border-emerald-800/60 bg-emerald-950/25 p-4">
                 <div className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
-                  <Compass className="h-4 w-4" /> Mission 96 unlocks permanent Free Exploration
+                  <Compass className="h-4 w-4" /> Mission 200 unlocks permanent Reborn Free Exploration
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-neutral-300">The campaign conclusion does not reset the world. Keep your apartment, companions, military base, research facilities, railway network, vehicles and sanctuary, and continue exploring, building, farming, researching and defending.</p>
+                <p className="mt-1 text-xs leading-relaxed text-neutral-300">
+                  Completed missions never reset and the reborn Day 20 world never reverts. Keep Aurelion, Crystal 6, ORION-9, the Crystal Research Facility, the restored Railway Network, all vehicles, and the unified settlements forever.
+                </p>
               </div>
             )}
           </div>
         )}
 
         <footer className="border-t border-neutral-800 px-5 py-3 text-xs text-neutral-500 flex items-center justify-between bg-neutral-950">
-          <span>{CAMPAIGN_TITLE} • 12 Days × 8 Missions = 96 Story Missions • Free Exploration after Mission 96</span>
+          <span>{CAMPAIGN_TITLE} • 20 Days × 10 Missions = 200 Story Missions • Free Exploration after Mission 200</span>
           <span>Press [J] or [Esc] to exit Chronicle</span>
         </footer>
       </div>

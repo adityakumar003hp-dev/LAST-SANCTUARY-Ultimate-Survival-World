@@ -53,21 +53,7 @@ export const PerformanceDiagnostic: React.FC<PerformanceDiagnosticProps> = ({
   useEffect(() => {
     if (!isOpen || !engine) return;
 
-    let frameCount = 0;
-    let lastMeasureTime = performance.now();
-    let rAfId: number;
-
-    const onFrame = () => {
-      frameCount++;
-      rAfId = requestAnimationFrame(onFrame);
-    };
-    rAfId = requestAnimationFrame(onFrame);
-
-    const interval = setInterval(() => {
-      const now = performance.now();
-      const elapsed = (now - lastMeasureTime) / 1000;
-      lastMeasureTime = now;
-
+    const updateTelemetry = () => {
       const renderer = engine.renderer;
       const diag = engine.getDiagnosticInfo();
       const calls = renderer?.info?.render?.calls || 0;
@@ -81,9 +67,8 @@ export const PerformanceDiagnostic: React.FC<PerformanceDiagnosticProps> = ({
       const structCount = engine.buildingMgr?.structures?.length || 0;
       const totalEntities = wildlifeCount + zombieCount + structCount;
 
-      const curFps = elapsed > 0 ? Math.round(frameCount / elapsed) : 60;
-      frameCount = 0;
-      const frameMs = curFps > 0 ? +(1000 / curFps).toFixed(1) : 16.6;
+      const curFps = Math.max(0, Math.round(diag.fps ?? 60));
+      const frameMs = +(diag.frameTimeMs ?? (curFps > 0 ? 1000 / curFps : 16.6)).toFixed(1);
 
       setStats({
         fps: curFps,
@@ -103,10 +88,12 @@ export const PerformanceDiagnostic: React.FC<PerformanceDiagnosticProps> = ({
         governorActionLabel: diag.governorActionLabel ?? 'Full Fidelity',
         contextHealth: diag.contextHealth ?? 'healthy',
       });
-    }, 500);
+    };
+
+    updateTelemetry();
+    const interval = setInterval(updateTelemetry, 500);
 
     return () => {
-      cancelAnimationFrame(rAfId);
       clearInterval(interval);
     };
   }, [isOpen, engine]);

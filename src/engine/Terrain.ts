@@ -35,10 +35,12 @@ export class WorldTerrain {
   public resourceMeshes: Map<string, THREE.Group> = new Map();
   public scene: THREE.Scene;
   public seed: number;
+  private readonly isConstrained: boolean;
 
-  constructor(scene: THREE.Scene, seed: number = 42) {
+  constructor(scene: THREE.Scene, seed: number = 42, isConstrained: boolean = false) {
     this.scene = scene;
     this.seed = seed;
+    this.isConstrained = isConstrained;
 
     // 1. Generate Terrain Mesh (260x260m starter region with slope rock & shoreline silt blending)
     const size = 260;
@@ -60,13 +62,14 @@ export class WorldTerrain {
     const grassTint = new THREE.Color(0x88a468);
     const cliffTint = new THREE.Color(0x63676b);
     const siltTint = new THREE.Color(0x7c6d4e);
+    const col = new THREE.Color();
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
       const y = pos.getY(i);
       const ny = normals.getY(i);
       const micro = 0.90 + (Math.sin(x * 0.08) * Math.cos(z * 0.08) + 1.0) * 0.1;
-      const col = grassTint.clone().multiplyScalar(micro);
+      col.copy(grassTint).multiplyScalar(micro);
       if (ny < 0.85) col.lerp(cliffTint, Math.min(1.0, (0.85 - ny) / 0.32) * 0.85);
       if (y < 0.45) col.lerp(siltTint, Math.min(1.0, (0.45 - y) / 1.1) * 0.7);
       colors[i * 3] = col.r;
@@ -98,16 +101,16 @@ export class WorldTerrain {
     this.scene.add(this.mesh);
 
     // 2. Gerstner Wave + Fresnel Sky Reflection + Sun Specular River Water Plane
-    const waterGeo = new THREE.PlaneGeometry(36, size, 18, 72);
+    const waterGeo = new THREE.PlaneGeometry(36, size, 12, 48);
     waterGeo.rotateX(-Math.PI / 2);
-    const waterMat = createRealisticWaterMaterial(0x164a66, false);
+    const waterMat = createRealisticWaterMaterial(0x164a66, false, !isConstrained);
     if (waterMat.normalMap) {
       waterMat.normalMap.repeat.set(4, 18);
     }
 
     this.waterMesh = new THREE.Mesh(waterGeo, waterMat);
     this.waterMesh.position.set(50, -0.6, 0);
-    this.waterMesh.receiveShadow = true;
+    this.waterMesh.receiveShadow = !isConstrained;
     this.scene.add(this.waterMesh);
 
     // 2b. Living Wind-Animated Instanced 3D Grass Meadow
@@ -148,7 +151,7 @@ export class WorldTerrain {
       true
     );
 
-    const maxTufts = 1400;
+    const maxTufts = this.isConstrained ? 520 : 1200;
     const instanced = new THREE.InstancedMesh(bladeGeo, bladeMat, maxTufts);
     const dummy = new THREE.Object3D();
     const tint = new THREE.Color();
@@ -182,7 +185,7 @@ export class WorldTerrain {
     instanced.instanceMatrix.needsUpdate = true;
     if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true;
     instanced.computeBoundingSphere();
-    instanced.receiveShadow = true;
+    instanced.receiveShadow = !this.isConstrained;
     this.grassMeadow = instanced;
     this.scene.add(instanced);
   }
@@ -358,12 +361,13 @@ export class WorldTerrain {
       [cx + 5, cz + 5],
     ];
 
+    const sharedPillarGeo = new THREE.BoxGeometry(0.8, 3.2, 0.8);
     pillarPositions.forEach(([px, pz]) => {
       const py = getTerrainHeight(px, pz, this.seed);
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.8, 3.2, 0.8), pillarMat);
+      const pillar = new THREE.Mesh(sharedPillarGeo, pillarMat);
       pillar.position.set(px, py + 1.6, pz);
-      pillar.castShadow = true;
-      pillar.receiveShadow = true;
+      pillar.castShadow = !this.isConstrained;
+      pillar.receiveShadow = !this.isConstrained;
       this.scene.add(pillar);
     });
 

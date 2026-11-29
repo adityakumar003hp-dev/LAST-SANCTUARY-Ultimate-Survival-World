@@ -109,11 +109,13 @@ export class NexusCoordinator {
     delta: number,
     playerRelToNexus: THREE.Vector3,
     cameraRelToNexus: THREE.Vector3,
-    live: NexusLiveContext,
+    live: NexusLiveContext | null,
     apartmentOrigin: { x: number; z: number },
     onRestrictedStateChange?: (unlocked: boolean) => void
   ): void {
-    this.lastLiveContext = live;
+    if (live) {
+      this.lastLiveContext = live;
+    }
     this.systems.update(delta);
 
     if (this.systems.restrictedRoomsUnlocked !== this.lastRestrictedUnlocked) {
@@ -160,6 +162,18 @@ export class NexusCoordinator {
       for (const fl of NEXUS_FLOOR_ORDER) {
         floorGroups[fl].visible = Math.abs(fl - currentFloor) <= 1;
       }
+      for (const elevId of ['liftA', 'liftB'] as NexusElevatorId[]) {
+        const cfg = NEXUS_ELEVATORS[elevId];
+        const st = this.systems.elevators[elevId];
+        if (
+          Math.abs(playerRelToNexus.x - cfg.localX) <= cfg.cabW * 0.7 &&
+          Math.abs(playerRelToNexus.z - cfg.localZ) <= cfg.cabD * 0.7 &&
+          Math.abs(playerRelToNexus.y - st.currentY) <= 2.4 &&
+          Math.abs(st.currentY - NEXUS_FLOORS[st.targetFloor].floorY) < 3.5
+        ) {
+          floorGroups[st.targetFloor].visible = true;
+        }
+      }
       this.arch.crownGroup.visible = currentFloor >= 7;
     } else {
       this.arch.southExteriorGroup.visible = true;
@@ -179,7 +193,7 @@ export class NexusCoordinator {
     }
 
     syncNexusArchitectureVisuals(this.arch, this.systems, delta, nearSouthEntrance);
-    if (nearNexus) {
+    if (nearNexus && live) {
       updateNexusLowerFloorVisuals(this.lower, live, delta);
       updateNexusUpperFloorVisuals(this.upper, this.systems, live, apartmentOrigin, delta);
       this.screens.update(delta, this.systems, live);

@@ -118,6 +118,7 @@ interface HUDProps {
   mediaBreakingBanner?: string | null;
   onOpenBlueprints?: () => void;
   onTriggerRebirth?: () => void;
+  locationBanner?: { title: string; subtitle: string } | null;
 }
 
 const HUD_WEATHER_PARTICLES = Array.from({ length: 22 }, (_, idx) => {
@@ -134,7 +135,7 @@ const HUD_WEATHER_PARTICLES = Array.from({ length: 22 }, (_, idx) => {
   };
 });
 
-export const HUD: React.FC<HUDProps> = ({
+export const HUD: React.FC<HUDProps> = React.memo(({
   stats,
   timeMinutes,
   dayCount,
@@ -202,7 +203,9 @@ export const HUD: React.FC<HUDProps> = ({
   mediaBreakingBanner,
   onOpenBlueprints,
   onTriggerRebirth,
+  locationBanner = null,
 }) => {
+  const [portraitBank, setPortraitBank] = React.useState<0 | 1>(0);
   const hours = Math.floor(timeMinutes / 60);
   const mins = Math.floor(timeMinutes % 60);
   const timeStr = `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}`;
@@ -556,43 +559,78 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       )}
 
-      {/* --- Top Center: In-World Waypoint & Compass Navigator --- */}
-      {navigationState?.activeObjective && (
-        <div className="absolute top-[calc(max(0.5rem,var(--sat))+10.2rem)] [@media(orientation:landscape)]:top-[max(0.5rem,var(--sat))] md:top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 sm:gap-2.5 rounded-2xl bg-neutral-950/92 px-3 py-1.5 sm:px-4 sm:py-2 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1 shadow-2xl border border-amber-500/50 z-25 max-w-[92vw] [@media(orientation:landscape)]:max-w-[calc(100vw-22rem)] md:max-w-md animate-in fade-in slide-in-from-top-2">
-          {/* Rotating Compass Bearing Indicator */}
-          <div className="relative flex items-center justify-center h-7 w-7 sm:h-9 sm:w-9 rounded-full bg-neutral-900 border border-amber-500/70 shadow-inner shrink-0">
-            <div
-              className="absolute flex items-center justify-center transition-transform duration-100 ease-out"
-              style={{ transform: `rotate(${Math.round(navigationState.bearingAngleDegrees)}deg)` }}
-            >
-              <Navigation className="h-3.5 w-3.5 sm:h-5 sm:w-5 text-amber-400 fill-amber-400 drop-shadow" />
+      {/* --- Top Center Stack: Location Strip + Active Waypoint + Active Quest (Coordinated to prevent mobile/desktop overlap) --- */}
+      {(locationBanner || navigationState?.activeObjective || (activeQuest && firstIncompleteObj)) && (
+        <div className="pointer-events-none absolute top-[calc(max(0.5rem,var(--sat))+10.2rem)] sm:top-[max(0.5rem,var(--sat))] [@media(orientation:landscape)]:top-[max(0.5rem,var(--sat))] left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 z-25 w-max max-w-[92vw] sm:max-w-[calc(100vw-28rem)] [@media(orientation:landscape)]:max-w-[calc(100vw-22rem)]">
+          {locationBanner && (
+            <div className="pointer-events-none border border-amber-500/40 bg-neutral-950/90 px-2.5 py-1 sm:px-4 sm:py-1.5 rounded-lg shadow-lg text-center max-w-full">
+              <div className="text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.16em] sm:tracking-[0.2em] text-amber-400 truncate">
+                {locationBanner.title}
+              </div>
+              <div className="text-[11px] sm:text-xs font-semibold text-neutral-100 truncate">
+                {locationBanner.subtitle}
+              </div>
             </div>
-            <div className="h-1.5 w-1.5 rounded-full bg-amber-200 z-10" />
-          </div>
+          )}
 
-          {/* Objective Title & Street-Safe Guidance */}
-          <div className="flex flex-col min-w-0">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <span className="text-[8px] sm:text-[10px] font-mono uppercase tracking-wider font-bold text-amber-400">
-                ACTIVE WAYPOINT
-              </span>
-              {navigationState.isAtDestination ? (
-                <span className="text-[8px] sm:text-[9px] font-mono font-bold text-emerald-300 bg-emerald-950/90 px-1 py-0.2 rounded border border-emerald-500">
-                  REACHED
-                </span>
-              ) : (
-                <span className="text-[8px] sm:text-[9px] font-mono font-bold text-neutral-300">
-                  {navigationState.distanceMeters.toFixed(1)}m
-                </span>
-              )}
+          {navigationState?.activeObjective && (
+            <div className="flex items-center gap-2 sm:gap-2.5 rounded-2xl bg-neutral-950/92 px-3 py-1.5 sm:px-4 sm:py-2 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1 shadow-2xl border border-amber-500/50 max-w-full md:max-w-md animate-in fade-in slide-in-from-top-2">
+              {/* Rotating Compass Bearing Indicator */}
+              <div className="relative flex items-center justify-center h-7 w-7 sm:h-9 sm:w-9 rounded-full bg-neutral-900 border border-amber-500/70 shadow-inner shrink-0">
+                <div
+                  className="absolute flex items-center justify-center transition-transform duration-100 ease-out"
+                  style={{ transform: `rotate(${Math.round(navigationState.bearingAngleDegrees)}deg)` }}
+                >
+                  <Navigation className="h-3.5 w-3.5 sm:h-5 sm:w-5 text-amber-400 fill-amber-400 drop-shadow" />
+                </div>
+                <div className="h-1.5 w-1.5 rounded-full bg-amber-200 z-10" />
+              </div>
+
+              {/* Objective Title & Street-Safe Guidance */}
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                  <span className="text-[8px] sm:text-[10px] font-mono uppercase tracking-wider font-bold text-amber-400">
+                    ACTIVE WAYPOINT
+                  </span>
+                  {navigationState.isAtDestination ? (
+                    <span className="text-[8px] sm:text-[9px] font-mono font-bold text-emerald-300 bg-emerald-950/90 px-1 py-0.2 rounded border border-emerald-500">
+                      REACHED
+                    </span>
+                  ) : (
+                    <span className="text-[8px] sm:text-[9px] font-mono font-bold text-neutral-300">
+                      {navigationState.distanceMeters.toFixed(1)}m
+                    </span>
+                  )}
+                </div>
+                <h4 className="text-[11px] sm:text-sm font-bold text-neutral-100 truncate">
+                  {navigationState.activeObjective.title}
+                </h4>
+                <p className="text-[9px] sm:text-[10px] text-neutral-400 truncate max-w-[170px] sm:max-w-[320px]">
+                  {navigationState.activeObjective.instruction}
+                </p>
+              </div>
             </div>
-            <h4 className="text-[11px] sm:text-sm font-bold text-neutral-100 truncate">
-              {navigationState.activeObjective.title}
-            </h4>
-            <p className="text-[9px] sm:text-[10px] text-neutral-400 truncate max-w-[170px] sm:max-w-[320px]">
-              {navigationState.activeObjective.instruction}
-            </p>
-          </div>
+          )}
+
+          {activeQuest && firstIncompleteObj && (
+            <button
+              type="button"
+              onClick={onOpenJournal}
+              title="Tap to open Mission Journal [J]"
+              className="pointer-events-auto flex flex-col items-center rounded-xl bg-neutral-950/85 px-2.5 py-1 sm:px-4 sm:py-1.5 border border-neutral-800/80 shadow-xl max-w-[195px] sm:max-w-md text-center transition-all cursor-pointer active:scale-95 hover:border-amber-500/50"
+            >
+              <div className="flex items-center gap-1 text-[10px] sm:text-xs font-bold text-amber-400 uppercase tracking-wider max-w-full">
+                <Compass className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
+                <span className="truncate">{activeQuest.title}</span>
+              </div>
+              <div className="text-[10px] sm:text-sm text-neutral-200 font-medium mt-0.5 line-clamp-1">
+                {firstIncompleteObj.description}
+              </div>
+              <div className="text-[9px] sm:text-xs font-mono text-amber-300/90 mt-0.5">
+                Progress: {firstIncompleteObj.current} / {firstIncompleteObj.target}
+              </div>
+            </button>
+          )}
         </div>
       )}
 
@@ -787,30 +825,7 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       )}
 
-      {/* --- Top Center: Active Quest Tracker (Stacked safely, touchable to open Journal) --- */}
-      {activeQuest && firstIncompleteObj && (
-        <button
-          type="button"
-          onClick={onOpenJournal}
-          title="Tap to open Mission Journal [J]"
-          className={`absolute ${
-            navigationState?.activeObjective
-              ? 'top-[calc(max(0.5rem,var(--sat))+14.2rem)] [@media(orientation:landscape)]:top-[calc(max(0.5rem,var(--sat))+3.8rem)] md:top-18'
-              : 'top-[calc(max(0.5rem,var(--sat))+10.2rem)] [@media(orientation:landscape)]:top-[max(0.5rem,var(--sat))] md:top-3'
-          } left-1/2 -translate-x-1/2 flex flex-col items-center rounded-xl bg-neutral-950/85 px-3 py-1 sm:px-4 sm:py-1.5 border border-neutral-800/80 shadow-xl max-w-[260px] [@media(orientation:landscape)]:max-w-[calc(100vw-22rem)] sm:max-w-md text-center z-10 transition-all pointer-events-auto cursor-pointer active:scale-95 hover:border-amber-500/50`}
-        >
-          <div className="flex items-center gap-1 text-[10px] sm:text-xs font-bold text-amber-400 uppercase tracking-wider">
-            <Compass className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-            <span className="truncate">{activeQuest.title}</span>
-          </div>
-          <div className="text-[11px] sm:text-sm text-neutral-200 font-medium mt-0.5 line-clamp-1">
-            {firstIncompleteObj.description}
-          </div>
-          <div className="text-[9px] sm:text-xs font-mono text-amber-300/90 mt-0.5">
-            Progress: {firstIncompleteObj.current} / {firstIncompleteObj.target}
-          </div>
-        </button>
-      )}
+
 
       {/* --- Center: Reticle, Hitmarker & Floating Damage Numbers --- */}
       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -842,13 +857,13 @@ export const HUD: React.FC<HUDProps> = ({
           <button
             type="button"
             onClick={() => onInteract?.()}
-            className="pointer-events-auto absolute mt-16 sm:mt-18 rounded-2xl bg-amber-500 hover:bg-amber-400 active:bg-amber-300 text-neutral-950 px-3.5 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-black shadow-2xl border-2 border-amber-300 tracking-wide max-w-[90vw] text-center cursor-pointer active:scale-95 transition-all flex items-center gap-2"
+            className="pointer-events-auto absolute mt-14 sm:mt-18 rounded-2xl bg-amber-500 hover:bg-amber-400 active:bg-amber-300 text-neutral-950 px-3 py-1.5 sm:px-4 sm:py-2 text-[11px] sm:text-sm font-black shadow-2xl border-2 border-amber-300 tracking-wide max-w-[82vw] sm:max-w-[70vw] text-center cursor-pointer active:scale-95 transition-all flex items-center gap-2"
             title="Tap to interact"
           >
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-neutral-950/20 text-[10px] font-black uppercase">
-              TAP
+            <span className="flex h-4 w-4 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-full bg-neutral-950/20 text-[9px] sm:text-[10px] font-black uppercase">
+              E
             </span>
-            <span>
+            <span className="truncate">
               {interactionPrompt.replace(/\[E\]\s*/i, '').replace(/\[E\]/gi, '').trim() || 'INTERACT'}
             </span>
           </button>
@@ -1222,15 +1237,16 @@ export const HUD: React.FC<HUDProps> = ({
           )}
         </div>
 
-        {/* 8-Slot Hotbar (Full width in Portrait above thumb zones; bounded in Landscape between joystick & action buttons) */}
+        {/* 8-Slot Hotbar (5-slot portrait bank toggle on < sm; full 8 slots on >= sm / landscape) */}
         <div className="flex items-center gap-1 sm:gap-1.5 rounded-2xl bg-neutral-950/90 p-1 sm:p-2 border border-neutral-800/90 shadow-2xl overflow-x-auto max-w-[94vw] [@media(orientation:landscape)]:max-w-[calc(100vw-19.5rem)] md:[@media(orientation:landscape)]:max-w-[calc(100vw-23rem)] lg:max-w-none">
           {hotbar.slice(0, 8).map((slot, idx) => {
             const isSelected = selectedIndex === idx;
+            const visibleInPortraitBank = portraitBank === 0 ? idx < 5 : idx >= 5;
             return (
               <button
                 key={idx}
                 onClick={() => onSelectSlot(idx)}
-                className={`relative flex h-9 w-9 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 flex-col items-center justify-center rounded-xl border transition-all cursor-pointer ${
+                className={`${visibleInPortraitBank ? 'flex' : 'hidden sm:flex'} relative h-9 w-9 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 flex-col items-center justify-center rounded-xl border transition-all cursor-pointer ${
                   isSelected
                     ? 'border-amber-400 bg-amber-500/25 shadow-lg shadow-amber-500/20 scale-105'
                     : 'border-neutral-800 bg-neutral-900/80 hover:border-neutral-700'
@@ -1258,8 +1274,16 @@ export const HUD: React.FC<HUDProps> = ({
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setPortraitBank((prev) => (prev === 0 ? 1 : 0))}
+            className="flex sm:hidden h-9 px-2 shrink-0 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-[9px] font-mono font-bold text-amber-300 active:scale-95 cursor-pointer"
+            title="Switch Hotbar Bank (1-5 / 6-8)"
+          >
+            {portraitBank === 0 ? '1-5' : '6-8'}
+          </button>
         </div>
       </div>
     </div>
   );
-};
+});

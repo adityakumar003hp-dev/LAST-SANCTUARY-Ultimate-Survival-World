@@ -8,6 +8,7 @@ export class UnifiedPhysicsManager {
   public debugGroup: THREE.Group | null = null;
   public isDebugActive: boolean = false;
   private scene: THREE.Scene;
+  private _nearbyColliders: SolidCollider[] = [];
 
   // Surface physics profiles
   public surfaceProfiles: Record<SurfaceMaterialType, SurfacePhysicsProfile> = {
@@ -102,6 +103,20 @@ export class UnifiedPhysicsManager {
     if (c) c.isOpen = isOpen;
   }
 
+  private readonly _resolvePosScratch = new THREE.Vector3();
+  private readonly _hitNormalScratch = new THREE.Vector3();
+  private readonly _resolveResult: {
+    resolvedPos: THREE.Vector3;
+    collided: boolean;
+    collidedWith: SolidCollider | null;
+    hitNormal: THREE.Vector3 | null;
+  } = {
+    resolvedPos: this._resolvePosScratch,
+    collided: false,
+    collidedWith: null,
+    hitNormal: null,
+  };
+
   // --- Authoritative Player & Entity Collision Resolution with Smooth Wall Sliding ---
   public resolveMovement(
     currentPos: THREE.Vector3,
@@ -115,17 +130,14 @@ export class UnifiedPhysicsManager {
     collidedWith: SolidCollider | null;
     hitNormal: THREE.Vector3 | null;
   } {
-    const result = desiredPos.clone();
+    const result = this._resolvePosScratch.copy(desiredPos);
     let hitNormal: THREE.Vector3 | null = null;
     let collidedWith: SolidCollider | null = null;
     let anyCollision = false;
 
-    // Movement delta
-    const deltaX = desiredPos.x - currentPos.x;
-    const deltaZ = desiredPos.z - currentPos.z;
-
-    // Fast distance query filter taking collider extents into account
-    const nearbyColliders: SolidCollider[] = [];
+    // Fast distance query filter taking collider extents into account (reusing pooled array)
+    const nearbyColliders = this._nearbyColliders;
+    nearbyColliders.length = 0;
     for (const c of this.colliders.values()) {
       if (c.id === ignoreId || !c.isSolid || c.isOpen) continue;
       const reachX = (c.halfExtents ? c.halfExtents.x : c.radius || 2) + playerRadius + 4.0;
@@ -143,7 +155,8 @@ export class UnifiedPhysicsManager {
 
     for (let pass = 0; pass < 2; pass++) {
       let passCollided = false;
-      for (const c of nearbyColliders) {
+      for (let ci = 0; ci < nearbyColliders.length; ci++) {
+        const c = nearbyColliders[ci];
         // Check vertical overlap
         const cBottom = c.position.y - (c.halfExtents ? c.halfExtents.y : 0);
         const cTop = c.position.y + (c.halfExtents ? c.halfExtents.y : c.height || 2.0);
@@ -177,7 +190,7 @@ export class UnifiedPhysicsManager {
               const signX = localX >= 0 ? 1 : -1;
               const normWorldX = signX * cosR;
               const normWorldZ = -signX * sinR;
-              hitNormal = new THREE.Vector3(normWorldX, 0, normWorldZ);
+              hitNormal = this._hitNormalScratch.set(normWorldX, 0, normWorldZ);
 
               // Wall slide: cancel displacement into the wall, keep tangent
               const pushDist = limitX - Math.abs(localX) + 0.005;
@@ -192,7 +205,7 @@ export class UnifiedPhysicsManager {
               const signZ = localZ >= 0 ? 1 : -1;
               const normWorldX = signZ * sinR;
               const normWorldZ = signZ * cosR;
-              hitNormal = new THREE.Vector3(normWorldX, 0, normWorldZ);
+              hitNormal = this._hitNormalScratch.set(normWorldX, 0, normWorldZ);
 
               const pushDist = limitZ - Math.abs(localZ) + 0.005;
               const pushZ = signZ * pushDist;
@@ -217,7 +230,7 @@ export class UnifiedPhysicsManager {
             const overlap = minDist - dist + 0.005;
             const nx = dx / dist;
             const nz = dz / dist;
-            hitNormal = new THREE.Vector3(nx, 0, nz);
+            hitNormal = this._hitNormalScratch.set(nx, 0, nz);
             testX += nx * overlap;
             testZ += nz * overlap;
           }
@@ -229,12 +242,11 @@ export class UnifiedPhysicsManager {
     result.x = testX;
     result.z = testZ;
 
-    return {
-      resolvedPos: result,
-      collided: anyCollision,
-      collidedWith,
-      hitNormal,
-    };
+    this._resolveResult.resolvedPos = result;
+    this._resolveResult.collided = anyCollision;
+    this._resolveResult.collidedWith = collidedWith;
+    this._resolveResult.hitNormal = hitNormal;
+    return this._resolveResult;
   }
 
   // --- Step-Up Calculation for Curbs, Steps & Door Thresholds ---

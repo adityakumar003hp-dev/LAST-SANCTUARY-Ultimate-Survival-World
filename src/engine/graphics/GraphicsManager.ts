@@ -36,8 +36,6 @@ export interface GraphicsEffectiveTarget {
   bloomStrength: number;
   bloomRadius: number;
   bloomThreshold: number;
-  motionBlurEnabled: boolean;
-  motionBlurIntensity: number;
   dynamicResolutionEnabled: boolean;
   dynamicResolutionScale: number;
   upscaleSharpening: number;
@@ -55,10 +53,6 @@ export interface GraphicsEffectiveTarget {
 
 export function clampRenderScale(value: number): number {
   return Math.max(0.6, Math.min(2.0, Math.round(value * 20) / 20));
-}
-
-export function clampMotionBlurIntensity(value: number): number {
-  return Math.max(0.25, Math.min(1.5, Math.round(value * 20) / 20));
 }
 
 export function clampDynamicMinScale(value: number): number {
@@ -93,8 +87,6 @@ export function getPresetGraphicsConfig(
       shadowResolution: 0,
       postProcessingEnabled: false,
       bloomEnabled: false,
-      motionBlurEnabled: false,
-      motionBlurIntensity: 0.65,
       dynamicResolutionEnabled: !caps.isSoftwareGl,
       dynamicResolutionMinScale: 0.75,
       anisotropyLevel: 1,
@@ -113,10 +105,8 @@ export function getPresetGraphicsConfig(
       renderScale: null,
       shadowsEnabled: !caps.isMobile && !lowMem,
       shadowResolution: caps.isMobile || lowMem ? 0 : desktopShadowCap,
-      postProcessingEnabled: !caps.isMobile && !lowMem,
+      postProcessingEnabled: false,
       bloomEnabled: false,
-      motionBlurEnabled: !caps.isMobile,
-      motionBlurIntensity: 0.85,
       dynamicResolutionEnabled: true,
       dynamicResolutionMinScale: 0.75,
       anisotropyLevel: 4,
@@ -137,8 +127,6 @@ export function getPresetGraphicsConfig(
       shadowResolution: caps.isMobile || lowMem ? 0 : desktopShadowCap,
       postProcessingEnabled: !caps.isMobile && !lowMem,
       bloomEnabled: !caps.isMobile && !lowMem,
-      motionBlurEnabled: !caps.isMobile,
-      motionBlurIntensity: 0.95,
       dynamicResolutionEnabled: true,
       dynamicResolutionMinScale: 0.75,
       anisotropyLevel: caps.isMobile || lowMem ? 4 : 8,
@@ -160,8 +148,6 @@ export function getPresetGraphicsConfig(
       shadowResolution: constrained ? 0 : desktopShadowCap,
       postProcessingEnabled: !constrained,
       bloomEnabled: !constrained,
-      motionBlurEnabled: !caps.isMobile,
-      motionBlurIntensity: 1.05,
       dynamicResolutionEnabled: true,
       dynamicResolutionMinScale: 0.75,
       anisotropyLevel: constrained ? 4 : 16,
@@ -182,8 +168,6 @@ export function getPresetGraphicsConfig(
     shadowResolution: caps.isMobile || lowMem ? 0 : desktopShadowCap,
     postProcessingEnabled: !caps.isMobile && !lowMem,
     bloomEnabled: !caps.isMobile && !lowMem,
-    motionBlurEnabled: !caps.isMobile,
-    motionBlurIntensity: 1.0,
     dynamicResolutionEnabled: true,
     dynamicResolutionMinScale: 0.75,
     anisotropyLevel: caps.isMobile || lowMem ? 4 : 8,
@@ -246,14 +230,6 @@ export function loadStoredGraphicsConfig(
               : base.postProcessingEnabled,
           bloomEnabled:
             typeof parsed.bloomEnabled === 'boolean' ? parsed.bloomEnabled && !constrainedDevice : base.bloomEnabled,
-          motionBlurEnabled:
-            typeof parsed.motionBlurEnabled === 'boolean'
-              ? parsed.motionBlurEnabled && !caps.isSoftwareGl
-              : base.motionBlurEnabled,
-          motionBlurIntensity:
-            typeof parsed.motionBlurIntensity === 'number' && Number.isFinite(parsed.motionBlurIntensity)
-              ? clampMotionBlurIntensity(parsed.motionBlurIntensity)
-              : base.motionBlurIntensity,
           dynamicResolutionEnabled:
             typeof parsed.dynamicResolutionEnabled === 'boolean'
               ? parsed.dynamicResolutionEnabled && !caps.isSoftwareGl
@@ -434,7 +410,11 @@ export class GraphicsManager {
   public contextHealth: 'healthy' | 'recovering' | 'safe_mode' = 'healthy';
   public contextLossCount: number = 0;
 
-  private frameTimeHistory: number[] = [];
+  private frameTimeRing: Float32Array = new Float32Array(60);
+  private frameTimeSortScratch: Float32Array = new Float32Array(60);
+  private frameTimeCount: number = 0;
+  private frameTimeCursor: number = 0;
+  private frameTimeSortTick: number = 0;
   private lowFpsTimer: number = 0;
   private recoveryTimer: number = 0;
   private chunkCooldownFrames: number = 0;
@@ -509,9 +489,6 @@ export class GraphicsManager {
     if (patch.maxLocalLights !== undefined) {
       next.maxLocalLights = Math.max(2, Math.min(6, Math.round(patch.maxLocalLights)));
     }
-    if (patch.motionBlurIntensity !== undefined) {
-      next.motionBlurIntensity = clampMotionBlurIntensity(patch.motionBlurIntensity);
-    }
     if (patch.dynamicResolutionMinScale !== undefined) {
       next.dynamicResolutionMinScale = clampDynamicMinScale(patch.dynamicResolutionMinScale);
     }
@@ -523,7 +500,6 @@ export class GraphicsManager {
       next.shadowsEnabled = false;
       next.postProcessingEnabled = false;
       next.bloomEnabled = false;
-      next.motionBlurEnabled = false;
       next.dynamicResolutionEnabled = false;
       next.shadowResolution = 0;
       next.anisotropyLevel = 1;
@@ -536,9 +512,6 @@ export class GraphicsManager {
       next.shadowResolution = 0;
       next.postProcessingEnabled = false;
       next.bloomEnabled = false;
-      if (this.caps.isMobile) {
-        next.motionBlurEnabled = false;
-      }
       next.anisotropyLevel = next.anisotropyLevel > 4 ? 4 : next.anisotropyLevel;
       next.viewDistanceChunks = Math.min(next.viewDistanceChunks, 2);
       next.particleDensity = Math.min(next.particleDensity, 0.75);
@@ -685,8 +658,6 @@ export class GraphicsManager {
               ? 'high'
               : 'ultra';
 
-    const motionBlurEnabled =
-      this.config.motionBlurEnabled && !this.caps.isSoftwareGl && hasComposer && this.governorLevel < 3;
     const dynamicResolutionEnabled = this.config.dynamicResolutionEnabled && !this.caps.isSoftwareGl;
     const dynamicResolutionScale = dynamicResolutionEnabled
       ? Math.max(this.config.dynamicResolutionMinScale, Math.min(1.0, this.dynamicResolutionScale))
@@ -709,8 +680,6 @@ export class GraphicsManager {
       bloomStrength: (preset === 'ultra_5x' || preset === 'absolute_realism') ? 0.24 : 0.17,
       bloomRadius: (preset === 'ultra_5x' || preset === 'absolute_realism') ? 0.45 : 0.36,
       bloomThreshold: (preset === 'ultra_5x' || preset === 'absolute_realism') ? 0.86 : 0.91,
-      motionBlurEnabled,
-      motionBlurIntensity: this.config.motionBlurIntensity,
       dynamicResolutionEnabled,
       dynamicResolutionScale,
       upscaleSharpening,
@@ -749,13 +718,27 @@ export class GraphicsManager {
       this.rollingFps = this.rollingFps * 0.9 + instFps * 0.1;
       this.avgFrameTimeMs = this.avgFrameTimeMs * 0.9 + elapsedMs * 0.1;
 
-      this.frameTimeHistory.push(elapsedMs);
-      if (this.frameTimeHistory.length > 60) {
-        this.frameTimeHistory.shift();
-      }
-      if (this.frameTimeHistory.length >= 10) {
-        const sorted = [...this.frameTimeHistory].sort((a, b) => a - b);
-        this.p95FrameTimeMs = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+      this.frameTimeRing[this.frameTimeCursor] = elapsedMs;
+      this.frameTimeCursor = (this.frameTimeCursor + 1) % 60;
+      if (this.frameTimeCount < 60) this.frameTimeCount++;
+      this.frameTimeSortTick = (this.frameTimeSortTick + 1) & 7;
+      if (this.frameTimeCount >= 10 && this.frameTimeSortTick === 0) {
+        const len = this.frameTimeCount;
+        const scratch = this.frameTimeSortScratch;
+        for (let i = 0; i < len; i++) {
+          scratch[i] = this.frameTimeRing[i];
+        }
+        // Allocation-free insertion sort on <=60 elements
+        for (let i = 1; i < len; i++) {
+          const v = scratch[i];
+          let j = i - 1;
+          while (j >= 0 && scratch[j] > v) {
+            scratch[j + 1] = scratch[j];
+            j--;
+          }
+          scratch[j + 1] = v;
+        }
+        this.p95FrameTimeMs = scratch[Math.min(len - 1, Math.floor(len * 0.95))];
       }
       if (elapsedMs > 46 && !isPaused) {
         this.frameSpikeCount++;
@@ -803,18 +786,27 @@ export class GraphicsManager {
     if (this.config.dynamicResolutionEnabled) {
       const minScale = this.config.dynamicResolutionMinScale;
       const rawTiers = [1.0, 0.92, 0.85, 0.75, 0.70, 0.65, 0.60];
-      const tiers = rawTiers.filter((t) => t >= minScale - 0.001);
-      if (tiers.length === 0 || tiers[tiers.length - 1] > minScale + 0.01) {
-        tiers.push(minScale);
-      }
+      let tierLen = 0;
       let currIdx = 0;
       let bestDiff = Infinity;
-      for (let i = 0; i < tiers.length; i++) {
-        const diff = Math.abs(tiers[i] - this.dynamicResolutionScale);
-        if (diff < bestDiff) {
-          bestDiff = diff;
-          currIdx = i;
+      let minTier = rawTiers[0];
+      for (let i = 0; i < rawTiers.length; i++) {
+        const t = rawTiers[i];
+        if (t >= minScale - 0.001) {
+          tierLen++;
+          minTier = t;
+          const diff = Math.abs(t - this.dynamicResolutionScale);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            currIdx = i;
+          }
         }
+      }
+      const hasCustomFloor = tierLen === 0 || minTier > minScale + 0.01;
+      const maxIdx = hasCustomFloor ? tierLen : Math.max(0, tierLen - 1);
+      const getTier = (idx: number): number => (idx < tierLen ? rawTiers[idx] : minScale);
+      if (hasCustomFloor && Math.abs(minScale - this.dynamicResolutionScale) < bestDiff) {
+        currIdx = tierLen;
       }
 
       this.combatActionActive = combatIntensity >= 0.22;
@@ -825,16 +817,17 @@ export class GraphicsManager {
         this.avgFrameTimeMs > frameBudgetThreshold ||
         (combatIntensity >= 0.45 && this.p95FrameTimeMs > targetFrameMs * 1.16);
 
-      if (needsDownscale && currIdx < tiers.length - 1) {
+      if (needsDownscale && currIdx < maxIdx) {
         this.drsRecoverTimer = 0;
         this.drsStepTimer += rawElapsedSec;
         const stepInterval = this.config.lowHeatSaver && frameWorkMs > 22 ? 0.1 : combatIntensity >= 0.45 ? 0.35 : 0.75;
         if (this.drsStepTimer >= stepInterval) {
           this.drsStepTimer = 0;
-          const jump = this.rollingFps < targetFps * 0.72 && currIdx + 2 < tiers.length ? 2 : 1;
-          const nextIdx = Math.min(tiers.length - 1, currIdx + jump);
-          if (Math.abs(tiers[nextIdx] - this.dynamicResolutionScale) > 0.015) {
-            this.dynamicResolutionScale = tiers[nextIdx];
+          const jump = this.rollingFps < targetFps * 0.72 && currIdx + 2 <= maxIdx ? 2 : 1;
+          const nextIdx = Math.min(maxIdx, currIdx + jump);
+          const nextTier = getTier(nextIdx);
+          if (Math.abs(nextTier - this.dynamicResolutionScale) > 0.015) {
+            this.dynamicResolutionScale = nextTier;
             changed = true;
           }
         }
@@ -849,8 +842,9 @@ export class GraphicsManager {
           if (this.drsRecoverTimer >= 2.2) {
             this.drsRecoverTimer = 0;
             const nextIdx = Math.max(0, currIdx - 1);
-            if (Math.abs(tiers[nextIdx] - this.dynamicResolutionScale) > 0.015) {
-              this.dynamicResolutionScale = tiers[nextIdx];
+            const nextTier = getTier(nextIdx);
+            if (Math.abs(nextTier - this.dynamicResolutionScale) > 0.015) {
+              this.dynamicResolutionScale = nextTier;
               changed = true;
             }
           }
@@ -1132,8 +1126,6 @@ export class GraphicsManager {
       shadowsEnabled: effective.shadowsEnabled,
       postProcessingEnabled: effective.postProcessingEnabled,
       bloomEnabled: effective.bloomEnabled,
-      motionBlurEnabled: effective.motionBlurEnabled,
-      motionBlurIntensity: effective.motionBlurIntensity,
       dynamicResolutionEnabled: effective.dynamicResolutionEnabled,
       dynamicResolutionMinScale: this.config.dynamicResolutionMinScale,
       dynamicResolutionScale: internalScale,

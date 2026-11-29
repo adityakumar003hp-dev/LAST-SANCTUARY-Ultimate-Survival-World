@@ -81,11 +81,11 @@ export class AtmosphericSky {
 
         float fbm(vec2 p) {
           float v = 0.0;
-          float a = 0.5;
+          float a = 0.52;
           mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
-          for (int i = 0; i < 5; i++) {
+          for (int i = 0; i < 3; i++) {
             v += a * noise(p);
-            p = rot * p * 2.03 + vec2(1.7, 9.2);
+            p = rot * p * 2.04 + vec2(1.7, 9.2);
             a *= 0.5;
           }
           return v;
@@ -199,6 +199,7 @@ export class AtmosphericSky {
     });
 
     this.skyMesh = new THREE.Mesh(domeGeo, this.skyMaterial);
+    this.skyMesh.frustumCulled = false;
     this.group.add(this.skyMesh);
 
     // 2. Realistic Chromatic Starfield Constellations
@@ -241,6 +242,7 @@ export class AtmosphericSky {
     });
 
     this.starsPoints = new THREE.Points(this.starsGeometry, starsMaterial);
+    this.starsPoints.frustumCulled = false;
     this.group.add(this.starsPoints);
 
     scene.add(this.group);
@@ -324,8 +326,9 @@ export class AtmosphericSky {
     }
   }
 
-  public getHorizonColor(): THREE.Color {
-    return (this.skyMaterial.uniforms.horizonColor.value as THREE.Color).clone();
+  public getHorizonColor(out?: THREE.Color): THREE.Color {
+    const c = this.skyMaterial.uniforms.horizonColor.value as THREE.Color;
+    return out ? out.copy(c) : c;
   }
 
   public dispose() {

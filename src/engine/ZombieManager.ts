@@ -19,6 +19,7 @@ export class ZombieManager {
   public zombieMeshes: Map<string, THREE.Group> = new Map();
   private animPhaseMap: Map<string, number> = new Map();
   private staggerMap: Map<string, number> = new Map();
+  private flashTimers: Map<string, number> = new Map();
   private deathBaseRotMap: Map<string, number> = new Map();
   private animClock: number = 0;
   private nextId: number = 1;
@@ -240,11 +241,16 @@ export class ZombieManager {
     this.zombieMeshes.clear();
     this.animPhaseMap.clear();
     this.staggerMap.clear();
+    this.flashTimers.clear();
     this.deathBaseRotMap.clear();
   }
 
-  private moveZombieWithCollision(z: ZombieEntity, nextX: number, nextZ: number) {
-    const phys = UnifiedPhysicsManager.getInstance();
+  private moveZombieWithCollision(
+    z: ZombieEntity,
+    nextX: number,
+    nextZ: number,
+    phys: UnifiedPhysicsManager | null = UnifiedPhysicsManager.getInstance()
+  ) {
     const radius = (z.type === 'brute' ? 0.72 : 0.42) * (z.victimScale ?? 1);
     const current = ZombieManager._tmpCur.set(z.position[0], z.position[1], z.position[2]);
     const totalDistance = Math.hypot(nextX - current.x, nextZ - current.z);
@@ -279,7 +285,29 @@ export class ZombieManager {
     onLivingTargetAttacked?: (targetId: string, kind: 'citizen' | 'survivor' | 'settlement' | 'wildlife', zombieId: string) => void
   ) {
     this.animClock += delta;
+    const physMgr = UnifiedPhysicsManager.getInstance();
     const toRemove: string[] = [];
+
+    if (this.flashTimers.size > 0) {
+      this.flashTimers.forEach((remaining, zid) => {
+        const next = remaining - delta;
+        if (next <= 0) {
+          this.flashTimers.delete(zid);
+          const fMesh = this.zombieMeshes.get(zid);
+          const rig = fMesh?.userData.__zRig;
+          if (rig?.meshes) {
+            for (let m = 0; m < rig.meshes.length; m++) {
+              const child = rig.meshes[m];
+              if (child.userData.origMaterial) {
+                child.material = child.userData.origMaterial;
+              }
+            }
+          }
+        } else {
+          this.flashTimers.set(zid, next);
+        }
+      });
+    }
 
     for (let i = 0; i < this.zombies.length; i++) {
       const z = this.zombies[i];
@@ -348,15 +376,16 @@ export class ZombieManager {
         const attackLunge = isAttacking ? Math.sin(((z.attackCooldown - 0.7) / 0.5) * Math.PI) : 0;
         const staggerLean = stagger > 0 ? -(stagger / 0.35) * 0.45 : 0;
 
-        const leftLeg = mesh.getObjectByName('leftLeg');
-        const rightLeg = mesh.getObjectByName('rightLeg');
-        const leftShin = mesh.getObjectByName('leftShin');
-        const rightShin = mesh.getObjectByName('rightShin');
-        const leftArm = mesh.getObjectByName('leftArm');
-        const rightArm = mesh.getObjectByName('rightArm');
-        const leftForearm = mesh.getObjectByName('leftForearm');
-        const rightForearm = mesh.getObjectByName('rightForearm');
-        const head = mesh.getObjectByName('head');
+        const rig = mesh.userData.__zRig;
+        const leftLeg = rig?.leftLeg;
+        const rightLeg = rig?.rightLeg;
+        const leftShin = rig?.leftShin;
+        const rightShin = rig?.rightShin;
+        const leftArm = rig?.leftArm;
+        const rightArm = rig?.rightArm;
+        const leftForearm = rig?.leftForearm;
+        const rightForearm = rig?.rightForearm;
+        const head = rig?.head;
 
         if (leftLeg && rightLeg) {
           const legAmp = z.state === 'idle' ? 0.14 : isFast ? 0.68 : isHeavy ? 0.38 : 0.5;
@@ -453,14 +482,14 @@ export class ZombieManager {
           const dirX = dx / distToPlayer;
           const dirZ = dz / distToPlayer;
 
-          this.moveZombieWithCollision(z, z.position[0] + dirX * z.speed * delta, z.position[2] + dirZ * z.speed * delta);
+          this.moveZombieWithCollision(z, z.position[0] + dirX * z.speed * delta, z.position[2] + dirZ * z.speed * delta, physMgr);
 
           z.rotationY = Math.atan2(dirX, dirZ);
         }
       } else {
         // Idle wander
         z.state = 'idle';
-        this.moveZombieWithCollision(z, z.position[0] + Math.sin(z.rotationY) * 0.4 * delta, z.position[2] + Math.cos(z.rotationY) * 0.4 * delta);
+        this.moveZombieWithCollision(z, z.position[0] + Math.sin(z.rotationY) * 0.4 * delta, z.position[2] + Math.cos(z.rotationY) * 0.4 * delta, physMgr);
         if (Math.random() < 0.01) {
           z.rotationY += (Math.random() - 0.5) * 1.5;
         }
@@ -470,26 +499,29 @@ export class ZombieManager {
       mesh.position.set(z.position[0], z.position[1], z.position[2]);
       mesh.rotation.y = z.rotationY;
 
-      const physMgr = UnifiedPhysicsManager.getInstance();
       if (physMgr) {
         physMgr.updateColliderPosition(z.id, z.position, z.rotationY);
       }
     }
 
-    // Cleanup dead zombies
-    toRemove.forEach((id) => {
-      const mesh = this.zombieMeshes.get(id);
-      if (mesh) this.scene.remove(mesh);
-      this.zombieMeshes.delete(id);
-      this.animPhaseMap.delete(id);
-      this.staggerMap.delete(id);
-      this.deathBaseRotMap.delete(id);
-      this.zombies = this.zombies.filter((z) => z.id !== id);
-      const physMgr = UnifiedPhysicsManager.getInstance();
-      if (physMgr) {
-        physMgr.unregisterCollider(id);
+    // Cleanup dead zombies in a single pass
+    if (toRemove.length > 0) {
+      const removeSet = new Set(toRemove);
+      for (let i = 0; i < toRemove.length; i++) {
+        const id = toRemove[i];
+        const mesh = this.zombieMeshes.get(id);
+        if (mesh) this.scene.remove(mesh);
+        this.zombieMeshes.delete(id);
+        this.animPhaseMap.delete(id);
+        this.staggerMap.delete(id);
+        this.flashTimers.delete(id);
+        this.deathBaseRotMap.delete(id);
+        if (physMgr) {
+          physMgr.unregisterCollider(id);
+        }
       }
-    });
+      this.zombies = this.zombies.filter((z) => !removeSet.has(z.id));
+    }
   }
 
   public updateFrustumCulling(frustum: THREE.Frustum, camPos: THREE.Vector3) {
@@ -528,24 +560,27 @@ export class ZombieManager {
       // Knockback
       this.moveZombieWithCollision(z, z.position[0] - Math.sin(z.rotationY) * knockbackStrength, z.position[2] - Math.cos(z.rotationY) * knockbackStrength);
 
-      // Brief impact flash pulse while keeping organic silhouettes intact
-      mesh.traverse((c) => {
-        if (c instanceof THREE.Mesh) {
+      // Brief impact flash pulse driven by update loop (no setTimeout leaks)
+      const rigMeshes: THREE.Mesh[] | undefined = mesh.userData.__zRig?.meshes;
+      if (rigMeshes) {
+        for (let m = 0; m < rigMeshes.length; m++) {
+          const c = rigMeshes[m];
           if (!c.userData.origMaterial) {
             c.userData.origMaterial = c.material;
           }
           c.material = this.eyeMat;
         }
-      });
-      setTimeout(() => {
-        if (mesh) {
-          mesh.traverse((c) => {
-            if (c instanceof THREE.Mesh && c.userData.origMaterial) {
-              c.material = c.userData.origMaterial;
+      } else {
+        mesh.traverse((c) => {
+          if (c instanceof THREE.Mesh) {
+            if (!c.userData.origMaterial) {
+              c.userData.origMaterial = c.material;
             }
-          });
-        }
-      }, 75);
+            c.material = this.eyeMat;
+          }
+        });
+      }
+      this.flashTimers.set(zombieId, 0.075);
     }
 
     if (z.health <= 0) {
@@ -588,6 +623,23 @@ export class ZombieManager {
     const group = buildRealisticZombie(z.type, scale * (z.victimScale ?? 1), z.victimAppearance);
     group.position.set(z.position[0], z.position[1], z.position[2]);
     group.rotation.y = z.rotationY;
+
+    const meshes: THREE.Mesh[] = [];
+    group.traverse((c) => {
+      if (c instanceof THREE.Mesh) meshes.push(c);
+    });
+    group.userData.__zRig = {
+      leftLeg: group.getObjectByName('leftLeg') ?? null,
+      rightLeg: group.getObjectByName('rightLeg') ?? null,
+      leftShin: group.getObjectByName('leftShin') ?? null,
+      rightShin: group.getObjectByName('rightShin') ?? null,
+      leftArm: group.getObjectByName('leftArm') ?? null,
+      rightArm: group.getObjectByName('rightArm') ?? null,
+      leftForearm: group.getObjectByName('leftForearm') ?? null,
+      rightForearm: group.getObjectByName('rightForearm') ?? null,
+      head: group.getObjectByName('head') ?? null,
+      meshes,
+    };
 
     this.scene.add(group);
     this.zombieMeshes.set(z.id, group);

@@ -14,6 +14,10 @@ interface FloraGeoCache {
   bushClump: THREE.IcosahedronGeometry;
   berry: THREE.SphereGeometry;
   cactusCol: THREE.CylinderGeometry;
+  scrapChassis: THREE.BoxGeometry;
+  scrapHood: THREE.BoxGeometry;
+  scrapWheel: THREE.CylinderGeometry;
+  scrapGirder: THREE.BoxGeometry;
 }
 
 let floraCache: FloraGeoCache | null = null;
@@ -109,6 +113,10 @@ function getFloraGeos(): FloraGeoCache {
     bushClump,
     berry: new THREE.SphereGeometry(0.075, 7, 6),
     cactusCol,
+    scrapChassis: new THREE.BoxGeometry(2.3, 0.62, 1.25),
+    scrapHood: new THREE.BoxGeometry(1.0, 0.1, 1.16),
+    scrapWheel: new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12),
+    scrapGirder: new THREE.BoxGeometry(0.14, 1.5, 0.14),
   };
   Object.values(floraCache).forEach((geo) => {
     (geo as THREE.BufferGeometry).userData.__sharedResource = true;
@@ -333,26 +341,27 @@ export function buildRealisticBerryBush(): THREE.Group {
 }
 
 export function buildRealisticScrapWreck(): THREE.Group {
+  const geos = getFloraGeos();
   const scrapMat = getPooledScrapMat();
   const darkMat = getPooledRockMat();
   const group = new THREE.Group();
 
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.62, 1.25), scrapMat);
+  const chassis = new THREE.Mesh(geos.scrapChassis, scrapMat);
   chassis.position.set(0, 0.34, 0);
   chassis.rotation.z = 0.08;
   chassis.castShadow = true;
   chassis.receiveShadow = true;
 
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.1, 1.16), scrapMat);
+  const hood = new THREE.Mesh(geos.scrapHood, scrapMat);
   hood.position.set(0.62, 0.78, 0);
   hood.rotation.z = -0.24;
   hood.castShadow = true;
 
-  const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12), darkMat);
+  const wheel = new THREE.Mesh(geos.scrapWheel, darkMat);
   wheel.rotation.x = Math.PI / 2;
   wheel.position.set(-0.75, 0.36, 0.68);
 
-  const girder = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.5, 0.14), scrapMat);
+  const girder = new THREE.Mesh(geos.scrapGirder, scrapMat);
   girder.position.set(0.3, 0.72, -0.35);
   girder.rotation.x = 0.35;
 

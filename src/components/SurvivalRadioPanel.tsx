@@ -62,7 +62,7 @@ export const SurvivalRadioPanel: React.FC<SurvivalRadioPanelProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="pointer-events-auto fixed bottom-28 right-3 sm:right-4 z-40 w-[min(22rem,calc(100vw-1.5rem))] rounded-2xl border border-neutral-800 bg-neutral-950/92 p-4 text-neutral-100 shadow-2xl backdrop-blur-sm">
+    <div className="pointer-events-auto fixed bottom-28 right-3 sm:right-4 z-40 w-[min(22rem,calc(100vw-1.5rem))] rounded-2xl border border-neutral-800 bg-neutral-950/95 p-4 text-neutral-100 shadow-2xl">
       <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2.5">
         <div className="flex items-center gap-2 min-w-0">
           <Radio className="h-4 w-4 text-amber-400 shrink-0" />

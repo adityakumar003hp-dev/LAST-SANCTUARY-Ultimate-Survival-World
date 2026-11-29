@@ -192,6 +192,8 @@ export class PrologueManager {
       this.shelterMgr.update(delta);
       this.townMgr.update(delta, this.engine.isNight, this.outbreakMgr.isOutbreakActive, this.engine.player.position, this.engine.camera.position);
       this.companionMgr.update(delta, this.engine.player.position, false, this.townMgr.apartmentBuilding);
+      const campaignDay = this.engine.storylineManager?.campaignDay ?? this.engine.dayCount;
+      this.meteorMgr.update(delta, this.engine.zombieMgr, campaignDay);
       // Keep the outbreak simulation alive after the campaign unlocks free roam.
       if (this.outbreakMgr.isOutbreakActive) this.outbreakMgr.update(delta, this.engine.player.position, this.engine.isNight);
       return;
@@ -221,7 +223,8 @@ export class PrologueManager {
     this.shelterMgr.update(delta);
 
     // Meteor bolide simulation update
-    const { impactJustOccurred, screenShake } = this.meteorMgr.update(delta);
+    const campaignDay = this.engine.storylineManager?.campaignDay ?? this.engine.dayCount;
+    const { impactJustOccurred, screenShake } = this.meteorMgr.update(delta, this.engine.zombieMgr, campaignDay);
     if (screenShake > 0) {
       this.engine.player.shakeCamera(screenShake);
     }
@@ -1103,6 +1106,9 @@ export class PrologueManager {
   }
 
   public onMeteorImpacted() {
+    this.meteorMgr.spawnPhysicalCrater();
+    this.meteorMgr.spawnEmergencyResponse();
+    this.meteorMgr.triggerExposedSixteen();
     this.cinematicCam.playTrack('impact_view', 3.2, () => {
       this.cinematicCam.endCinematic();
       if (this.engine.player) {
@@ -1148,8 +1154,10 @@ export class PrologueManager {
     this.companionMgr.teleportTo('rohan', [-7.2, 0, 19.4], Math.PI / 2);
     this.companionMgr.setAllFollowing(false);
 
-    // Spawn physical meteorite crater
+    // Spawn physical meteorite crater, emergency response & exposed 16 tracking
     this.meteorMgr.spawnPhysicalCrater();
+    this.meteorMgr.spawnEmergencyResponse();
+    this.meteorMgr.triggerExposedSixteen();
 
     // Reward starter survival equipment
     this.engine.callbacks.onItemCollected('canned_beans', 4);

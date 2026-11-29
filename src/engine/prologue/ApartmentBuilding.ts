@@ -66,6 +66,8 @@ export class ApartmentBuilding {
   private currentWeatherType = 'clear';
   public liveMediaFeed: SharedBroadcastScreenFeed | null = null;
   private lastTvEmergencyFlag = false;
+  private lastWallClockKey = '';
+  private lastComputerScreenKey = '';
 
   // Floor groups for camera-aware cutaways & object bindings
   public floor1Group: THREE.Group;
@@ -1055,6 +1057,8 @@ export class ApartmentBuilding {
   private readonly _tmpCamRelNexus = new THREE.Vector3();
   private readonly _tmpPlayerRelAur = new THREE.Vector3();
   private readonly _tmpCamRelAur = new THREE.Vector3();
+  private nexusLiveTimer = 0.5;
+  private cachedNexusLiveCtx: NexusLiveContext | null = null;
 
   public update(
     delta: number,
@@ -1080,78 +1084,27 @@ export class ApartmentBuilding {
         cameraPos.y - this.origin.y,
         cameraPos.z - this.origin.z - 24
       );
-      const resolvedCtx = nexusLiveCtx || this.nexusLiveProvider?.();
-      const fallbackLive: NexusLiveContext = resolvedCtx || {
-        gameTimeMinutes: this.currentGameTimeMinutes,
-        dayCount: 1,
-        isNight: false,
-        isDusk: false,
-        trains: aiTrainMgr?.getDispatchTelemetry?.() || [],
-        stationSnapshot: aiTrainMgr?.getStationOperationsSnapshot?.() || null,
-        compound: {
-          mainGateOpen: this.compoundGateOpen,
-          westPedOpen: this.compoundPedestrianDoorsOpen[0],
-          eastPedOpen: this.compoundPedestrianDoorsOpen[1],
-          vehicleGate1Open: this.vehicleGateOpen,
-          vehicleGate2Open: this.vehicleGate2Open,
-          garageShutterOpen: this.garageShutterOpen,
-          turrets: this.turrets?.getTurretsTelemetry() || [],
-          aurelionSnapshot: this.getAurelionSnapshot(),
-          vehicles: [],
-        },
-        player: {
-          position: [playerPos.x, playerPos.y, playerPos.z],
-          yaw: 0,
-          health: 100,
-          maxHealth: 100,
-          infection: 0,
-          radiation: 0,
-        },
-        npcs: [],
-        outbreak: {
-          isLocalOutbreakActive: false,
-          globalMetrics: {
-            apocalypticSeverity: 0,
-            powerGridStability: 1,
-            totalPopulation: 0,
-            totalHealthy: 0,
-            totalTransforming: 0,
-            totalInfected: 0,
-            totalEvacuated: 0,
-            overrunCitiesCount: 0,
-            activeLocalPedestrians: 0,
-            citizenDailyMultiplier: 3.0,
-            zombieDailyMultiplier: 2.0,
-            activeConversionSeconds: 60,
-          },
-          cities: [],
-          activeZombies: [],
-          wildlifeCount: wildlifeMgr?.creatures?.length ?? 0,
-          territorialWildlifeCount: 0,
-          weather: {
-            weather: (this.currentWeatherType as any) || 'clear',
-            intensity: 0,
-            visibilityPercent: 100,
-            temperatureDelta: 0,
-            fogDensityMultiplier: 1,
-            rainCatchmentBonus: 0,
-            isHazardousToxic: false,
-            lightningFlash: 0,
-            overcast: 0,
-            windStrength: 0,
-            rainIntensity: 0,
-          },
-          supplyDrop: null,
-          extraction: { active: false, beaconUid: null, remainingSeconds: 0, totalSeconds: 90, completed: false },
-          discoveredChunksCount: 0,
-          exploredBounds: null,
-          baseAlarmArmed: false,
-          baseResearchUnlockedCount: 0,
-          baseResearchTotalCount: 0,
-          baseLevel: 2,
-        },
-      };
-      this.nexus.update(delta, playerRelNexus, camRelNexus, fallbackLive, { x: this.origin.x, z: this.origin.z }, (unlocked) => {
+      const isInsideNexus =
+        Math.abs(playerRelNexus.x) < 11.4 &&
+        Math.abs(playerRelNexus.z) < 9.4 &&
+        playerRelNexus.y >= 0.0 &&
+        playerRelNexus.y <= 32.5;
+      const camDistSqNexus = camRelNexus.x * camRelNexus.x + camRelNexus.z * camRelNexus.z;
+      const nearNexus = isInsideNexus || camDistSqNexus < 34 * 34;
+
+      let resolvedCtx: NexusLiveContext | null = nexusLiveCtx ?? null;
+      if (nearNexus) {
+        this.nexusLiveTimer += delta;
+        if (!resolvedCtx && (this.nexusLiveTimer >= 0.32 || !this.cachedNexusLiveCtx)) {
+          this.nexusLiveTimer = 0;
+          this.cachedNexusLiveCtx = this.nexusLiveProvider?.() ?? null;
+        }
+        if (!resolvedCtx) {
+          resolvedCtx = this.cachedNexusLiveCtx;
+        }
+      }
+
+      this.nexus.update(delta, playerRelNexus, camRelNexus, resolvedCtx, { x: this.origin.x, z: this.origin.z }, (unlocked) => {
         UnifiedPhysicsManager.getInstance()?.setDoorOpenState('nexus_f1_restricted_gate', unlocked);
       });
     }
@@ -1646,6 +1599,9 @@ export class ApartmentBuilding {
 
   public renderWallClockContent(timeMinutes: number = 360, dayCount: number = 1) {
     if (!this.wallClockCtx) return;
+    const clockKey = `${dayCount}:${Math.floor(timeMinutes)}`;
+    if (clockKey === this.lastWallClockKey) return;
+    this.lastWallClockKey = clockKey;
     const ctx = this.wallClockCtx;
     const w = this.wallClockCanvas.width;
     const h = this.wallClockCanvas.height;
@@ -1718,6 +1674,11 @@ export class ApartmentBuilding {
 
   public renderComputerScreenContent(stats?: any, day?: number, timeMinutes?: number) {
     if (!this.computerScreenCtx) return;
+    const hpKey = stats?.health !== undefined ? `${Math.round(stats.health)}/${stats.maxHealth}` : 'nom';
+    const staKey = stats?.stamina !== undefined ? `${Math.round(stats.stamina)}` : '100';
+    const compKey = `${day ?? ''}:${hpKey}:${staKey}`;
+    if (compKey === this.lastComputerScreenKey) return;
+    this.lastComputerScreenKey = compKey;
     const ctx = this.computerScreenCtx;
     const w = this.computerScreenCanvas.width;
     const h = this.computerScreenCanvas.height;
@@ -1954,6 +1915,7 @@ export class ApartmentBuilding {
     ctx.font = '12px monospace';
     ctx.fillText('[08:32:00] 20 Armed Perimeter Sentries ONLINE. ROE: HOSTILE NPC / ENEMY FACTION ONLY.', 28, 530);
     ctx.fillText('[08:34:15] Potable water filtration manifolds pressurised at 4.2 bar. 4 garage bays & 2 pad vehicles operational.', 28, 548);
+    if (this.securityScreenTexture) this.securityScreenTexture.needsUpdate = true;
   }
 
   public toggleTV(forceState?: boolean, isEmergency: boolean = false): boolean {
@@ -2295,9 +2257,12 @@ export class ApartmentBuilding {
     this.nexus?.dispose();
     this.group.traverse((o) => {
       if (o instanceof THREE.Mesh) {
-        o.geometry.dispose();
-        if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
-        else o.material.dispose();
+        if (o.geometry && !o.geometry.userData?.__sharedResource) o.geometry.dispose();
+        if (Array.isArray(o.material)) {
+          o.material.forEach((m) => { if (m && !m.userData?.__sharedResource) m.dispose(); });
+        } else if (o.material && !o.material.userData?.__sharedResource) {
+          o.material.dispose();
+        }
       }
     });
     this.floorLights = [];

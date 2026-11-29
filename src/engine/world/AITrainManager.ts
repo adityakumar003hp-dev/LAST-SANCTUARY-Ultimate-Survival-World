@@ -1270,20 +1270,54 @@ export class AITrainManager {
     this.railChunks.set(key, group);
   }
 
-  private ensureWorldGeometry(x: number, z: number, lineId: RailwayTrackLine): void {
+  private ensureWorldGeometry(
+    x: number,
+    z: number,
+    lineId: RailwayTrackLine,
+    budget: { chunksLeft: number; stationsLeft: number }
+  ): void {
     const chunkIdx = Math.floor(x / CHUNK_LENGTH);
     for (let c = chunkIdx - 2; c <= chunkIdx + 2; c++) {
-      this.buildRailChunk(lineId, z, c);
+      if (budget.chunksLeft <= 0) break;
+      const key = `${lineId}:${c}`;
+      if (!this.railChunks.has(key)) {
+        this.buildRailChunk(lineId, z, c);
+        budget.chunksLeft--;
+      }
     }
-    const stationIdx = Math.round(x / STATION_SPACING);
-    if (Math.abs(x - stationIdx * STATION_SPACING) < 700) {
-      this.buildStation(lineId, z, stationIdx);
+    if (budget.stationsLeft > 0) {
+      const stationIdx = Math.round(x / STATION_SPACING);
+      if (Math.abs(x - stationIdx * STATION_SPACING) < 700) {
+        const key = `station:${stationIdx}`;
+        if (!this.stationGroups.has(key)) {
+          this.buildStation(lineId, z, stationIdx);
+          budget.stationsLeft--;
+        }
+      }
     }
   }
 
   /** Animates station automation without requiring every facility to run a full AI tick. */
   private updateStationSystems(delta: number, playerPosition?: THREE.Vector3): void {
     const pPos = playerPosition ?? this.stationFallbackPlayerPos;
+    let anyStationNear = false;
+    for (const instance of this.megaStationInstances.values()) {
+      const sx = instance.group.position.x;
+      const sz = instance.group.position.z;
+      const dx = pPos.x - sx;
+      const dz = pPos.z - sz;
+      const distSq = dx * dx + dz * dz;
+      const vis = distSq < 420 * 420;
+      if (instance.group.visible !== vis) {
+        instance.group.visible = vis;
+      }
+      if (distSq < 280 * 280) {
+        anyStationNear = true;
+      }
+    }
+
+    if (!anyStationNear) return;
+
     const count = Math.min(5, this.trains.length);
     for (let i = 0; i < count; i++) {
       const t = this.trains[i];
@@ -1313,7 +1347,9 @@ export class AITrainManager {
     this.stationLiveRowsCache.length = count;
 
     for (const instance of this.megaStationInstances.values()) {
-      instance.update(delta, pPos, this.stationLiveRowsCache);
+      if (instance.group.visible) {
+        instance.update(delta, pPos, this.stationLiveRowsCache);
+      }
     }
   }
 
@@ -1334,10 +1370,17 @@ export class AITrainManager {
       this.worldGeomTimer = 0;
     }
 
+    const geomBudget = { chunksLeft: 2, stationsLeft: 1 };
+    if (shouldCheckWorldGeom) {
+      for (const train of this.trains) {
+        this.ensureWorldGeometry(playerPosition.x, train.z, train.line, geomBudget);
+        if (geomBudget.chunksLeft <= 0 && geomBudget.stationsLeft <= 0) break;
+      }
+    }
+
     for (const train of this.trains) {
-      if (shouldCheckWorldGeom) {
-        this.ensureWorldGeometry(playerPosition.x, train.z, train.line);
-        this.ensureWorldGeometry(train.x, train.z, train.line);
+      if (shouldCheckWorldGeom && (geomBudget.chunksLeft > 0 || geomBudget.stationsLeft > 0)) {
+        this.ensureWorldGeometry(train.x, train.z, train.line, geomBudget);
       }
 
       const nearestStation = Math.round(train.x / STATION_SPACING);

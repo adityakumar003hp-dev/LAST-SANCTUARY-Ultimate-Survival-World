@@ -1042,6 +1042,11 @@ export class TownLifeManager {
       bandanaColor: custom.bandanaColor,
       name: `citizen_${id}`,
     });
+    rig.group.userData.__cRig = {
+      lArm: rig.leftArm ?? rig.group.getObjectByName('lArm'),
+      rArm: rig.rightArm ?? rig.group.getObjectByName('rArm'),
+      head: rig.headMesh ?? rig.group.getObjectByName('head'),
+    };
     return rig.group;
   }
 
@@ -1102,9 +1107,10 @@ export class TownLifeManager {
     this.citizens.forEach((c, idx) => {
       const mesh = this.citizenMeshes.get(c.id);
       if (!mesh || !mesh.visible) return;
-      const lArm = mesh.getObjectByName('lArm');
-      const rArm = mesh.getObjectByName('rArm');
-      const head = mesh.getObjectByName('head');
+      const cRig = mesh.userData.__cRig;
+      const lArm = cRig?.lArm ?? mesh.getObjectByName('lArm');
+      const rArm = cRig?.rArm ?? mesh.getObjectByName('rArm');
+      const head = cRig?.head ?? mesh.getObjectByName('head');
       if (c.infectionStage === 'stunned') {
         // Visibly stunned/cowering animation while the day/night conversion timer runs.
         const shiver = Math.sin(this.walkTime * 22 + idx) * 0.08;
@@ -1154,9 +1160,12 @@ export class TownLifeManager {
       this.group.remove(mesh);
       mesh.traverse((child) => {
         if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
-          else child.material.dispose();
+          if (child.geometry && !child.geometry.userData?.__sharedResource) child.geometry.dispose();
+          if (Array.isArray(child.material)) {
+            child.material.forEach((m) => { if (m && !m.userData?.__sharedResource) m.dispose(); });
+          } else if (child.material && !child.material.userData?.__sharedResource) {
+            child.material.dispose();
+          }
         }
       });
       this.citizenMeshes.delete(citizen.id);

@@ -52,6 +52,101 @@ function getCrossGrassGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+const _tmpVertexColor = new THREE.Color();
+const terrainMatPool = new Map<string, THREE.MeshStandardMaterial>();
+const bladeMatPool = new Map<number, THREE.MeshStandardMaterial>();
+const waterMatPool = new Map<string, THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial>();
+
+let sharedWreckGeos: {
+  body: THREE.BoxGeometry;
+  cabin: THREE.BoxGeometry;
+  rubble: THREE.DodecahedronGeometry;
+  rustMat: THREE.MeshStandardMaterial;
+  rubbleMat: THREE.MeshStandardMaterial;
+} | null = null;
+
+function getSharedTerrainMat(
+  biomeId: string,
+  groundColor: number,
+  roughness: number,
+  flatShading: boolean
+): THREE.MeshStandardMaterial {
+  const key = `${biomeId}_${flatShading ? 'flat' : 'smooth'}`;
+  const cached = terrainMatPool.get(key);
+  if (cached) return cached;
+
+  const grassPBR = getGrassPBR(groundColor);
+  grassPBR.albedo.repeat.set(14, 14);
+  grassPBR.normal.repeat.set(14, 14);
+  grassPBR.roughness.repeat.set(14, 14);
+
+  const mat = enhanceTerrainMaterialWithRealism(
+    new THREE.MeshStandardMaterial({
+      map: grassPBR.albedo,
+      normalMap: grassPBR.normal,
+      roughnessMap: grassPBR.roughness,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      vertexColors: true,
+      roughness,
+      metalness: 0.05,
+      flatShading,
+    })
+  );
+  mat.userData.__sharedResource = true;
+  terrainMatPool.set(key, mat);
+  return mat;
+}
+
+function getSharedBladeMat(groundColor: number): THREE.MeshStandardMaterial {
+  const cached = bladeMatPool.get(groundColor);
+  if (cached) return cached;
+  const grassAlphaTex = getGrassTuftAlphaTexture();
+  const mat = applyFoliageWindShader(
+    new THREE.MeshStandardMaterial({
+      map: grassAlphaTex,
+      color: new THREE.Color(groundColor).lerp(new THREE.Color(0xffffff), 0.35),
+      alphaTest: 0.42,
+      roughness: 0.84,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    }),
+    0.22,
+    true
+  );
+  mat.userData.__sharedResource = true;
+  bladeMatPool.set(groundColor, mat);
+  return mat;
+}
+
+function getSharedWaterMat(waterColor: number, useClearcoat: boolean): THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial {
+  const key = `${waterColor}_${useClearcoat ? 'cc' : 'std'}`;
+  const cached = waterMatPool.get(key);
+  if (cached) return cached;
+  const mat = createRealisticWaterMaterial(waterColor, false, useClearcoat);
+  if (mat.normalMap) {
+    mat.normalMap.repeat.set(16, 16);
+  }
+  mat.userData.__sharedResource = true;
+  waterMatPool.set(key, mat);
+  return mat;
+}
+
+function getSharedWreckAssets() {
+  if (sharedWreckGeos) return sharedWreckGeos;
+  const body = new THREE.BoxGeometry(2.0, 0.95, 4.1);
+  const cabin = new THREE.BoxGeometry(1.75, 0.72, 1.9);
+  const rubble = new THREE.DodecahedronGeometry(1.0, 0);
+  const rustMat = new THREE.MeshStandardMaterial({ color: 0x4b382f, roughness: 0.88, metalness: 0.45 });
+  const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x46484a, roughness: 0.94, metalness: 0.05 });
+  body.userData.__sharedResource = true;
+  cabin.userData.__sharedResource = true;
+  rubble.userData.__sharedResource = true;
+  rustMat.userData.__sharedResource = true;
+  rubbleMat.userData.__sharedResource = true;
+  sharedWreckGeos = { body, cabin, rubble, rustMat, rubbleMat };
+  return sharedWreckGeos;
+}
+
 export interface GeneratedChunk {
   data: ChunkData;
   group: THREE.Group;
@@ -126,47 +221,31 @@ export class ChunkGenerator {
       const y = pos.getY(i);
       const ny = normals.getY(i); // Upward vertical component of surface normal
 
-      // Natural vertex color variation based on biome and micro-noise
+      // Natural vertex color variation based on biome and micro-noise (zero allocation)
       const tintFactor = 0.88 + (Math.sin(wx * 0.08) * Math.cos(wz * 0.08) + 1.0) * 0.12;
-      let finalColor = baseColor.clone().multiplyScalar(tintFactor);
+      _tmpVertexColor.copy(baseColor).multiplyScalar(tintFactor);
 
       // Natural slope exposure: If slope > 28 degrees (ny < 0.85), blend toward exposed rock cliff!
       if (ny < 0.85) {
         const cliffBlend = Math.min(1.0, (0.85 - ny) / 0.35);
-        finalColor.lerp(cliffColor, cliffBlend * 0.85);
+        _tmpVertexColor.lerp(cliffColor, cliffBlend * 0.85);
       }
 
       // Shoreline / riverbed moist silt (y < 0.4)
       if (y < 0.4) {
         const siltBlend = Math.min(1.0, (0.4 - y) / 1.2);
-        finalColor.lerp(sandColor, siltBlend * 0.7);
+        _tmpVertexColor.lerp(sandColor, siltBlend * 0.7);
       }
 
-      colors[i * 3 + 0] = finalColor.r;
-      colors[i * 3 + 1] = finalColor.g;
-      colors[i * 3 + 2] = finalColor.b;
+      colors[i * 3 + 0] = _tmpVertexColor.r;
+      colors[i * 3 + 1] = _tmpVertexColor.g;
+      colors[i * 3 + 2] = _tmpVertexColor.b;
     }
 
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-    // Realistic PBR Grass & Soil with Anti-Tiling & Rain Puddle Wetness
-    const grassPBR = getGrassPBR(biomeDef.groundColor);
-    grassPBR.albedo.repeat.set(14, 14);
-    grassPBR.normal.repeat.set(14, 14);
-    grassPBR.roughness.repeat.set(14, 14);
-
-    const terrainMat = enhanceTerrainMaterialWithRealism(
-      new THREE.MeshStandardMaterial({
-        map: grassPBR.albedo,
-        normalMap: grassPBR.normal,
-        roughnessMap: grassPBR.roughness,
-        normalScale: new THREE.Vector2(1.4, 1.4),
-        vertexColors: true,
-        roughness: biomeDef.roughness,
-        metalness: 0.05,
-        flatShading: lodLevel === 2,
-      })
-    );
+    // Realistic PBR Grass & Soil with Anti-Tiling & Rain Puddle Wetness (pooled per biome + LOD)
+    const terrainMat = getSharedTerrainMat(biomeDef.id, biomeDef.groundColor, biomeDef.roughness, lodLevel === 2);
 
     const terrainMesh = new THREE.Mesh(geometry, terrainMat);
     terrainMesh.position.set(minX + CHUNK_SIZE * 0.5, 0, minZ + CHUNK_SIZE * 0.5);
@@ -175,22 +254,9 @@ export class ChunkGenerator {
 
     // 1b. Volumetric Alpha-Tested Wind-Animated 3D Grass Blade Clumps for Near LOD (LOD 0)
     if (lodLevel === 0 && quality !== 'low') {
-      const tuftCount = 920;
+      const tuftCount = quality === 'ultra' ? 920 : quality === 'high' ? 680 : 420;
       const bladeGeo = getCrossGrassGeometry();
-      const grassAlphaTex = getGrassTuftAlphaTexture();
-
-      const bladeMat = applyFoliageWindShader(
-        new THREE.MeshStandardMaterial({
-          map: grassAlphaTex,
-          color: new THREE.Color(biomeDef.groundColor).lerp(new THREE.Color(0xffffff), 0.35),
-          alphaTest: 0.42,
-          roughness: 0.84,
-          metalness: 0.02,
-          side: THREE.DoubleSide,
-        }),
-        0.22,
-        true
-      );
+      const bladeMat = getSharedBladeMat(biomeDef.groundColor);
 
       const instancedTufts = new THREE.InstancedMesh(bladeGeo, bladeMat, tuftCount);
       const dummy = new THREE.Object3D();
@@ -222,7 +288,7 @@ export class ChunkGenerator {
       instancedTufts.count = placed;
       instancedTufts.instanceMatrix.needsUpdate = true;
       instancedTufts.computeBoundingSphere();
-      instancedTufts.receiveShadow = true;
+      instancedTufts.receiveShadow = quality === 'high' || quality === 'ultra';
       group.add(instancedTufts);
     }
 
@@ -243,10 +309,8 @@ export class ChunkGenerator {
       const waterGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 24, 24);
       waterGeo.rotateX(-Math.PI / 2);
 
-      const waterMat = createRealisticWaterMaterial(waterColor, false);
-      if (waterMat.normalMap) {
-        waterMat.normalMap.repeat.set(16, 16);
-      }
+      const useClearcoat = quality === 'high' || quality === 'ultra';
+      const waterMat = getSharedWaterMat(waterColor, useClearcoat);
 
       waterMesh = new THREE.Mesh(waterGeo, waterMat);
       waterMesh.position.set(minX + CHUNK_SIZE * 0.5, -0.55, minZ + CHUNK_SIZE * 0.5);
@@ -271,8 +335,7 @@ export class ChunkGenerator {
     // 3c. Persistent Apocalyptic Debris & Abandoned Highway Wrecks when outbreak severity > 0.2
     if (apocalypticSeverity > 0.2 && lodLevel <= 1 && earthInfo.isLand && !isProtectedSpawnZone(centerX, centerZ)) {
       const wreckCount = Math.min(3, Math.floor(apocalypticSeverity * 3.5));
-      const rustMat = new THREE.MeshStandardMaterial({ color: 0x4b382f, roughness: 0.88, metalness: 0.45 });
-      const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x46484a, roughness: 0.94, metalness: 0.05 });
+      const wrecks = getSharedWreckAssets();
       let s = ((coord.cx * 49157) ^ (coord.cz * 98317) ^ worldSeed) >>> 0;
       const rand = () => {
         s = (s * 1664525 + 1013904223) >>> 0;
@@ -288,9 +351,9 @@ export class ChunkGenerator {
         if (RoadGenerator.isRoad(rx, rz).isRoad || rand() > 0.45) {
           // Abandoned rusted vehicle hull / road barricade
           const wreckGroup = new THREE.Group();
-          const body = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.95, 4.1), rustMat);
+          const body = new THREE.Mesh(wrecks.body, wrecks.rustMat);
           body.position.y = 0.55;
-          const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.72, 1.9), rustMat);
+          const cabin = new THREE.Mesh(wrecks.cabin, wrecks.rustMat);
           cabin.position.set(0, 1.32, -0.2);
           wreckGroup.add(body, cabin);
           wreckGroup.position.set(rx, ry, rz);
@@ -299,8 +362,9 @@ export class ChunkGenerator {
           group.add(wreckGroup);
         } else {
           // Concrete rubble pile / overgrown debris
-          const rubble = new THREE.Mesh(new THREE.DodecahedronGeometry(1.1 + rand() * 0.9, 0), rubbleMat);
-          rubble.scale.set(1.3, 0.55, 1.1);
+          const rubbleScale = 1.1 + rand() * 0.9;
+          const rubble = new THREE.Mesh(wrecks.rubble, wrecks.rubbleMat);
+          rubble.scale.set(1.3 * rubbleScale, 0.55 * rubbleScale, 1.1 * rubbleScale);
           rubble.position.set(rx, ry + 0.35, rz);
           rubble.rotation.y = rand() * Math.PI;
           group.add(rubble);
@@ -372,33 +436,15 @@ export class ChunkGenerator {
       maxElevation,
     };
 
-    // Comprehensive cleanup disposal callback to prevent mobile memory leaks
+    // Comprehensive cleanup disposal callback to prevent mobile memory leaks while preserving shared pooled resources
     const dispose = () => {
-      geometry.dispose();
-      terrainMat.dispose();
-      if (waterMesh) {
-        waterMesh.geometry.dispose();
-        if (Array.isArray(waterMesh.material)) {
-          waterMesh.material.forEach((m) => m.dispose());
-        } else {
-          waterMesh.material.dispose();
-        }
-      }
-      if (roadMesh) {
-        roadMesh.geometry.dispose();
-        if (Array.isArray(roadMesh.material)) {
-          roadMesh.material.forEach((m: THREE.Material) => m.dispose());
-        } else {
-          roadMesh.material.dispose();
-        }
-      }
       group.traverse((child) => {
         if (child instanceof THREE.Mesh || child instanceof THREE.InstancedMesh) {
           if (child.geometry && !child.geometry.userData?.__sharedResource) {
             child.geometry.dispose();
           }
           if (Array.isArray(child.material)) {
-            child.material.forEach((m) => { if (!m.userData?.__sharedResource) m.dispose(); });
+            child.material.forEach((m) => { if (m && !m.userData?.__sharedResource) m.dispose(); });
           } else if (child.material && !child.material.userData?.__sharedResource) {
             child.material.dispose();
           }

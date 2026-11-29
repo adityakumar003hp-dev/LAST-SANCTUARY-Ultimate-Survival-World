@@ -107,6 +107,27 @@ export class CinematicCameraManager {
     this.camera.lookAt(this.startLook);
   }
 
+  /** Framed landmark tracking shot with optional completion callback. */
+  public playLocationTrack(
+    focusPoint: THREE.Vector3,
+    camStartOffset: THREE.Vector3,
+    camEndOffset: THREE.Vector3,
+    durationSeconds = 7.5,
+    onComplete?: () => void
+  ) {
+    this.mode = 'campaign_orbit';
+    this.isCinematicActive = true;
+    this.trackTimer = 0;
+    this.duration = Math.max(2.0, durationSeconds);
+    this.onCompleteCallback = onComplete || null;
+    this.currentPos.copy(focusPoint).add(camStartOffset);
+    this.targetPos.copy(focusPoint).add(camEndOffset);
+    this.startLook.copy(focusPoint).add(new THREE.Vector3(0, 1.4, 0));
+    this.lookTarget.copy(focusPoint).add(new THREE.Vector3(0, 1.2, 0));
+    this.camera.position.copy(this.currentPos);
+    this.camera.lookAt(this.startLook);
+  }
+
   public update(delta: number): boolean {
     if (!this.isCinematicActive || this.mode === 'none') return false;
 

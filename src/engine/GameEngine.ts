@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { RealismShaderGlobals, CinematicPostShader, MotionBlurPostShader, UpscaleSharpenShader } from './shaders/RealismShaders';
+import { RealismShaderGlobals, CinematicPostShader, UpscaleSharpenShader } from './shaders/RealismShaders';
 import { WorldTerrain, getTerrainHeight } from './Terrain';
 import { BuildingManager } from './BuildingManager';
 import { ZombieManager } from './ZombieManager';
@@ -61,6 +61,11 @@ import { MediaTowerBuilder } from './media/MediaTowerBuilder';
 import { ReporterNPCManager } from './media/ReporterNPCManager';
 import { MediaWorldScreens } from './media/MediaWorldScreens';
 import type { GlobalMediaSnapshot, MediaChannelId, MediaWorldInputContext } from './media/MediaTypes';
+import { AurelionSixthCrystal } from './world/AurelionSixthCrystal';
+import { Orion9ComplexManager } from './world/Orion9ComplexManager';
+import { RailwayRestorationComplex } from './world/RailwayRestorationComplex';
+import { LostSettlementManager } from './world/LostSettlementManager';
+import { CampaignCinematicDirector } from './campaign/CampaignCinematicDirector';
 
 export interface GameEngineCallbacks {
   onStatsChange: (stats: PlayerStats) => void;
@@ -129,6 +134,7 @@ export interface GameEngineCallbacks {
   onAutoSaved?: (info: { slotId: string; timestamp: number; dayCount: number; timeString: string }) => void;
   onMediaSnapshot?: (snapshot: GlobalMediaSnapshot) => void;
   onOpenMediaDashboard?: () => void;
+  onOpenEndingModal?: () => void;
 }
 
 export class GameEngine {
@@ -172,6 +178,11 @@ export class GameEngine {
   public mediaTower: MediaTowerBuilder;
   public reporterNPCManager: ReporterNPCManager;
   public mediaWorldScreens: MediaWorldScreens;
+  public aurelionSixthCrystal: AurelionSixthCrystal;
+  public orion9Complex: Orion9ComplexManager;
+  public railwayRestorationComplex: RailwayRestorationComplex;
+  public lostSettlement: LostSettlementManager;
+  public cinematicDirector: CampaignCinematicDirector;
   public earthOrigin: EarthOriginConfig = { ...DEFAULT_EARTH_ORIGIN };
 
   // Environment, Lights & Post-Processing
@@ -183,18 +194,12 @@ export class GameEngine {
   private lastEnvPhase: string = '';
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
-  private motionBlurPass: ShaderPass | null = null;
   private cinematicPass: ShaderPass | null = null;
   private upscalePass: ShaderPass | null = null;
   private usePostProcessing: boolean = false;
   private activeComposerDpr: number = -1;
   private activeComposerWidth: number = -1;
   private activeComposerHeight: number = -1;
-  private prevCamForward = new THREE.Vector3(0, 0, -1);
-  private prevMotionPlayerPos = new THREE.Vector3();
-  private hasPrevMotionSample: boolean = false;
-  private smoothedMotionVel = new THREE.Vector2(0, 0);
-  private smoothedRadialBlur: number = 0;
   private combatActionPulse: number = 0;
   private activeCombatIntensity: number = 0;
   private wetAccum: number = 0;
@@ -246,10 +251,38 @@ export class GameEngine {
   private lastShadowSunPos = new THREE.Vector3(-9999, -9999, -9999);
   private lastShadowTargetPos = new THREE.Vector3(-9999, -9999, -9999);
   private lastShadowStructCount: number = -1;
-  private lastShadowDoorSig: string = '';
+  private lastShadowDoorMask: number = -1;
+  private hudHeartbeatTimer: number = 0;
+  private lastHudHp: number = -1;
+  private lastHudStam: number = -1;
+  private lastHudHunger: number = -1;
+  private lastHudThirst: number = -1;
+  private lastHudInf: number = -1;
+  private lastHudOxy: number = -1;
+  private lastHudRad: number = -1;
+  private lastHudTemp: number = -999;
+  private lastHudBatt: number = -1;
+  private lastHudNoise: number = -1;
+  private lastHudXp: number = -1;
+  private lastHudSwim: number = -1;
+  private lastEmittedGameMinute: number = -1;
+  private lastEmittedDayCount: number = -1;
+  private lastEmittedIsNight: boolean = false;
+  private lastEmittedIsDusk: boolean = false;
+  private lastEmittedBossKey: string = '';
+  private lastEmittedWorldEventKey: string = '';
+  private lastEmittedNavKey: string = '';
+  private lastEmittedTrainHudActive: boolean | null = null;
+  private lastEmittedEcosystemDossierKey: string = '';
+  private lastEmittedEcosystemMetricsKey: string = '';
+  private mediaSimTimer: number = 0.25;
+  private lastMediaBannerKey: string = '';
+  private cachedDiscoveredCount: number = -1;
+  private cachedExploredBounds: { minCx: number; maxCx: number; minCz: number; maxCz: number } | null = null;
   private clock: THREE.Timer;
   private localLightBudgetTimer: number = 0;
   private localLights: Array<THREE.PointLight | THREE.SpotLight> = [];
+  private localLightScratch: Array<{ light: THREE.PointLight | THREE.SpotLight; distSq: number }> = [];
   private lastLightSceneChildCount: number = -1;
   private lastLightChunkTopology: number = -1;
   private lastLightStructureCount: number = -1;
@@ -385,7 +418,7 @@ export class GameEngine {
     let glRenderer: THREE.WebGLRenderer;
     try {
       glRenderer = new THREE.WebGLRenderer({
-        antialias: !this.isSoftwareGl && hwCaps.deviceMemoryGb > 2,
+        antialias: !this.isSoftwareGl && !isMobile && hwCaps.deviceMemoryGb > 2,
         powerPreference: 'high-performance',
         failIfMajorPerformanceCaveat: false,
         preserveDrawingBuffer: false,
@@ -488,7 +521,7 @@ export class GameEngine {
     this.dirLight = new THREE.DirectionalLight(0xfffaee, 2.45);
     this.dirLight.position.set(60, 90, 40);
     this.dirLight.castShadow = !this.isSoftwareGl;
-    const initialShadowRes = isMobile ? 1024 : 2048;
+    const initialShadowRes = isMobile ? 512 : 1024;
     this.dirLight.shadow.mapSize.width = initialShadowRes;
     this.dirLight.shadow.mapSize.height = initialShadowRes;
     this.dirLight.shadow.camera.near = 10;
@@ -513,11 +546,8 @@ export class GameEngine {
     // 5b. Atmospheric Skydome & Celestial Spheres
     this.atmosphericSky = new AtmosphericSky(this.scene, this.dirLight);
 
-    // 5c. GPU HDR Post-Processing (EffectComposer + subtle high-threshold Bloom + ACES OutputPass)
-    // Safely sized by GraphicsManager to avoid HalfFloat MSAA OOM on constrained GPUs.
-    if (!this.isSoftwareGl) {
-      this.rebuildComposerSafely(width, height);
-    }
+    // 5c. GPU HDR Post-Processing is allocated lazily inside applyGraphicsConfiguration()
+    // only when the active preset/hardware enables HDR Bloom & Sun Shafts.
 
     // 6. Configure adaptive compressed procedural textures before building world assets
     configureProceduralTextureQuality({
@@ -531,7 +561,7 @@ export class GameEngine {
     this.objectiveNavigator = new ObjectiveNavigator(this.scene);
     this.soundscapeManager = new ContextSoundscapeManager();
     const seed = initialSave ? initialSave.worldSeed : customSeed;
-    this.terrain = new WorldTerrain(this.scene, seed);
+    this.terrain = new WorldTerrain(this.scene, seed, this.isSoftwareGl || isMobile);
     this.buildingMgr = new BuildingManager(this.scene);
     this.zombieMgr = new ZombieManager(this.scene);
     this.player = new PlayerController(this.scene, this.camera, seed);
@@ -647,7 +677,14 @@ export class GameEngine {
     }
     this.prologueManager.townMgr.apartmentBuilding.nexusLiveProvider = () => this.buildNexusLiveContext();
 
-    // Storyline Checkpoint Manager (Handles all 96 missions and exact checkpoint restoration)
+    // Instantiate functional 20-day campaign world structures before StorylineCheckpointManager syncs state
+    this.aurelionSixthCrystal = new AurelionSixthCrystal(this.scene);
+    this.orion9Complex = new Orion9ComplexManager(this.scene);
+    this.railwayRestorationComplex = new RailwayRestorationComplex(this.scene);
+    this.lostSettlement = new LostSettlementManager(this.scene);
+    this.cinematicDirector = new CampaignCinematicDirector(this);
+
+    // Storyline Checkpoint Manager (Handles all 200 missions and exact checkpoint restoration)
     this.storylineManager = new StorylineCheckpointManager(this);
 
     // House & Furniture Universal Interaction Controller
@@ -816,7 +853,6 @@ export class GameEngine {
     this.isPaused = paused;
     if (paused) {
       this.graphicsManager.cancelScheduledFrame();
-      this.resetMotionBlurState();
     } else {
       this.clock.reset(); // Discard paused time so simulation resumes smoothly
       this.lastFramePerfTime = performance.now();
@@ -874,23 +910,25 @@ export class GameEngine {
 
   private targetDesiredDpr: number = 1.0;
 
-  private rebuildComposerSafely(explicitW?: number, explicitH?: number) {
-    if (this.isSoftwareGl) return;
+  private disposeComposer() {
     try {
       (this.upscalePass as any)?.dispose?.();
       (this.cinematicPass as any)?.dispose?.();
-      (this.motionBlurPass as any)?.dispose?.();
       this.bloomPass?.dispose();
       this.composer?.dispose();
     } catch {}
     this.composer = null;
     this.bloomPass = null;
-    this.motionBlurPass = null;
     this.cinematicPass = null;
     this.upscalePass = null;
     this.activeComposerDpr = -1;
     this.activeComposerWidth = -1;
     this.activeComposerHeight = -1;
+  }
+
+  private rebuildComposerSafely(explicitW?: number, explicitH?: number) {
+    if (this.isSoftwareGl) return;
+    this.disposeComposer();
 
     const w = explicitW ?? (this.lastWidth || Math.max(this.container?.clientWidth || window.innerWidth, 280));
     const h = explicitH ?? (this.lastHeight || Math.max(this.container?.clientHeight || window.innerHeight, 240));
@@ -904,10 +942,8 @@ export class GameEngine {
       this.composer.setPixelRatio(this.renderer.getPixelRatio());
       this.composer.setSize(w, h);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.35, 0.94);
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.18, 0.38, 0.91);
       this.composer.addPass(this.bloomPass);
-      this.motionBlurPass = new ShaderPass(MotionBlurPostShader);
-      this.composer.addPass(this.motionBlurPass);
       this.cinematicPass = new ShaderPass(CinematicPostShader);
       this.composer.addPass(this.cinematicPass);
       this.composer.addPass(new OutputPass());
@@ -915,11 +951,7 @@ export class GameEngine {
       this.upscalePass.enabled = false;
       this.composer.addPass(this.upscalePass);
     } catch {
-      this.composer = null;
-      this.bloomPass = null;
-      this.motionBlurPass = null;
-      this.cinematicPass = null;
-      this.upscalePass = null;
+      this.disposeComposer();
       this.usePostProcessing = false;
     }
   }
@@ -1011,7 +1043,16 @@ export class GameEngine {
   }
 
   public applyGraphicsConfiguration(forceChunkSync = false) {
-    const effective = this.graphicsManager.getEffectiveTarget(window.devicePixelRatio || 1, Boolean(this.composer));
+    const rawDpr = window.devicePixelRatio || 1;
+    const probe = this.graphicsManager.getEffectiveTarget(rawDpr, true);
+    const wantsComposer = !this.isSoftwareGl && probe.postProcessingEnabled;
+    if (wantsComposer && !this.composer) {
+      this.rebuildComposerSafely();
+    } else if (!wantsComposer && this.composer) {
+      this.disposeComposer();
+    }
+
+    const effective = this.graphicsManager.getEffectiveTarget(rawDpr, Boolean(this.composer));
     this.activeQualityMode = this.graphicsManager.config.preset;
     this.targetDesiredDpr = effective.desiredDpr;
     this.watchdogDprFactor = effective.watchdogDprFactor;
@@ -1026,6 +1067,8 @@ export class GameEngine {
     this.renderer.toneMappingExposure = effective.toneMappingExposure;
 
     // Shadows (capped per device & updated on demand)
+    const wasShadowsEnabled = this.renderer.shadowMap.enabled;
+    const prevShadowRes = this.activeShadowMapRes;
     this.renderer.shadowMap.enabled = effective.shadowsEnabled;
     this.renderer.shadowMap.autoUpdate = false;
     if (effective.shadowsEnabled) {
@@ -1039,8 +1082,10 @@ export class GameEngine {
           effective.shadowNormalBias
         );
       }
-      this.shadowMapDirty = true;
-      this.renderer.shadowMap.needsUpdate = true;
+      if (!wasShadowsEnabled || prevShadowRes !== this.activeShadowMapRes) {
+        this.shadowMapDirty = true;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
     } else {
       if (this.dirLight) {
         this.dirLight.castShadow = false;
@@ -1052,19 +1097,14 @@ export class GameEngine {
       this.activeShadowMapRes = 0;
     }
 
-    // Post-processing, Motion Blur, Bloom & Spatial Upscaling
-    const drsUpscalingNow = effective.dynamicResolutionEnabled && effective.dynamicResolutionScale < 0.99;
-    this.usePostProcessing =
-      (effective.postProcessingEnabled || effective.motionBlurEnabled || drsUpscalingNow) && Boolean(this.composer);
+    // Post-processing (HDR Bloom & Sun Shafts only when enabled;
+    // DRS downscaling without post-FX uses zero-cost hardware DPR scaling directly).
+    this.usePostProcessing = effective.postProcessingEnabled && Boolean(this.composer);
     if (this.bloomPass) {
-      this.bloomPass.enabled = effective.bloomEnabled;
+      this.bloomPass.enabled = this.usePostProcessing && effective.bloomEnabled;
       this.bloomPass.strength = effective.bloomStrength;
       this.bloomPass.radius = effective.bloomRadius;
       this.bloomPass.threshold = effective.bloomThreshold;
-    }
-    if (this.motionBlurPass) {
-      this.motionBlurPass.enabled = this.usePostProcessing && effective.motionBlurEnabled;
-      this.motionBlurPass.uniforms.uIntensity.value = effective.motionBlurIntensity;
     }
     if (this.cinematicPass) {
       this.cinematicPass.enabled = this.usePostProcessing && effective.postProcessingEnabled;
@@ -1155,6 +1195,10 @@ export class GameEngine {
 
   public getDiagnosticInfo() {
     const snap = this.getGraphicsSnapshot();
+    let activeLights = 0;
+    for (let i = 0; i < this.localLights.length; i++) {
+      if (this.localLights[i].visible) activeLights++;
+    }
     return {
       drawCalls: snap.drawCalls,
       triangles: snap.triangles,
@@ -1168,7 +1212,7 @@ export class GameEngine {
       fps: snap.fps,
       frameTimeMs: snap.frameTimeMs,
       p95FrameTimeMs: snap.p95FrameTimeMs,
-      activeLocalLights: this.localLights.filter((light) => light.visible).length,
+      activeLocalLights: activeLights,
       governorState: snap.governorState,
       governorLevel: snap.governorLevel,
       governorActionLabel: snap.governorActionLabel,
@@ -1207,7 +1251,10 @@ export class GameEngine {
       this.clock.update(now);
       const delta = Math.min(0.05, this.clock.getDelta());
       this.update(delta, rawElapsed);
-      this.updateMotionBlurUniforms(delta);
+
+      // Single per-frame camera matrix update shared by frustum culling and renderer
+      this.camera.updateMatrixWorld();
+      this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
 
       this.updateLocalLightBudget();
       this.updateWorldFrustumCulling();
@@ -1251,97 +1298,11 @@ export class GameEngine {
     }
   }
 
-  private resetMotionBlurState() {
-    this.hasPrevMotionSample = false;
-    this.smoothedMotionVel.set(0, 0);
-    this.smoothedRadialBlur = 0;
-    if (this.motionBlurPass) {
-      this.motionBlurPass.uniforms.uVelocity.value.set(0, 0);
-      this.motionBlurPass.uniforms.uRadialStrength.value = 0;
-    }
-  }
-
-  private updateMotionBlurUniforms(delta: number) {
-    if (!this.motionBlurPass || !this.motionBlurPass.enabled) return;
-    this.camera.updateMatrixWorld();
-    this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
-    this.camera.getWorldDirection(GameEngine._camDir);
-
-    if (!this.hasPrevMotionSample) {
-      this.prevCamForward.copy(GameEngine._camDir);
-      this.prevMotionPlayerPos.copy(this.player.position);
-      this.hasPrevMotionSample = true;
-      this.motionBlurPass.uniforms.uVelocity.value.set(0, 0);
-      this.motionBlurPass.uniforms.uRadialStrength.value = 0;
-      return;
-    }
-
-    const safeDelta = Math.max(0.004, delta);
-    // Transform previous look direction into current camera view space to obtain exact UV reprojection velocity
-    const prevInView = GameEngine._tmpVecA
-      .copy(this.prevCamForward)
-      .transformDirection(this.camera.matrixWorldInverse);
-
-    let targetVelX = 0;
-    let targetVelY = 0;
-    if (prevInView.z < -0.15) {
-      const proj00 = this.camera.projectionMatrix.elements[0];
-      const proj11 = this.camera.projectionMatrix.elements[5];
-      const ndcX = (prevInView.x / -prevInView.z) * proj00;
-      const ndcY = (prevInView.y / -prevInView.z) * proj11;
-      const shutterScale = THREE.MathUtils.clamp((1 / 60) / safeDelta, 0.25, 1.4);
-      targetVelX = THREE.MathUtils.clamp(ndcX * 0.5 * shutterScale * 0.72, -0.032, 0.032);
-      targetVelY = THREE.MathUtils.clamp(ndcY * 0.5 * shutterScale * 0.72, -0.032, 0.032);
-    }
-
-    // Player / Vehicle / Train linear speed for radial forward-speed blur and subtle strafe flow
-    const frameDisplacement = GameEngine._tmpVecB.subVectors(this.player.position, this.prevMotionPlayerPos);
-    const moveDist = frameDisplacement.length();
-    let targetRadial = 0;
-    if (moveDist < 8.0) {
-      const speedVec = frameDisplacement.divideScalar(safeDelta);
-      const forwardSpeed = Math.abs(speedVec.dot(GameEngine._camDir));
-      const camRight = GameEngine._tmpVecC.setFromMatrixColumn(this.camera.matrixWorld, 0);
-      const strafeSpeed = speedVec.dot(camRight);
-      targetVelX = THREE.MathUtils.clamp(targetVelX + strafeSpeed * 0.00045, -0.034, 0.034);
-
-      const vehicleSpeed = this.vehicleManager?.vehicleState.isOccupied
-        ? Math.abs(this.vehicleManager.currentSpeed)
-        : 0;
-      const trainSpeed = this.aiTrainManager?.activePassengerTrain
-        ? Math.abs(this.aiTrainManager.activePassengerTrain.speed)
-        : 0;
-      const effectiveSpeed = Math.max(forwardSpeed, vehicleSpeed, trainSpeed);
-      const speedExcess = Math.max(0, effectiveSpeed - 4.8);
-      const sprintBoost = this.player.isSprinting && effectiveSpeed > 4.0 ? 0.0065 : 0;
-      targetRadial = THREE.MathUtils.clamp((speedExcess / 24.0) * 0.034 + sprintBoost, 0, 0.042);
-    } else {
-      // Teleport / fast-travel occurred: snap previous sample cleanly with zero streak
-      this.smoothedMotionVel.set(0, 0);
-      this.smoothedRadialBlur = 0;
-      targetVelX = 0;
-      targetVelY = 0;
-    }
-
-    this.smoothedMotionVel.x = THREE.MathUtils.damp(this.smoothedMotionVel.x, targetVelX, 18, delta);
-    this.smoothedMotionVel.y = THREE.MathUtils.damp(this.smoothedMotionVel.y, targetVelY, 18, delta);
-    this.smoothedRadialBlur = THREE.MathUtils.damp(this.smoothedRadialBlur, targetRadial, 14, delta);
-
-    this.motionBlurPass.uniforms.uVelocity.value.copy(this.smoothedMotionVel);
-    this.motionBlurPass.uniforms.uRadialStrength.value = this.smoothedRadialBlur;
-    this.motionBlurPass.uniforms.uTime.value = this.engineClock;
-
-    this.prevCamForward.copy(GameEngine._camDir);
-    this.prevMotionPlayerPos.copy(this.player.position);
-  }
-
   /**
    * Unified per-frame camera frustum culling across terrain chunks, Oakridge town props/citizens,
    * player-built structures, zombies, and active wildlife creatures.
    */
   private updateWorldFrustumCulling() {
-    this.camera.updateMatrixWorld();
-    this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
     GameEngine._projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     GameEngine._frustum.setFromProjectionMatrix(GameEngine._projScreenMatrix);
     const camPos = this.camera.position;
@@ -1375,6 +1336,15 @@ export class GameEngine {
    * large streamed scenes can otherwise exceed low-end GPU uniform limits.
    * Decorative lights remain in the world and are enabled when near the camera.
    */
+  private static hasVisibleAncestors(light: THREE.Object3D): boolean {
+    let cur = light.parent;
+    while (cur) {
+      if (!cur.visible) return false;
+      cur = cur.parent;
+    }
+    return true;
+  }
+
   private updateLocalLightBudget(force: boolean = false) {
     if (!force) {
       this.localLightBudgetTimer += 1 / 60;
@@ -1392,45 +1362,42 @@ export class GameEngine {
       chunkTopo !== this.lastLightChunkTopology ||
       structCount !== this.lastLightStructureCount;
 
-    let discovered = this.localLights;
     if (needsRescan) {
       this.lastLightSceneChildCount = sceneCount;
       this.lastLightChunkTopology = chunkTopo;
       this.lastLightStructureCount = structCount;
-      discovered = [];
+      const nextLights: Array<THREE.PointLight | THREE.SpotLight> = [];
       this.scene.traverse((object) => {
         if ((object as THREE.PointLight).isPointLight || (object as THREE.SpotLight).isSpotLight) {
-          const light = object as THREE.PointLight | THREE.SpotLight;
-          if (!light.userData.__lightBudgetCulled) {
-            light.userData.__lightBudgetDesiredVisible = light.visible;
-          } else {
-            light.visible = Boolean(light.userData.__lightBudgetDesiredVisible);
-            light.userData.__lightBudgetCulled = false;
-          }
-          if (light.userData.__lightBudgetDesiredVisible) discovered.push(light);
+          nextLights.push(object as THREE.PointLight | THREE.SpotLight);
         }
       });
-      this.localLights = discovered;
-    } else {
-      for (let i = 0; i < discovered.length; i++) {
-        const light = discovered[i];
-        if (light.userData.__lightBudgetCulled) {
-          light.visible = Boolean(light.userData.__lightBudgetDesiredVisible);
-          light.userData.__lightBudgetCulled = false;
-        }
-      }
+      this.localLights = nextLights;
     }
 
     this.camera.getWorldPosition(GameEngine._camDir);
-    discovered.sort((a, b) => {
-      const da = a.getWorldPosition(GameEngine._tmpVecA).distanceToSquared(GameEngine._camDir);
-      const db = b.getWorldPosition(GameEngine._tmpVecB).distanceToSquared(GameEngine._camDir);
-      return da - db;
-    });
+    const scratch = this.localLightScratch;
+    scratch.length = 0;
+
+    for (let i = 0; i < this.localLights.length; i++) {
+      const light = this.localLights[i];
+      if (light.userData.__floorCulled || !GameEngine.hasVisibleAncestors(light)) {
+        if (light.visible) light.visible = false;
+        light.userData.__lightBudgetCulled = false;
+        continue;
+      }
+      if (light.intensity <= 0.01) {
+        continue;
+      }
+      const distSq = light.getWorldPosition(GameEngine._tmpVecA).distanceToSquared(GameEngine._camDir);
+      scratch.push({ light, distSq });
+    }
+
+    scratch.sort((a, b) => a.distSq - b.distSq);
 
     const limit = this.activeLocalLightLimit;
-    for (let i = 0; i < discovered.length; i++) {
-      const light = discovered[i];
+    for (let i = 0; i < scratch.length; i++) {
+      const light = scratch[i].light;
       if (i >= limit) {
         light.visible = false;
         light.userData.__lightBudgetCulled = true;
@@ -1557,7 +1524,7 @@ export class GameEngine {
     }
     RealismShaderGlobals.uSunColor.value.copy(this.dirLight.color);
     if (this.atmosphericSky) {
-      RealismShaderGlobals.uHorizonColor.value.copy(this.atmosphericSky.getHorizonColor());
+      this.atmosphericSky.getHorizonColor(RealismShaderGlobals.uHorizonColor.value);
     }
 
     // Update volumetric sun-shaft & lens grading post-process uniforms (guarded against behind-camera NaN projection)
@@ -1667,12 +1634,16 @@ export class GameEngine {
       }
 
       if (shouldSyncHud) {
+        this.lastEmittedTrainHudActive = true;
         this.callbacks.onTrainChange?.(this.aiTrainManager.getTrainHUDData());
         this.callbacks.onVehicleChange?.(null, 0);
       }
     } else if (this.vehicleManager && this.vehicleManager.vehicleState.isOccupied) {
       this.player.setViewmodelOverrideHidden(true);
-      if (shouldSyncHud) this.callbacks.onTrainChange?.(null);
+      if (shouldSyncHud && this.lastEmittedTrainHudActive !== false) {
+        this.lastEmittedTrainHudActive = false;
+        this.callbacks.onTrainChange?.(null);
+      }
       this.vehicleManager.update(delta, this.inputState, this.terrain.seed);
 
       this.player.position.set(
@@ -1703,7 +1674,10 @@ export class GameEngine {
       }
     } else {
       this.player.setViewmodelOverrideHidden(false);
-      if (shouldSyncHud) this.callbacks.onTrainChange?.(null);
+      if (shouldSyncHud && this.lastEmittedTrainHudActive !== false) {
+        this.lastEmittedTrainHudActive = false;
+        this.callbacks.onTrainChange?.(null);
+      }
       const hasMovementInput =
         this.inputState.forward ||
         this.inputState.backward ||
@@ -1778,7 +1752,13 @@ export class GameEngine {
     // 2b. Objective Navigation update
     const navState = this.objectiveNavigator.update(delta, this.player.position, this.player.yaw);
     if (shouldSyncHud) {
-      this.callbacks.onNavigationUpdate?.(navState);
+      const navKey = navState.activeObjective
+        ? `${navState.activeObjective.id}|${navState.distanceMeters}|${navState.bearingAngleDegrees}|${navState.isNearDestination ? 1 : 0}|${navState.isAtDestination ? 1 : 0}`
+        : 'none';
+      if (navKey !== this.lastEmittedNavKey) {
+        this.lastEmittedNavKey = navKey;
+        this.callbacks.onNavigationUpdate?.(navState);
+      }
     }
 
     // 2c. Dynamic Movable Props Physics Update (Gravity, Player Push, Wall Collisions)
@@ -1797,8 +1777,10 @@ export class GameEngine {
     // Stream the expanded world after leaving the original sanctuary starter region.
     // The legacy starter terrain remains intact; distant chunks are generated in small batches.
     const distanceFromStarter = Math.hypot(this.player.position.x, this.player.position.z);
-    this.terrain.mesh.visible = distanceFromStarter <= 138;
-    this.terrain.waterMesh.visible = distanceFromStarter <= 138;
+    const showStarterTerrain = distanceFromStarter <= 138;
+    this.terrain.mesh.visible = showStarterTerrain;
+    this.terrain.waterMesh.visible = showStarterTerrain;
+    if (this.terrain.grassMeadow) this.terrain.grassMeadow.visible = showStarterTerrain;
     this.chunkManager.updatePlayerPosition(this.player.position, false, this.graphicsManager.shouldAllowChunkBuild());
     const starterChunk = this.chunkManager.activeChunks.get('0_0');
     if (starterChunk) { starterChunk.terrainMesh.visible = false; if (starterChunk.waterMesh) starterChunk.waterMesh.visible = false; }
@@ -1828,14 +1810,23 @@ export class GameEngine {
       }
     );
 
-    // Dynamic Ecosystem Scanner & Real-Time Metrics Update (throttled every 0.12s)
+    // Dynamic Ecosystem Scanner & Real-Time Metrics Update (throttled to ~5Hz + diff-checked)
     this.scannerTimer += delta;
-    if (this.scannerTimer >= 0.12) {
+    if (this.scannerTimer >= 0.2) {
       this.scannerTimer = 0;
-      this.callbacks.onEcosystemMetrics?.(this.wildlifeManager.metrics);
+      const m = this.wildlifeManager.metrics;
+      const mKey = `${m.totalOrganisms}|${m.herbivoreCount}|${m.predatorCount}|${m.totalBirths}|${m.totalPredations}|${m.highestGeneration}`;
+      if (mKey !== this.lastEmittedEcosystemMetricsKey) {
+        this.lastEmittedEcosystemMetricsKey = mKey;
+        this.callbacks.onEcosystemMetrics?.(m);
+      }
       this.camera.getWorldDirection(GameEngine._camDir);
       const dossier = this.wildlifeManager.getScannedDossier(this.player.position, GameEngine._camDir);
-      this.callbacks.onEcosystemDossier?.(dossier);
+      const dKey = dossier ? `${dossier.agentId}|${Math.round(dossier.distance)}|${Math.round(dossier.health)}` : 'none';
+      if (dKey !== this.lastEmittedEcosystemDossierKey) {
+        this.lastEmittedEcosystemDossierKey = dKey;
+        this.callbacks.onEcosystemDossier?.(dossier);
+      }
       if (dossier && (dossier.kind === 'dinosaur' || dossier.diet === 'carnivore')) {
         this.updateQuestProgress('observe_dinosaur', 1);
       }
@@ -1910,6 +1901,11 @@ export class GameEngine {
       this.prologueManager.townMgr.gridPowerFactor = this.globalOutbreakSimulator.powerGridStability;
     }
     this.prologueManager.update(delta);
+    this.cinematicDirector?.update(delta);
+    this.aurelionSixthCrystal?.update(delta, this.player.position);
+    this.orion9Complex?.update(this.player.position, delta);
+    this.railwayRestorationComplex?.update(delta, this.player.position);
+    this.lostSettlement?.update(delta, this.player.position);
     this.updateMediaEcosystem(delta, wx);
     this.storylineManager?.updateLocationProgress(this.player.position);
     const rescuedNow = this.rescueManager.update(
@@ -1973,9 +1969,9 @@ export class GameEngine {
       }
     }
 
-    // Dynamic Security Screen & Aurelion Location update (throttled to 5Hz = 0.2s, zero per-tick alloc)
+    // Dynamic Security Screen & Aurelion Location update (throttled to 2.5Hz = 0.4s, zero per-tick alloc)
     this.securityScreenTimer += delta;
-    if (this.securityScreenTimer >= 0.2) {
+    if (this.securityScreenTimer >= 0.4) {
       this.securityScreenTimer = 0;
       const apt = this.prologueManager?.townMgr?.apartmentBuilding;
       if (apt) {
@@ -2036,10 +2032,18 @@ export class GameEngine {
     }
 
     // Body Temperature & Weather Exposure
-    const nearCampfire = this.buildingMgr.structures.some(
-      (s) => (s.typeId === 'campfire' || s.typeId === 'perimeter_torch') &&
-        Math.hypot(s.position[0] - this.player.position.x, s.position[2] - this.player.position.z) < 6.0
-    );
+    let nearCampfire = false;
+    const structs = this.buildingMgr.structures;
+    for (let i = 0; i < structs.length; i++) {
+      const s = structs[i];
+      if (s.typeId !== 'campfire' && s.typeId !== 'perimeter_torch') continue;
+      const dx = s.position[0] - this.player.position.x;
+      const dz = s.position[2] - this.player.position.z;
+      if (dx * dx + dz * dz < 36.0) {
+        nearCampfire = true;
+        break;
+      }
+    }
     const thermalCoatBonus = this.playerStats.equippedArmorId === 'thermal_coat' ? 9.0 : 0;
     const nightChill = this.isNight ? -6.5 : 0;
     const targetTemp = Math.max(
@@ -2156,6 +2160,7 @@ export class GameEngine {
     }
 
     if (shouldSyncHud) {
+      this.hudHeartbeatTimer += this.uiSyncTimer;
       this.uiSyncTimer = 0;
       const geo = WorldCoordinates.worldToLatLon(this.player.position.x, this.player.position.z);
       this.playerStats.latitude = geo.lat;
@@ -2172,20 +2177,88 @@ export class GameEngine {
         this.playerStats.geoTileKey = geoTile.key;
       }
 
-      this.callbacks.onStatsChange({ ...this.playerStats });
-      this.callbacks.onTimeChange(this.gameTimeMinutes, this.dayCount, this.isNight, this.isDusk);
+      const qHp = Math.round(this.playerStats.health);
+      const qStam = Math.round(this.playerStats.stamina);
+      const qHunger = Math.round(this.playerStats.hunger);
+      const qThirst = Math.round(this.playerStats.thirst);
+      const qInf = Math.round(this.playerStats.infection);
+      const qOxy = Math.round(this.playerStats.oxygen ?? 100);
+      const qRad = Math.round(this.playerStats.radiationExposure ?? 0);
+      const qTemp = Math.round(this.playerStats.temperature * 2);
+      const qBatt = Math.round(this.playerStats.flashlightBattery ?? 100);
+      const qNoise = this.playerStats.noiseLevel ?? 0;
+      const qXp = this.playerStats.xp;
+      const qSwim = (this.playerStats.isSwimming ? 1 : 0) | (this.playerStats.isSubmerged ? 2 : 0);
 
-      // Boss health bar telemetry
+      const statsChanged =
+        qHp !== this.lastHudHp ||
+        qStam !== this.lastHudStam ||
+        qHunger !== this.lastHudHunger ||
+        qThirst !== this.lastHudThirst ||
+        qInf !== this.lastHudInf ||
+        qOxy !== this.lastHudOxy ||
+        qRad !== this.lastHudRad ||
+        qTemp !== this.lastHudTemp ||
+        qBatt !== this.lastHudBatt ||
+        qNoise !== this.lastHudNoise ||
+        qXp !== this.lastHudXp ||
+        qSwim !== this.lastHudSwim ||
+        this.hudHeartbeatTimer >= 0.5;
+
+      if (statsChanged) {
+        this.hudHeartbeatTimer = 0;
+        this.lastHudHp = qHp;
+        this.lastHudStam = qStam;
+        this.lastHudHunger = qHunger;
+        this.lastHudThirst = qThirst;
+        this.lastHudInf = qInf;
+        this.lastHudOxy = qOxy;
+        this.lastHudRad = qRad;
+        this.lastHudTemp = qTemp;
+        this.lastHudBatt = qBatt;
+        this.lastHudNoise = qNoise;
+        this.lastHudXp = qXp;
+        this.lastHudSwim = qSwim;
+        this.callbacks.onStatsChange({ ...this.playerStats });
+      }
+      const displayMinute = Math.floor(this.gameTimeMinutes);
+      if (
+        displayMinute !== this.lastEmittedGameMinute ||
+        this.dayCount !== this.lastEmittedDayCount ||
+        this.isNight !== this.lastEmittedIsNight ||
+        this.isDusk !== this.lastEmittedIsDusk
+      ) {
+        this.lastEmittedGameMinute = displayMinute;
+        this.lastEmittedDayCount = this.dayCount;
+        this.lastEmittedIsNight = this.isNight;
+        this.lastEmittedIsDusk = this.isDusk;
+        this.callbacks.onTimeChange(displayMinute, this.dayCount, this.isNight, this.isDusk);
+      }
+
+      // Boss health bar telemetry (diff-checked)
       const activeBoss = this.zombieMgr.zombies.find(
         (z) => z.isBoss && z.state !== 'dead' && Math.hypot(z.position[0] - this.player.position.x, z.position[2] - this.player.position.z) < 75
       );
-      this.callbacks.onBossStatusChange?.(
-        activeBoss ? { name: activeBoss.bossTitle || 'Alpha Mutant', health: activeBoss.health, maxHealth: activeBoss.maxHealth } : null
-      );
-      this.callbacks.onWorldEventUpdate?.({
-        supplyDrop: this.worldEventsManager.getActiveSupplyDrop(),
-        extraction: this.worldEventsManager.getExtractionState(),
-      });
+      const bossKey = activeBoss
+        ? `${activeBoss.bossTitle || 'Alpha Mutant'}|${Math.round(activeBoss.health)}|${Math.round(activeBoss.maxHealth)}`
+        : 'none';
+      if (bossKey !== this.lastEmittedBossKey) {
+        this.lastEmittedBossKey = bossKey;
+        this.callbacks.onBossStatusChange?.(
+          activeBoss ? { name: activeBoss.bossTitle || 'Alpha Mutant', health: activeBoss.health, maxHealth: activeBoss.maxHealth } : null
+        );
+      }
+
+      const supplyDrop = this.worldEventsManager.getActiveSupplyDrop();
+      const extraction = this.worldEventsManager.getExtractionState();
+      const worldEventKey = `${supplyDrop ? `${supplyDrop.id}:${supplyDrop.landed ? 1 : 0}:${supplyDrop.looted ? 1 : 0}:${Math.ceil(supplyDrop.etaSeconds ?? 0)}` : 'none'}|${extraction.active ? 1 : 0}:${Math.ceil(extraction.remainingSeconds)}:${extraction.completed ? 1 : 0}`;
+      if (worldEventKey !== this.lastEmittedWorldEventKey) {
+        this.lastEmittedWorldEventKey = worldEventKey;
+        this.callbacks.onWorldEventUpdate?.({
+          supplyDrop,
+          extraction,
+        });
+      }
     }
 
     // 4. Horde Director Waves at Night (scaled by sandbox zombieDensity + rebirth cycle)
@@ -2404,8 +2477,11 @@ export class GameEngine {
       this.hemiLight.intensity = Math.max(this.hemiLight.intensity, 0.62);
     }
 
-    const horizonColor = this.atmosphericSky ? this.atmosphericSky.getHorizonColor() : GameEngine._sunColor;
-    this._matchedFogColor.copy(horizonColor);
+    if (this.atmosphericSky) {
+      this.atmosphericSky.getHorizonColor(this._matchedFogColor);
+    } else {
+      this._matchedFogColor.copy(GameEngine._sunColor);
+    }
     this.scene.background = this._matchedFogColor;
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this._matchedFogColor);
@@ -2418,23 +2494,38 @@ export class GameEngine {
     const rawSunIntensity = sunIntensity * this.sunIntensityMultiplier;
     this.dirLight.intensity = Number.isFinite(rawSunIntensity) ? THREE.MathUtils.clamp(rawSunIntensity, 0.05, 4.5) : 1.5;
 
-    // Orbit sun / moon & trigger shadow map update only when sun moves noticeably, player crosses >1.5m, or structures/doors toggle
+    // Orbit sun / moon & trigger texel-snapped shadow map update only when sun moves noticeably, player crosses >1.5m, or structures/doors toggle
     const sunAngle = ((hour - 6.0) / 24.0) * Math.PI * 2;
     const sunDist = 70;
     const sunHeight = Math.max(16, Math.sin(sunAngle) * 85);
     const sunX = Math.cos(sunAngle) * sunDist;
     const sunZ = Math.sin(sunAngle) * 55;
 
+    // Texel-snap shadow frustum origin so shadow edges stay crisp without pixel-crawling shimmer
+    let snapTargetX = this.player.position.x;
+    let snapTargetY = this.player.position.y;
+    let snapTargetZ = this.player.position.z;
+    if (this.activeShadowMapRes > 0) {
+      const frustumSpan = Math.max(1, (this.dirLight.shadow.camera.right - this.dirLight.shadow.camera.left));
+      const texelWorld = frustumSpan / this.activeShadowMapRes;
+      snapTargetX = Math.round(snapTargetX / texelWorld) * texelWorld;
+      snapTargetY = Math.round(snapTargetY / texelWorld) * texelWorld;
+      snapTargetZ = Math.round(snapTargetZ / texelWorld) * texelWorld;
+    }
+
     GameEngine._tmpVecA.set(
-      this.player.position.x + sunX,
-      this.player.position.y + sunHeight,
-      this.player.position.z + sunZ
+      snapTargetX + sunX,
+      snapTargetY + sunHeight,
+      snapTargetZ + sunZ
     );
     const apt = this.prologueManager?.townMgr?.apartmentBuilding;
     const structCount = this.buildingMgr?.structures?.length ?? 0;
-    const doorSig = apt
-      ? `${apt.compoundGateOpen ? 1 : 0}${apt.vehicleGateOpen ? 1 : 0}${apt.vehicleGate2Open ? 1 : 0}${apt.garageShutterOpen ? 1 : 0}`
-      : '';
+    const doorMask = apt
+      ? (apt.compoundGateOpen ? 1 : 0) |
+        (apt.vehicleGateOpen ? 2 : 0) |
+        (apt.vehicleGate2Open ? 4 : 0) |
+        (apt.garageShutterOpen ? 8 : 0)
+      : 0;
     const playerMovedSq = this.player.position.distanceToSquared(this.lastShadowTargetPos);
     const sunMovedSq = GameEngine._tmpVecA.distanceToSquared(this.lastShadowSunPos);
     const shouldRefreshShadows =
@@ -2442,16 +2533,16 @@ export class GameEngine {
       playerMovedSq >= 2.25 ||
       sunMovedSq >= 0.64 ||
       structCount !== this.lastShadowStructCount ||
-      doorSig !== this.lastShadowDoorSig;
+      doorMask !== this.lastShadowDoorMask;
 
     if (shouldRefreshShadows) {
       this.dirLight.position.copy(GameEngine._tmpVecA);
-      this.dirLight.target.position.copy(this.player.position);
+      this.dirLight.target.position.set(snapTargetX, snapTargetY, snapTargetZ);
       this.dirLight.target.updateMatrixWorld();
       this.lastShadowSunPos.copy(GameEngine._tmpVecA);
       this.lastShadowTargetPos.copy(this.player.position);
       this.lastShadowStructCount = structCount;
-      this.lastShadowDoorSig = doorSig;
+      this.lastShadowDoorMask = doorMask;
       this.shadowMapDirty = false;
       if (this.renderer.shadowMap.enabled) {
         this.renderer.shadowMap.needsUpdate = true;
@@ -3369,8 +3460,23 @@ export class GameEngine {
       }
     }
 
-    // Research Complex Interaction (Biology Lab, Medical Research, Meteor Lab, Testing, Genetics, Storage, Command, Quarters, Quarantine, Secret Lab)
+    // Research Complex Interaction (Biology Lab, Medical Research, Meteor Lab, Testing, Genetics, Storage, Command, Quarters, Quarantine, Secret Lab, Chambers 1-5)
     if (this.prologueManager.researchComplex?.handleInteraction(this.player.position, this)) {
+      return;
+    }
+    if (this.aurelionSixthCrystal?.handleInteract(this.player.position, this)) {
+      return;
+    }
+    if (this.orion9Complex?.handleInteract(this.player.position, this)) {
+      return;
+    }
+    if (this.railwayRestorationComplex?.handleInteract(this.player.position, this)) {
+      return;
+    }
+    if (this.lostSettlement?.handleInteract(this.player.position, this)) {
+      return;
+    }
+    if (this.prologueManager?.meteorMgr?.handleInteract(this.player.position, this)) {
       return;
     }
 
@@ -3910,30 +4016,35 @@ export class GameEngine {
     const creatures = this.wildlifeManager?.creatures || [];
     const territorialWildlifeCount = creatures.filter((c) => c.species.temperament === 'territorial').length;
 
-    let minCx = Infinity;
-    let maxCx = -Infinity;
-    let minCz = Infinity;
-    let maxCz = -Infinity;
     const disc = this.worldPersistence?.discoveredChunks;
-    if (disc && disc.size > 0) {
-      disc.forEach((key) => {
-        const parts = key.split(',');
-        if (parts.length === 2) {
-          const cx = Number(parts[0]);
-          const cz = Number(parts[1]);
-          if (Number.isFinite(cx) && Number.isFinite(cz)) {
-            if (cx < minCx) minCx = cx;
-            if (cx > maxCx) maxCx = cx;
-            if (cz < minCz) minCz = cz;
-            if (cz > maxCz) maxCz = cz;
+    const discSize = disc?.size ?? 0;
+    if (disc && discSize > 0) {
+      if (discSize !== this.cachedDiscoveredCount) {
+        this.cachedDiscoveredCount = discSize;
+        let minCx = Infinity;
+        let maxCx = -Infinity;
+        let minCz = Infinity;
+        let maxCz = -Infinity;
+        disc.forEach((key) => {
+          const comma = key.indexOf(',');
+          if (comma > 0) {
+            const cx = Number(key.slice(0, comma));
+            const cz = Number(key.slice(comma + 1));
+            if (Number.isFinite(cx) && Number.isFinite(cz)) {
+              if (cx < minCx) minCx = cx;
+              if (cx > maxCx) maxCx = cx;
+              if (cz < minCz) minCz = cz;
+              if (cz > maxCz) maxCz = cz;
+            }
           }
-        }
-      });
+        });
+        this.cachedExploredBounds = Number.isFinite(minCx) ? { minCx, maxCx, minCz, maxCz } : null;
+      }
+    } else {
+      this.cachedDiscoveredCount = 0;
+      this.cachedExploredBounds = null;
     }
-    const exploredBounds =
-      disc && disc.size > 0 && Number.isFinite(minCx)
-        ? { minCx, maxCx, minCz, maxCz }
-        : null;
+    const exploredBounds = this.cachedExploredBounds;
 
     const wx: WeatherTelemetry = this.lastWeatherTelemetry || {
       weather: this.lastReportedWeather,
@@ -4051,36 +4162,53 @@ export class GameEngine {
   private updateMediaEcosystem(delta: number, wx: WeatherTelemetry): void {
     if (!this.globalMediaManager) return;
 
-    const trainTelemetry = this.aiTrainManager ? this.aiTrainManager.getOperationsTelemetry() : [];
-    const delayedTrainCount = trainTelemetry.filter((t) => t.delaySeconds > 0 || t.holdOrdered).length;
+    // Run heavy world telemetry aggregation & broadcast simulation at 4Hz instead of 60Hz
+    this.mediaSimTimer += delta;
+    if (this.mediaSimTimer >= 0.25) {
+      const simDelta = this.mediaSimTimer;
+      this.mediaSimTimer = 0;
 
-    const ctx: MediaWorldInputContext = {
-      dayCount: this.dayCount,
-      campaignDay: this.storylineManager?.campaignDay ?? this.prologueManager?.currentDay ?? this.dayCount,
-      gameTimeMinutes: this.gameTimeMinutes,
-      isNight: this.isNight,
-      weatherType: wx.weather,
-      weatherSeverity: wx.intensity,
-      visibilityPercent: wx.visibilityPercent,
-      meteorInFlight: Boolean(this.prologueManager?.meteorMgr?.isMeteorInFlight),
-      meteorImpacted: Boolean(this.prologueManager?.meteorMgr?.isImpacted || this.prologueManager?.meteoriteImpactTriggered),
-      cityOutbreakStarted: Boolean(this.prologueManager?.cityOutbreakStarted),
-      isOutbreakActive: Boolean(this.zombieMgr?.isOutbreakActive || this.prologueManager?.outbreakMgr?.isOutbreakActive),
-      prologueEventId: this.prologueManager?.currentEventId,
-      globalMetrics: this.globalOutbreakSimulator.getGlobalMetrics(),
-      cityStates: this.globalOutbreakSimulator.getCityStates(),
-      populationState: this.globalOutbreakSimulator.getPopulationState(),
-      activeTrainCount: trainTelemetry.length,
-      delayedTrainCount,
-      powerStatePowered: this.powerManager.state.isPowered,
-      powerGridStability: this.globalOutbreakSimulator.powerGridStability,
-      nearestCityName: this.playerStats.nearestCityName || 'Oakridge Valley',
-    };
+      const trainTelemetry = this.aiTrainManager ? this.aiTrainManager.getOperationsTelemetry() : [];
+      let delayedTrainCount = 0;
+      for (let i = 0; i < trainTelemetry.length; i++) {
+        if (trainTelemetry[i].delaySeconds > 0 || trainTelemetry[i].holdOrdered) {
+          delayedTrainCount++;
+        }
+      }
 
-    if (this.vehicleManager) {
-      this.globalMediaManager.syncMediaVehicleTelemetry(this.vehicleManager.getMediaVehicleTelemetry());
+      const ctx: MediaWorldInputContext = {
+        dayCount: this.dayCount,
+        campaignDay: this.storylineManager?.campaignDay ?? this.prologueManager?.currentDay ?? this.dayCount,
+        gameTimeMinutes: this.gameTimeMinutes,
+        isNight: this.isNight,
+        weatherType: wx.weather,
+        weatherSeverity: wx.intensity,
+        visibilityPercent: wx.visibilityPercent,
+        meteorInFlight: Boolean(this.prologueManager?.meteorMgr?.isMeteorInFlight),
+        meteorImpacted: Boolean(this.prologueManager?.meteorMgr?.isImpacted || this.prologueManager?.meteoriteImpactTriggered),
+        cityOutbreakStarted: Boolean(this.prologueManager?.cityOutbreakStarted),
+        isOutbreakActive: Boolean(this.zombieMgr?.isOutbreakActive || this.prologueManager?.outbreakMgr?.isOutbreakActive),
+        prologueEventId: this.prologueManager?.currentEventId,
+        globalMetrics: this.globalOutbreakSimulator.getGlobalMetrics(),
+        cityStates: this.globalOutbreakSimulator.getCityStates(),
+        populationState: this.globalOutbreakSimulator.getPopulationState(),
+        activeTrainCount: trainTelemetry.length,
+        delayedTrainCount,
+        powerStatePowered: this.powerManager.state.isPowered,
+        powerGridStability: this.globalOutbreakSimulator.powerGridStability,
+        nearestCityName: this.playerStats.nearestCityName || 'Oakridge Valley',
+      };
+
+      if (this.vehicleManager) {
+        this.globalMediaManager.syncMediaVehicleTelemetry(this.vehicleManager.getMediaVehicleTelemetry());
+      }
+      this.globalMediaManager.update(simDelta, ctx);
+
+      const aurApt = this.prologueManager?.townMgr?.apartmentBuilding;
+      if (aurApt?.state.tvOn) {
+        aurApt.syncLiveBroadcastTV(this.globalMediaManager.getSharedScreenFeed());
+      }
     }
-    this.globalMediaManager.update(delta, ctx);
 
     this.mediaTower?.update(delta, this.globalMediaManager, this.globalOutbreakSimulator.powerGridStability);
     this.mediaWorldScreens?.update(delta, this.globalMediaManager, this.player.position);
@@ -4092,15 +4220,16 @@ export class GameEngine {
       Boolean(this.zombieMgr?.isOutbreakActive)
     );
 
-    const aurApt = this.prologueManager?.townMgr?.apartmentBuilding;
-    if (aurApt?.state.tvOn) {
-      aurApt.syncLiveBroadcastTV(this.globalMediaManager.getSharedScreenFeed());
-    }
-
     this.mediaUiSyncTimer += delta;
     if (this.mediaUiSyncTimer >= 1.0) {
       this.mediaUiSyncTimer = 0;
-      this.callbacks.onMediaSnapshot?.(this.globalMediaManager.getSnapshot());
+      const snap = this.globalMediaManager.getSnapshot();
+      const activeCh = snap.channels.find((c) => c.definition.id === snap.activeChannelId);
+      const bannerKey = `${snap.liveIncidentHeadline ?? ''}|${snap.worldPhase}|${snap.activeChannelId}|${snap.activeRadioChannelId}|${activeCh?.headline ?? ''}`;
+      if (bannerKey !== this.lastMediaBannerKey) {
+        this.lastMediaBannerKey = bannerKey;
+        this.callbacks.onMediaSnapshot?.(snap);
+      }
     }
   }
 
@@ -4196,6 +4325,7 @@ export class GameEngine {
         this.playerStats.temperature = 24;
         this.callbacks.onStatsChange({ ...this.playerStats });
         this.callbacks.onTimeChange(this.gameTimeMinutes, this.dayCount, false, false);
+        this.storylineManager?.completeMissionForBedSleep();
         this.prologueManager.sleepToDay2();
         return;
       }
@@ -4271,13 +4401,19 @@ export class GameEngine {
     this.executeBedSleep();
   }
 
+  private emitInteractionPrompt(msg: string | null) {
+    if (this.lastEmittedInteractionPrompt === msg) return;
+    this.lastEmittedInteractionPrompt = msg;
+    this.callbacks.onInteractionPrompt(msg);
+  }
+
   private checkInteractionPrompt() {
     if (this.houseInteractionCtrl && this.houseInteractionCtrl.isInteracting) {
       return;
     }
 
     if (this.buildingMgr.activeDef) {
-      this.callbacks.onInteractionPrompt('[Left-Click] Place Structure | [R] Rotate | [B / Esc] Cancel');
+      this.emitInteractionPrompt('[Left-Click] Place Structure | [R] Rotate | [B / Esc] Cancel');
       const aim = this.getPlacementAimPoint();
       if (aim) {
         this.buildingMgr.updatePreview(aim, true);
@@ -4291,51 +4427,51 @@ export class GameEngine {
         const train = this.aiTrainManager.activePassengerTrain;
         const nearbyTrainNPC = this.aiTrainManager.npcManager?.getNearestNPC(this.player.position, 2.5);
         if (nearbyTrainNPC) {
-          this.callbacks.onInteractionPrompt(`[E] Talk to ${nearbyTrainNPC.profile.name} (${nearbyTrainNPC.profile.role})`);
+          this.emitInteractionPrompt(`[E] Talk to ${nearbyTrainNPC.profile.name} (${nearbyTrainNPC.profile.role})`);
           return;
         }
 
         if (this.aiTrainManager.isPilotSeated) {
-          this.callbacks.onInteractionPrompt('[E] Stand Up from Pilot Seat · [C] Camera View · Watch AI Pilot Drive');
+          this.emitInteractionPrompt('[E] Stand Up from Pilot Seat · [C] Camera View · Watch AI Pilot Drive');
         } else if (this.aiTrainManager.playerLocalPos.x >= 14.5) {
-          this.callbacks.onInteractionPrompt('[E] Sit in Pilot Observer Seat · Watch AI Drive · [C] Camera');
+          this.emitInteractionPrompt('[E] Sit in Pilot Observer Seat · Watch AI Drive · [C] Camera');
         } else if (this.aiTrainManager.seatedSeatId) {
-          this.callbacks.onInteractionPrompt('[E] Stand Up · [C] Camera View · Explore 5 Carriages');
+          this.emitInteractionPrompt('[E] Stand Up · [C] Camera View · Explore 5 Carriages');
         } else if (this.aiTrainManager.activePassengerTrain.seats.some(s => this.aiTrainManager!.playerLocalPos.distanceTo(s.localPos) < 1.8)) {
-          this.callbacks.onInteractionPrompt('[E] Sit Down · [C] Camera · Explore Dining, Sleeper & Lounge Cars');
+          this.emitInteractionPrompt('[E] Sit Down · [C] Camera · Explore Dining, Sleeper & Lounge Cars');
         } else {
-          this.callbacks.onInteractionPrompt('[E] Exit Train · [C] Camera · Walk freely through all 5 compartments');
+          this.emitInteractionPrompt('[E] Exit Train · [C] Camera · Walk freely through all 5 compartments');
         }
         return;
       }
 
       const nearbyRailwayNPC = this.aiTrainManager.npcManager?.getNearestNPC(this.player.position, 3.8);
       if (nearbyRailwayNPC) {
-        this.callbacks.onInteractionPrompt(`[E] Talk to ${nearbyRailwayNPC.profile.name} (${nearbyRailwayNPC.profile.role})`);
+        this.emitInteractionPrompt(`[E] Talk to ${nearbyRailwayNPC.profile.name} (${nearbyRailwayNPC.profile.role})`);
         return;
       }
 
       const nearbyTVM = this.aiTrainManager.getNearbyTVMOrTicketCounter(this.player.position, 4.0);
       if (nearbyTVM) {
-        this.callbacks.onInteractionPrompt(`[E] ${nearbyTVM.label} · Book Passenger Ticket or Fast Travel`);
+        this.emitInteractionPrompt(`[E] ${nearbyTVM.label} · Book Passenger Ticket or Fast Travel`);
         return;
       }
 
       const nearbyLift = this.aiTrainManager.getNearbyStationLift(this.player.position, 3.8);
       if (nearbyLift) {
-        this.callbacks.onInteractionPrompt(`[E] Station Lift ${nearbyLift.liftIndex} · Travel between Ground, Mezzanine & Dual Skywalk`);
+        this.emitInteractionPrompt(`[E] Station Lift ${nearbyLift.liftIndex} · Travel between Ground, Mezzanine & Dual Skywalk`);
         return;
       }
 
       const nearbyFacility = this.aiTrainManager.getNearbyStationInteractiveAction(this.player.position, 3.4);
       if (nearbyFacility) {
-        this.callbacks.onInteractionPrompt(nearbyFacility.prompt);
+        this.emitInteractionPrompt(nearbyFacility.prompt);
         return;
       }
 
       const boardable = this.aiTrainManager.getNearbyBoardableTrain(this.player.position, 8.5);
       if (boardable) {
-        this.callbacks.onInteractionPrompt(`[E] Board ${boardable.trainNumber} · ${boardable.serviceName} (${boardable.line}) · Explore 5 Carriages`);
+        this.emitInteractionPrompt(`[E] Board ${boardable.trainNumber} · ${boardable.serviceName} (${boardable.line}) · Explore 5 Carriages`);
         return;
       }
     }
@@ -4343,15 +4479,15 @@ export class GameEngine {
     // Vehicle interaction prompt
     if (this.vehicleManager) {
       if (this.vehicleManager.vehicleState.isOccupied) {
-        this.callbacks.onInteractionPrompt('[F / Exit] Dismount Vehicle · [L] Headlights · [K] Lock/Unlock');
+        this.emitInteractionPrompt('[F / Exit] Dismount Vehicle · [L] Headlights · [K] Lock/Unlock');
         return;
       }
       const nearbyVeh = this.vehicleManager.getNearestVehicle(this.player.position, 4.2);
       if (nearbyVeh) {
         if (nearbyVeh.state.isLocked) {
-          this.callbacks.onInteractionPrompt(`[K] Unlock ${nearbyVeh.state.name} [LOCKED]`);
+          this.emitInteractionPrompt(`[K] Unlock ${nearbyVeh.state.name} [LOCKED]`);
         } else {
-          this.callbacks.onInteractionPrompt(`[E / Drive] Drive ${nearbyVeh.state.name} · [K] Lock`);
+          this.emitInteractionPrompt(`[E / Drive] Drive ${nearbyVeh.state.name} · [K] Lock`);
         }
         return;
       }
@@ -4361,11 +4497,11 @@ export class GameEngine {
     const creature = this.wildlifeManager.getNearestCreature(this.player.position, 4.0);
     if (creature) {
       if (creature.species.isTamable && !creature.isTamed) {
-        this.callbacks.onInteractionPrompt(`[E / Tame] Tame Wild ${creature.species.name}`);
+        this.emitInteractionPrompt(`[E / Tame] Tame Wild ${creature.species.name}`);
         return;
       } else if (creature.isTamed) {
         const order = this.wildlifeManager.companionState?.state || 'follow';
-        this.callbacks.onInteractionPrompt(`[E] Command Companion (Current: ${order.toUpperCase()})`);
+        this.emitInteractionPrompt(`[E] Command Companion (Current: ${order.toUpperCase()})`);
         return;
       }
     }
@@ -4373,14 +4509,48 @@ export class GameEngine {
     // Apartment Building interactions prompt (Floors 1-4: TV, Fan, AC, Fridge, Phone, Armory, Bed, Pool, Door)
     const aptPrompt = this.prologueManager.townMgr.getApartmentInteraction(this.player.position);
     if (aptPrompt) {
-      this.callbacks.onInteractionPrompt(aptPrompt.prompt);
+      this.emitInteractionPrompt(aptPrompt.prompt);
       return;
     }
 
-    // Research Complex Facilities Prompt (Biology Lab, Medical Research, Meteor Lab, Testing Chambers, Genetics Lab, Sample Storage, Command Center, Quarters, Quarantine, Secret Lab)
+    // Research Complex Facilities Prompt (Biology Lab, Medical Research, Meteor Lab, Testing Chambers, Genetics Lab, Sample Storage, Command Center, Quarters, Quarantine, Secret Lab, Chambers 1-5)
     const researchPrompt = this.prologueManager.researchComplex?.getInteractionPrompt(this.player.position);
     if (researchPrompt) {
-      this.callbacks.onInteractionPrompt(researchPrompt);
+      this.emitInteractionPrompt(researchPrompt);
+      return;
+    }
+
+    const crystal6Prompt = this.aurelionSixthCrystal?.getInteractionPrompt(
+      this.player.position,
+      this.storylineManager?.campaignDay ?? this.dayCount,
+      this.storylineManager?.currentMissionNumber ?? 1
+    );
+    if (crystal6Prompt) {
+      this.emitInteractionPrompt(crystal6Prompt);
+      return;
+    }
+
+    const orion9Prompt = this.orion9Complex?.getInteractionPrompt(this.player.position);
+    if (orion9Prompt) {
+      this.emitInteractionPrompt(orion9Prompt);
+      return;
+    }
+
+    const railwayYardPrompt = this.railwayRestorationComplex?.getInteractionPrompt(this.player.position);
+    if (railwayYardPrompt) {
+      this.emitInteractionPrompt(railwayYardPrompt);
+      return;
+    }
+
+    const settlementPrompt = this.lostSettlement?.getInteractionPrompt(this.player.position);
+    if (settlementPrompt) {
+      this.emitInteractionPrompt(settlementPrompt);
+      return;
+    }
+
+    const meteorSitePrompt = this.prologueManager?.meteorMgr?.getInteractionPrompt(this.player.position);
+    if (meteorSitePrompt) {
+      this.emitInteractionPrompt(meteorSitePrompt);
       return;
     }
 
@@ -4390,7 +4560,7 @@ export class GameEngine {
     if (!this.prologueManager.isCompleted) {
       const prologuePrompt = this.prologueManager.getInteractionPrompt(this.player.position);
       if (prologuePrompt) {
-        this.callbacks.onInteractionPrompt(prologuePrompt);
+        this.emitInteractionPrompt(prologuePrompt);
         return;
       }
     }
@@ -4398,21 +4568,21 @@ export class GameEngine {
     // Story Companion Prompt
     const nearbyFriend = this.prologueManager.companionMgr.getNearestCompanion(this.player.position, 3.8);
     if (nearbyFriend) {
-      this.callbacks.onInteractionPrompt(`[E] Talk to ${nearbyFriend.name} · ${nearbyFriend.role}`);
+      this.emitInteractionPrompt(`[E] Talk to ${nearbyFriend.name} · ${nearbyFriend.role}`);
       return;
     }
 
     // If currently inside a streamed building interior, only evaluate interior exit/loot/rest prompts
     if (this.interiorStreamingManager.isInsideInterior(this.player.position.y)) {
       const intPrompt = this.interiorStreamingManager.getNearbyPrompt(this.player.position);
-      this.callbacks.onInteractionPrompt(intPrompt);
+      this.emitInteractionPrompt(intPrompt);
       return;
     }
 
     // Town Citizen Prompt
     const nearbyCitizen = this.prologueManager.townMgr.getNearestCitizen(this.player.position, 3.5);
     if (nearbyCitizen) {
-      this.callbacks.onInteractionPrompt(`[E] Talk to ${nearbyCitizen.name} (${nearbyCitizen.ageGroup ?? 'Adult'} · ${nearbyCitizen.role})`);
+      this.emitInteractionPrompt(`[E] Talk to ${nearbyCitizen.name} (${nearbyCitizen.ageGroup ?? 'Adult'} · ${nearbyCitizen.role})`);
       return;
     }
 
@@ -4423,7 +4593,7 @@ export class GameEngine {
         nearbyRegNpc.infectionStage === 'stunned'
           ? `TURNING IN ${Math.ceil(nearbyRegNpc.infectionTimer)}s`
           : `${nearbyRegNpc.ageGroup} · ${nearbyRegNpc.role}`;
-      this.callbacks.onInteractionPrompt(`[E] Talk to ${nearbyRegNpc.name} (${stageTag})`);
+      this.emitInteractionPrompt(`[E] Talk to ${nearbyRegNpc.name} (${stageTag})`);
       return;
     }
 
@@ -4436,14 +4606,14 @@ export class GameEngine {
           : mediaStationPrompt.kind === 'backup_generator'
             ? 'Toggle Media Tower Backup Power'
             : `Inspect ${mediaStationPrompt.label} (Open Media Network)`;
-      this.callbacks.onInteractionPrompt(`[E] ${actionVerb}`);
+      this.emitInteractionPrompt(`[E] ${actionVerb}`);
       return;
     }
 
     // Media Reporters & Field Crew Prompt
     const mediaReporterPrompt = this.reporterNPCManager?.getNearestReporter(this.player.position, 3.2);
     if (mediaReporterPrompt) {
-      this.callbacks.onInteractionPrompt(
+      this.emitInteractionPrompt(
         `[E] Talk to ${mediaReporterPrompt.name} (${mediaReporterPrompt.profession} · ${mediaReporterPrompt.status.replace(/_/g, ' ').toUpperCase()})`
       );
       return;
@@ -4452,14 +4622,14 @@ export class GameEngine {
     // Public Broadcast Screen Prompt
     const worldScreenPrompt = this.mediaWorldScreens?.getNearestScreen(this.player.position, 3.5);
     if (worldScreenPrompt) {
-      this.callbacks.onInteractionPrompt(`[E] Cycle Channel on ${worldScreenPrompt.label}`);
+      this.emitInteractionPrompt(`[E] Cycle Channel on ${worldScreenPrompt.label}`);
       return;
     }
 
     // Streamed Real-Earth Building Doorway Prompt
     const doorPrompt = this.interiorStreamingManager.getNearbyPrompt(this.player.position);
     if (doorPrompt) {
-      this.callbacks.onInteractionPrompt(doorPrompt);
+      this.emitInteractionPrompt(doorPrompt);
       return;
     }
 
@@ -4467,7 +4637,7 @@ export class GameEngine {
     if (this.prologueManager.phase === 'night1_peaceful') {
       const dHome = Math.hypot(this.player.position.x - (-26), this.player.position.z - 38);
       if (dHome < 3.8) {
-        this.callbacks.onInteractionPrompt('[E] Sleep in Bed until Morning (Starts Day 2)');
+        this.emitInteractionPrompt('[E] Sleep in Bed until Morning (Starts Day 2)');
         return;
       }
     }
@@ -4482,19 +4652,19 @@ export class GameEngine {
       // Radio
       const dRadio = Math.hypot(this.player.position.x - (ix - 5.5), this.player.position.z - (iz - 5));
       if (dRadio < 2.8) {
-        this.callbacks.onInteractionPrompt('[E] Tune Emergency Ham Radio');
+        this.emitInteractionPrompt('[E] Tune Emergency Ham Radio');
         return;
       }
       // Generator
       const dGen = Math.hypot(this.player.position.x - (ix + 5.5), this.player.position.z - (iz - 5));
       if (dGen < 2.8) {
-        this.callbacks.onInteractionPrompt('[E] Inspect Backup Diesel Generator (15 kW Online)');
+        this.emitInteractionPrompt('[E] Inspect Backup Diesel Generator (15 kW Online)');
         return;
       }
       // Medical
       const dMed = Math.hypot(this.player.position.x - (ix - 5.5), this.player.position.z - (iz + 4.5));
       if (dMed < 2.8) {
-        this.callbacks.onInteractionPrompt('[E] Access Medical First Aid Cabinet (Restores Health)');
+        this.emitInteractionPrompt('[E] Access Medical First Aid Cabinet (Restores Health)');
         return;
       }
       // Bunk Bed
@@ -4503,24 +4673,24 @@ export class GameEngine {
         const hour = this.gameTimeMinutes / 60;
         const isBedtime = hour >= 21.0 || hour < 5.0;
         if (!isBedtime) {
-          this.callbacks.onInteractionPrompt('[E] Shelter Bunk Bed (Sleep available at night)');
+          this.emitInteractionPrompt('[E] Shelter Bunk Bed (Sleep available at night)');
         } else if (this.lastSleptDay === this.dayCount) {
-          this.callbacks.onInteractionPrompt('[E] Shelter Bunk Bed (Already slept tonight)');
+          this.emitInteractionPrompt('[E] Shelter Bunk Bed (Already slept tonight)');
         } else {
-          this.callbacks.onInteractionPrompt('[E] Rest in Shelter Bunk Bed until Morning');
+          this.emitInteractionPrompt('[E] Rest in Shelter Bunk Bed until Morning');
         }
         return;
       }
       // Storage
       const dStorage = Math.hypot(this.player.position.x - ix, this.player.position.z - (iz - 5.5));
       if (dStorage < 2.8) {
-        this.callbacks.onInteractionPrompt('[E] Open Shelter Emergency Supplies');
+        this.emitInteractionPrompt('[E] Open Shelter Emergency Supplies');
         return;
       }
       // Ladder to surface
       const dLadder = Math.hypot(this.player.position.x - ix, this.player.position.z - (iz + 6.2));
       if (dLadder < 2.8) {
-        this.callbacks.onInteractionPrompt('[E] Climb Exit Ladder to Surface');
+        this.emitInteractionPrompt('[E] Climb Exit Ladder to Surface');
         return;
       }
     } else {
@@ -4529,14 +4699,14 @@ export class GameEngine {
       const ez = this.prologueManager.shelterMgr.entrancePos.z;
       const dPortal = Math.hypot(this.player.position.x - ex, this.player.position.z - ez);
       if (dPortal < 3.8) {
-        this.callbacks.onInteractionPrompt('[E] Descend into Underground Shelter 09');
+        this.emitInteractionPrompt('[E] Descend into Underground Shelter 09');
         return;
       }
     }
 
     const nearbySurvivor = this.rescueManager.nearest(this.player.position, range);
     if (nearbySurvivor) {
-      this.callbacks.onInteractionPrompt(`[E] Talk to ${nearbySurvivor.name} · ${nearbySurvivor.role}`);
+      this.emitInteractionPrompt(`[E] Talk to ${nearbySurvivor.name} · ${nearbySurvivor.role}`);
       return;
     }
     for (const struct of this.buildingMgr.structures) {
@@ -4545,51 +4715,51 @@ export class GameEngine {
       if (Math.hypot(dx, dz) < range) {
         if (this.activeSlotItem?.toolType === 'hammer' && struct.currentHealth < struct.maxHealth) {
           const name = struct.typeId === 'wooden_wall' ? 'Fortified Palisade Wall' : struct.typeId === 'wooden_gate' ? 'Perimeter Gate' : 'Structure';
-          this.callbacks.onInteractionPrompt(`[Left-Click] Repair ${name} (${Math.round(struct.currentHealth)}/${struct.maxHealth} HP)`);
+          this.emitInteractionPrompt(`[Left-Click] Repair ${name} (${Math.round(struct.currentHealth)}/${struct.maxHealth} HP)`);
           return;
         }
         if (struct.typeId === 'wooden_gate' || struct.typeId === 'starter_cabin') {
-          this.callbacks.onInteractionPrompt(`[E] ${struct.isOpen ? 'Close Gate / Door' : 'Open Gate / Door'}`);
+          this.emitInteractionPrompt(`[E] ${struct.isOpen ? 'Close Gate / Door' : 'Open Gate / Door'}`);
           return;
         } else if (struct.typeId === 'survivor_bed') {
           const hour = this.gameTimeMinutes / 60;
           const isBedtime = hour >= 21.0 || hour < 5.0;
           if (!isBedtime) {
-            this.callbacks.onInteractionPrompt('[E] Survivor Bed (Sleep available at night)');
+            this.emitInteractionPrompt('[E] Survivor Bed (Sleep available at night)');
           } else if (this.lastSleptDay === this.dayCount) {
-            this.callbacks.onInteractionPrompt('[E] Survivor Bed (Already slept tonight)');
+            this.emitInteractionPrompt('[E] Survivor Bed (Already slept tonight)');
           } else {
-            this.callbacks.onInteractionPrompt('[E] Sleep in Bed until Morning (Advance to Dawn)');
+            this.emitInteractionPrompt('[E] Sleep in Bed until Morning (Advance to Dawn)');
           }
           return;
         } else if (struct.typeId === 'notice_board') {
-          this.callbacks.onInteractionPrompt('[E] Read Sanctuary Notice Board & Directives');
+          this.emitInteractionPrompt('[E] Read Sanctuary Notice Board & Directives');
           return;
         } else if (struct.typeId === 'farm_plot') {
           const stage = struct.farmStage || 0;
           if (stage === 0) {
-            this.callbacks.onInteractionPrompt('[E] Plant Seed Packet in Soil');
+            this.emitInteractionPrompt('[E] Plant Seed Packet in Soil');
           } else if (stage === 1) {
-            this.callbacks.onInteractionPrompt('[E] Tend Farm Plot (Crops are Growing)');
+            this.emitInteractionPrompt('[E] Tend Farm Plot (Crops are Growing)');
           } else {
-            this.callbacks.onInteractionPrompt('[E] Harvest Ripe Berries (+4 Crops)');
+            this.emitInteractionPrompt('[E] Harvest Ripe Berries (+4 Crops)');
           }
           return;
         } else if (struct.typeId === 'water_collector') {
-          this.callbacks.onInteractionPrompt('[E] Draw Clean Water from Cistern');
+          this.emitInteractionPrompt('[E] Draw Clean Water from Cistern');
           return;
         } else if (struct.typeId === 'storage_chest') {
-          this.callbacks.onInteractionPrompt('[E] Open Storage Stash');
+          this.emitInteractionPrompt('[E] Open Storage Stash');
           return;
         } else if (struct.typeId === 'workbench') {
-          this.callbacks.onInteractionPrompt('[E] Use Artisan Workbench');
+          this.emitInteractionPrompt('[E] Use Artisan Workbench');
           return;
         } else if (struct.typeId === 'salvage_bench') {
-          this.callbacks.onInteractionPrompt('[E] Gear Salvage & Blueprint Terminal');
+          this.emitInteractionPrompt('[E] Gear Salvage & Blueprint Terminal');
           return;
         } else if (struct.typeId === 'evacuation_beacon') {
           const ext = this.worldEventsManager.getExtractionState();
-          this.callbacks.onInteractionPrompt(
+          this.emitInteractionPrompt(
             ext.active
               ? `Evacuation Signal Active (${Math.ceil(ext.remainingSeconds)}s remaining)`
               : ext.completed
@@ -4598,7 +4768,7 @@ export class GameEngine {
           );
           return;
         } else if (struct.typeId === 'campfire') {
-          this.callbacks.onInteractionPrompt('[E] Cook / Boil Water at Campfire');
+          this.emitInteractionPrompt('[E] Cook / Boil Water at Campfire');
           return;
         }
       }
@@ -4608,13 +4778,13 @@ export class GameEngine {
     const activeDropPrompt = this.worldEventsManager.getActiveSupplyDrop();
     if (activeDropPrompt && activeDropPrompt.landed && !activeDropPrompt.looted) {
       if (Math.hypot(activeDropPrompt.position[0] - this.player.position.x, activeDropPrompt.position[2] - this.player.position.z) < 4.2) {
-        this.callbacks.onInteractionPrompt('[E] Loot Skyline Air-Drop Supply Crate');
+        this.emitInteractionPrompt('[E] Loot Skyline Air-Drop Supply Crate');
         return;
       }
     }
     const bagPosPrompt = this.combatEffects.getDeathBagPosition();
     if (bagPosPrompt && this.player.position.distanceTo(bagPosPrompt) < 3.6) {
-      this.callbacks.onInteractionPrompt('[E] Recover Loot from Corpse Backpack');
+      this.emitInteractionPrompt('[E] Recover Loot from Corpse Backpack');
       return;
     }
 
@@ -4624,19 +4794,19 @@ export class GameEngine {
       const dz = res.position[2] - this.player.position.z;
       if (Math.hypot(dx, dz) < 3.2) {
         if (res.type === 'tree') {
-          this.callbacks.onInteractionPrompt('[Left-Click] Fell Timber Pine (Equip Axe)');
+          this.emitInteractionPrompt('[Left-Click] Fell Timber Pine (Equip Axe)');
           return;
         } else if (res.type === 'rock') {
-          this.callbacks.onInteractionPrompt('[Left-Click] Quarry Granite Boulder (Equip Pickaxe)');
+          this.emitInteractionPrompt('[Left-Click] Quarry Granite Boulder (Equip Pickaxe)');
           return;
         } else if (res.type === 'metal_scrap') {
-          this.callbacks.onInteractionPrompt('[Left-Click] Salvage Vehicle Scrap (Equip Pickaxe)');
+          this.emitInteractionPrompt('[Left-Click] Salvage Vehicle Scrap (Equip Pickaxe)');
           return;
         } else if (res.type === 'berry_bush') {
-          this.callbacks.onInteractionPrompt('[Left-Click] Forage Wild Berries');
+          this.emitInteractionPrompt('[Left-Click] Forage Wild Berries');
           return;
         } else if (res.type === 'supply_crate') {
-          this.callbacks.onInteractionPrompt('[E] Scavenge Outpost Supply Crate');
+          this.emitInteractionPrompt('[E] Scavenge Outpost Supply Crate');
           return;
         }
       }
@@ -4645,11 +4815,11 @@ export class GameEngine {
     // Check nearby pushable/kickable dynamic physics prop
     const nearbyProp = this.dynamicPropPhysics.getNearbyPushableProp(this.player.position, 2.4);
     if (nearbyProp) {
-      this.callbacks.onInteractionPrompt(`[E] Push / Kick ${nearbyProp.name} (${nearbyProp.mass} kg)`);
+      this.emitInteractionPrompt(`[E] Push / Kick ${nearbyProp.name} (${nearbyProp.mass} kg)`);
       return;
     }
 
-    this.callbacks.onInteractionPrompt(null);
+    this.emitInteractionPrompt(null);
   }
 
   private getPlacementAimPoint(): THREE.Vector3 | null {
@@ -5384,6 +5554,11 @@ export class GameEngine {
     this.mediaTower?.dispose();
     this.reporterNPCManager?.dispose();
     this.mediaWorldScreens?.dispose();
+    this.aurelionSixthCrystal?.dispose();
+    this.orion9Complex?.dispose();
+    this.railwayRestorationComplex?.dispose();
+    this.lostSettlement?.dispose();
+    this.cinematicDirector?.stopScene();
     try {
       this.atmosphericSky?.dispose();
     } catch {}
@@ -5394,7 +5569,6 @@ export class GameEngine {
     try {
       (this.upscalePass as any)?.dispose?.();
       (this.cinematicPass as any)?.dispose?.();
-      (this.motionBlurPass as any)?.dispose?.();
       this.bloomPass?.dispose();
       this.composer?.dispose();
     } catch {}
