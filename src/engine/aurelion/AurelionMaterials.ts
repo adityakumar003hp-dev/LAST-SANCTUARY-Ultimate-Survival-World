@@ -19,10 +19,10 @@ export class AurelionMaterials {
   public readonly champagneGold: THREE.MeshStandardMaterial;
   public readonly walnutWood: THREE.MeshStandardMaterial;
   public readonly oakWood: THREE.MeshStandardMaterial;
-  public readonly bronzeSmartGlass: THREE.MeshPhysicalMaterial;
-  public readonly exteriorPrivacyGlass: THREE.MeshPhysicalMaterial;
-  public readonly clearBalustradeGlass: THREE.MeshPhysicalMaterial;
-  public readonly aquariumGlass: THREE.MeshPhysicalMaterial;
+  public readonly bronzeSmartGlass: THREE.MeshStandardMaterial;
+  public readonly exteriorPrivacyGlass: THREE.MeshStandardMaterial;
+  public readonly clearBalustradeGlass: THREE.MeshStandardMaterial;
+  public readonly aquariumGlass: THREE.MeshStandardMaterial;
   public readonly poolWater: THREE.MeshStandardMaterial;
   public readonly warmSconce: THREE.MeshStandardMaterial;
   public readonly cyanTelemetry: THREE.MeshStandardMaterial;
@@ -151,16 +151,13 @@ export class AurelionMaterials {
     );
 
     this.bronzeSmartGlass = this.track(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0x687e8c,
         roughness: 0.08,
-        metalness: 0.28,
+        metalness: 0.35,
+        envMapIntensity: 1.4,
         transparent: true,
         opacity: 0.44,
-        ior: 1.5,
-        reflectivity: 0.88,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.08,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -169,15 +166,11 @@ export class AurelionMaterials {
     // Opaque, depth-written luxury architectural privacy glass for exterior windows:
     // completely prevents seeing apartment interiors from outside and avoids double-pass transmission overhead.
     this.exteriorPrivacyGlass = this.track(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0x162430,
         roughness: 0.07,
-        metalness: 0.84,
-        ior: 1.52,
-        reflectivity: 0.96,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
-        envMapIntensity: 1.45,
+        metalness: 0.86,
+        envMapIntensity: 1.55,
         transparent: false,
         depthWrite: true,
         side: THREE.DoubleSide,
@@ -185,10 +178,11 @@ export class AurelionMaterials {
     );
 
     this.clearBalustradeGlass = this.track(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xc4e6f2,
-        roughness: 0.05,
-        metalness: 0.08,
+        roughness: 0.06,
+        metalness: 0.14,
+        envMapIntensity: 1.3,
         transparent: true,
         opacity: 0.28,
         side: THREE.DoubleSide,
@@ -197,10 +191,11 @@ export class AurelionMaterials {
     );
 
     this.aquariumGlass = this.track(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0x45c4e6,
-        roughness: 0.05,
-        metalness: 0.1,
+        roughness: 0.06,
+        metalness: 0.15,
+        envMapIntensity: 1.3,
         transparent: true,
         opacity: 0.36,
         side: THREE.DoubleSide,

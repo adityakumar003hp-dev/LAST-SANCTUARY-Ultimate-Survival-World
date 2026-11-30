@@ -277,7 +277,9 @@ export class CampaignCinematicDirector {
     if (!spec) return false;
 
     const cam = this.engine?.prologueManager?.cinematicCam;
-    if (cam?.playLocationTrack) {
+    if (missionNumber === 1 && cam?.playOpeningCityToBedroomSequence) {
+      cam.playOpeningCityToBedroomSequence(6.0, () => this.stopScene());
+    } else if (cam?.playLocationTrack) {
       cam.playLocationTrack(
         new THREE.Vector3(...spec.focusPoint),
         new THREE.Vector3(...spec.camStartOffset),

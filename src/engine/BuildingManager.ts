@@ -907,14 +907,14 @@ export class BuildingManager {
 
         const glassMat = isPreview
           ? this.previewMatValid
-          : new THREE.MeshPhysicalMaterial({
+          : new THREE.MeshStandardMaterial({
               color: 0x355366,
               roughness: 0.12,
-              metalness: 0.15,
-              reflectivity: 0.9,
-              clearcoat: 1.0,
+              metalness: 0.25,
+              envMapIntensity: 1.3,
               transparent: true,
               opacity: 0.72,
+              depthWrite: false,
             });
 
         const winFrameL = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.04, 1.44), metalMat);

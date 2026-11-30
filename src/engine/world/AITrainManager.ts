@@ -359,7 +359,62 @@ export class AITrainManager {
   private readonly sharedSleeperGeo = new THREE.BoxGeometry(2.8, 0.16, 3.6);
   private readonly trainCollisionBoxesCache: Array<{ box: THREE.Box3 }> = [];
   private readonly stationCollisionBoxesCache: Array<{ box: THREE.Box3 }> = [];
+  private readonly trainGeoPool = new Map<string, THREE.BufferGeometry>();
+  private readonly trainMatPool = new Map<string, THREE.Material>();
   private worldGeomTimer = 1.0;
+
+  private getSharedBoxGeo(w: number, h: number, d: number): THREE.BufferGeometry {
+    const k = `box:${w}:${h}:${d}`;
+    let g = this.trainGeoPool.get(k);
+    if (!g) {
+      g = new THREE.BoxGeometry(w, h, d);
+      g.userData.__sharedResource = true;
+      this.trainGeoPool.set(k, g);
+    }
+    return g;
+  }
+
+  private getSharedCylGeo(rt: number, rb: number, h: number, seg: number): THREE.BufferGeometry {
+    const k = `cyl:${rt}:${rb}:${h}:${seg}`;
+    let g = this.trainGeoPool.get(k);
+    if (!g) {
+      g = new THREE.CylinderGeometry(rt, rb, h, seg);
+      g.userData.__sharedResource = true;
+      this.trainGeoPool.set(k, g);
+    }
+    return g;
+  }
+
+  private getSharedSphereGeo(r: number, ws: number, hs: number): THREE.BufferGeometry {
+    const k = `sph:${r}:${ws}:${hs}`;
+    let g = this.trainGeoPool.get(k);
+    if (!g) {
+      g = new THREE.SphereGeometry(r, ws, hs);
+      g.userData.__sharedResource = true;
+      this.trainGeoPool.set(k, g);
+    }
+    return g;
+  }
+
+  private getSharedStdMat(key: string, params: THREE.MeshStandardMaterialParameters): THREE.Material {
+    let m = this.trainMatPool.get(key);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial(params);
+      m.userData.__sharedResource = true;
+      this.trainMatPool.set(key, m);
+    }
+    return m;
+  }
+
+  private getSharedBasicMat(key: string, color: number): THREE.Material {
+    let m = this.trainMatPool.get(key);
+    if (!m) {
+      m = new THREE.MeshBasicMaterial({ color });
+      m.userData.__sharedResource = true;
+      this.trainMatPool.set(key, m);
+    }
+    return m;
+  }
 
   private wheelAudioTimer = 0;
 
@@ -450,6 +505,14 @@ export class AITrainManager {
     }
 
     this.npcManager = new RailwayNPCManager(this.scene, this.worldSeed);
+
+    // Ensure Sanctuary Central Terminal (station:0) and central rail corridor are immediately visible on frame 1
+    this.buildStation('F1', 150, 0);
+    for (const track of TRACK_CONFIG) {
+      for (let c = -1; c <= 1; c++) {
+        this.buildRailChunk(track.id, track.z, c);
+      }
+    }
   }
 
   public trackSurfaceY(x: number, z: number): number {
@@ -486,13 +549,29 @@ export class AITrainManager {
     };
 
     const bodyMat = isRedLivery ? this.trainBodyRed : this.trainBodyBlue;
-    const interiorWallMat = new THREE.MeshStandardMaterial({
+    const interiorWallMat = this.getSharedStdMat(`wall_${isRedLivery ? 'red' : 'blue'}`, {
       color: isRedLivery ? 0x482420 : 0x223644,
       roughness: 0.7,
       metalness: 0.2,
     });
-    const wheelRimMarkMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45, metalness: 0.2 });
-    const caliperMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, metalness: 0.5, roughness: 0.4 });
+    const wheelRimMarkMat = this.getSharedStdMat('wheel_rim_mark', { color: 0xfacc15, roughness: 0.45, metalness: 0.2 });
+    const caliperMat = this.getSharedStdMat('caliper_red', { color: 0xb91c1c, metalness: 0.5, roughness: 0.4 });
+    const roofMat = this.getSharedStdMat('train_roof', { color: 0x161a1f, metalness: 0.6, roughness: 0.4 });
+    const hvacMat = this.getSharedStdMat('train_hvac', { color: 0x303841, metalness: 0.5, roughness: 0.5 });
+    const ceilingLightMat = this.getSharedBasicMat('ceiling_fixture', 0xfffae6);
+    const bridgeMat = this.getSharedStdMat('gangway_bridge', { color: 0x333b42, metalness: 0.7, roughness: 0.5 });
+    const npcSkinMat = this.getSharedStdMat('npc_skin', { color: 0xd4a373, roughness: 0.7 });
+    const npcCapMat = this.getSharedStdMat('npc_cap', { color: 0x222222 });
+    const npcPantsMat = this.getSharedStdMat('npc_pants', { color: 0x1f2937, roughness: 0.8 });
+    const consoleMat = this.getSharedStdMat('cab_console', { color: 0x1f2429, roughness: 0.8 });
+    const dialSpeedMat = this.getSharedBasicMat('dial_speed', 0x38ef7d);
+    const dialPantoMat = this.getSharedBasicMat('dial_panto', 0x38bdf8);
+    const pilotSeatMat = this.getSharedStdMat('pilot_seat', { color: 0x991b1b, roughness: 0.6 });
+    const contactStripMat = this.getSharedStdMat('panto_strip', { color: 0x111111, metalness: 0.9 });
+    const bunkMat = this.getSharedStdMat('sleeper_bunk', { color: 0x1e293b });
+    const pillowMat = this.getSharedStdMat('sleeper_pillow', { color: 0xf1f5f9 });
+    const luggageBunkMat = this.getSharedStdMat('luggage_bunk', { color: 0x334155 });
+    const lampShadeMat = this.getSharedBasicMat('dining_lamp', 0xfef08a);
 
     const wheels: THREE.Object3D[] = [];
     const couplingRods: Array<{ mesh: THREE.Mesh; baseX: number; baseY: number }> = [];
@@ -503,119 +582,100 @@ export class AITrainManager {
     const interiorLights: THREE.PointLight[] = [];
     let animatedDriverArm: THREE.Mesh | undefined;
 
-    // Helper: Add realistic rail-aligned bogie assembly with gimbal-free wheelsets,
-    // track flanges, radial spokes, brake discs, axleboxes, springs & coupling rods
     const addBogie = (parent: THREE.Group, bogieCenterX: number, carriageIdx: 1 | 2 | 3 | 4 | 5 | 6 | 7) => {
-      const wheelCenterY = WHEEL_RADIUS + 0.09; // Bottom sits flush on rail top (+0.09m above trackSurfaceY)
-      const railGaugeZ = 0.88; // Exact rail center offset from buildRailChunk
+      const wheelCenterY = WHEEL_RADIUS + 0.09;
+      const railGaugeZ = 0.88;
 
-      // Narrow central bogie bolster clear of wheel faces
-      const bolster = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.34, 1.48), this.wheelMaterial);
+      const bolster = new THREE.Mesh(this.getSharedBoxGeo(4.2, 0.34, 1.48), this.wheelMaterial);
       bolster.position.set(bogieCenterX, 1.18, 0);
       bolster.castShadow = true;
       parent.add(bolster);
 
-      // Exterior bogie side beams & air brake reservoir
+      const sideBeamGeo = this.getSharedBoxGeo(4.4, 0.22, 0.18);
       for (const side of [-1, 1]) {
-        const sideBeam = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.22, 0.18), this.wheelMaterial);
+        const sideBeam = new THREE.Mesh(sideBeamGeo, this.wheelMaterial);
         sideBeam.position.set(bogieCenterX, 0.96, side * 1.24);
         sideBeam.castShadow = true;
         parent.add(sideBeam);
       }
 
-      const reservoir = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 1.35, 10), this.chromeMat);
+      const reservoir = new THREE.Mesh(this.getSharedCylGeo(0.24, 0.24, 1.35, 10), this.chromeMat);
       reservoir.rotation.z = Math.PI / 2;
       reservoir.position.set(bogieCenterX, 0.78, 0);
       parent.add(reservoir);
 
+      const axleShaftGeo = this.getSharedCylGeo(0.085, 0.085, 2.52, 10);
+      const treadGeo = this.getSharedCylGeo(WHEEL_RADIUS, WHEEL_RADIUS, 0.2, 20);
+      const flangeGeo = this.getSharedCylGeo(WHEEL_RADIUS + 0.055, WHEEL_RADIUS + 0.055, 0.045, 20);
+      const webGeo = this.getSharedCylGeo(WHEEL_RADIUS * 0.78, WHEEL_RADIUS * 0.78, 0.215, 16);
+      const brakeDiscGeo = this.getSharedCylGeo(0.34, 0.34, 0.23, 14);
+      const spokeGeo = this.getSharedBoxGeo(WHEEL_RADIUS * 1.48, 0.075, 0.24);
+      const rimMarkGeo = this.getSharedBoxGeo(0.14, 0.14, 0.245);
+      const hubcapGeo = this.getSharedCylGeo(0.14, 0.14, 0.34, 10);
+      const axleBoxGeo = this.getSharedBoxGeo(0.4, 0.34, 0.22);
+      const springGeo = this.getSharedCylGeo(0.11, 0.11, 0.32, 8);
+      const caliperGeo = this.getSharedBoxGeo(0.24, 0.28, 0.26);
+
       for (const wx of [-1.45, 1.45]) {
         const axleX = bogieCenterX + wx;
-
-        // Gimbal-free Wheelset Pivot (rotates strictly around Z axle)
         const wheelsetPivot = new THREE.Group();
         wheelsetPivot.position.set(axleX, wheelCenterY, 0);
         wheelsetPivot.userData.isTrainWheel = true;
         wheelsetPivot.userData.carriage = carriageIdx;
 
-        // Steel cross-axle linking left & right wheels
-        const axleShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 2.52, 10), this.railMaterial);
+        const axleShaft = new THREE.Mesh(axleShaftGeo, this.railMaterial);
         axleShaft.rotation.x = Math.PI / 2;
         wheelsetPivot.add(axleShaft);
 
         for (const side of [-1, 1]) {
           const wz = side * railGaugeZ;
 
-          // Machined steel wheel tread riding dead-center on the railhead
-          const tread = new THREE.Mesh(
-            new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.2, 24),
-            this.railMaterial
-          );
+          const tread = new THREE.Mesh(treadGeo, this.railMaterial);
           tread.rotation.x = Math.PI / 2;
           tread.position.z = wz;
           tread.castShadow = true;
           wheelsetPivot.add(tread);
 
-          // Inner steel rail flange riding inside rail gauge
-          const flange = new THREE.Mesh(
-            new THREE.CylinderGeometry(WHEEL_RADIUS + 0.055, WHEEL_RADIUS + 0.055, 0.045, 24),
-            this.chromeMat
-          );
+          const flange = new THREE.Mesh(flangeGeo, this.chromeMat);
           flange.rotation.x = Math.PI / 2;
           flange.position.z = side * (railGaugeZ - 0.11);
           wheelsetPivot.add(flange);
 
-          // Recessed wheel web + vented brake rotor
-          const web = new THREE.Mesh(
-            new THREE.CylinderGeometry(WHEEL_RADIUS * 0.78, WHEEL_RADIUS * 0.78, 0.215, 20),
-            this.wheelMaterial
-          );
+          const web = new THREE.Mesh(webGeo, this.wheelMaterial);
           web.rotation.x = Math.PI / 2;
           web.position.z = wz;
           wheelsetPivot.add(web);
 
-          const brakeDisc = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.34, 0.34, 0.23, 16),
-            this.chromeMat
-          );
+          const brakeDisc = new THREE.Mesh(brakeDiscGeo, this.chromeMat);
           brakeDisc.rotation.x = Math.PI / 2;
           brakeDisc.position.z = wz;
           wheelsetPivot.add(brakeDisc);
 
-          // 6 crisp rotating radial spokes / ribs so spinning motion is unmistakable
           for (let sp = 0; sp < 3; sp++) {
-            const spoke = new THREE.Mesh(
-              new THREE.BoxGeometry(WHEEL_RADIUS * 1.48, 0.075, 0.24),
-              this.chromeMat
-            );
+            const spoke = new THREE.Mesh(spokeGeo, this.chromeMat);
             spoke.position.z = wz;
             spoke.rotation.z = (sp * Math.PI) / 3;
             wheelsetPivot.add(spoke);
           }
 
-          // High-contrast alignment stud near rim
-          const rimMark = new THREE.Mesh(
-            new THREE.BoxGeometry(0.14, 0.14, 0.245),
-            wheelRimMarkMat
-          );
+          const rimMark = new THREE.Mesh(rimMarkGeo, wheelRimMarkMat);
           rimMark.position.set(WHEEL_RADIUS * 0.7, 0, wz);
           wheelsetPivot.add(rimMark);
 
-          // Chrome axle journal cap
-          const hubcap = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.34, 12), this.chromeMat);
+          const hubcap = new THREE.Mesh(hubcapGeo, this.chromeMat);
           hubcap.rotation.x = Math.PI / 2;
           hubcap.position.z = side * 1.12;
           wheelsetPivot.add(hubcap);
 
-          // Non-rotating exterior axlebox housing, coil spring & brake caliper on side beam
-          const axleBox = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.34, 0.22), this.wheelMaterial);
+          const axleBox = new THREE.Mesh(axleBoxGeo, this.wheelMaterial);
           axleBox.position.set(axleX, wheelCenterY, side * 1.24);
           parent.add(axleBox);
 
-          const spring = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.32, 10), this.chromeMat);
+          const spring = new THREE.Mesh(springGeo, this.chromeMat);
           spring.position.set(axleX, wheelCenterY + 0.28, side * 1.24);
           parent.add(spring);
 
-          const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.26), caliperMat);
+          const caliper = new THREE.Mesh(caliperGeo, caliperMat);
           caliper.position.set(axleX - Math.sign(wx) * 0.44, wheelCenterY + 0.06, wz);
           parent.add(caliper);
         }
@@ -624,10 +684,10 @@ export class AITrainManager {
         wheels.push(wheelsetPivot);
       }
 
-      // Locomotive side coupling rods driven synchronously with wheel crank phase
       if (carriageIdx === 1) {
+        const rodGeo = this.getSharedBoxGeo(3.15, 0.1, 0.08);
         for (const side of [-1, 1]) {
-          const rod = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.1, 0.08), this.chromeMat);
+          const rod = new THREE.Mesh(rodGeo, this.chromeMat);
           rod.position.set(bogieCenterX, wheelCenterY, side * 1.06);
           parent.add(rod);
           couplingRods.push({ mesh: rod, baseX: bogieCenterX, baseY: wheelCenterY });
@@ -635,57 +695,59 @@ export class AITrainManager {
       }
     };
 
-    // Helper: Shell builder for carriages
     const buildShell = (
       parent: THREE.Group,
       centerX: number,
       length: number,
       hasEntranceDoors: boolean
     ) => {
-      const underframe = new THREE.Mesh(new THREE.BoxGeometry(length, 0.68, 3.55), bodyMat);
+      const underframe = new THREE.Mesh(this.getSharedBoxGeo(length, 0.68, 3.55), bodyMat);
       underframe.position.set(centerX, 0.82, 0);
       underframe.castShadow = true;
       underframe.receiveShadow = true;
       parent.add(underframe);
 
-      const floor = new THREE.Mesh(new THREE.BoxGeometry(length - 0.2, 0.14, 3.15), this.floorMat);
+      const floor = new THREE.Mesh(this.getSharedBoxGeo(length - 0.2, 0.14, 3.15), this.floorMat);
       floor.position.set(centerX, 1.48, 0);
       floor.receiveShadow = true;
       parent.add(floor);
 
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(length, 0.45, 3.65), new THREE.MeshStandardMaterial({ color: 0x161a1f, metalness: 0.6, roughness: 0.4 }));
+      const roof = new THREE.Mesh(this.getSharedBoxGeo(length, 0.45, 3.65), roofMat);
       roof.position.set(centerX, 5.35, 0);
       roof.castShadow = true;
       parent.add(roof);
 
-      // HVAC
+      const hvacGeo = this.getSharedBoxGeo(3.6, 0.55, 2.2);
       for (const hx of [centerX - length * 0.25, centerX + length * 0.25]) {
-        const hvac = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.55, 2.2), new THREE.MeshStandardMaterial({ color: 0x303841, metalness: 0.5, roughness: 0.5 }));
+        const hvac = new THREE.Mesh(hvacGeo, hvacMat);
         hvac.position.set(hx, 5.75, 0);
         parent.add(hvac);
       }
 
-      // Walls & Windows
+      const lowerWallGeo = this.getSharedBoxGeo(length, 0.95, 0.16);
+      const upperWallGeo = this.getSharedBoxGeo(length, 0.48, 0.16);
+      const winGeo = this.getSharedBoxGeo(2.0, 1.22, 0.08);
+      const doorGeo = this.getSharedBoxGeo(1.15, 2.45, 0.12);
+      const grabGeo = this.getSharedCylGeo(0.035, 0.035, 3.4, 8);
+
       for (const side of [-1, 1]) {
-        const lowerWall = new THREE.Mesh(new THREE.BoxGeometry(length, 0.95, 0.16), interiorWallMat);
+        const lowerWall = new THREE.Mesh(lowerWallGeo, interiorWallMat);
         lowerWall.position.set(centerX, 2.1, side * 1.82);
         parent.add(lowerWall);
 
-        const upperWall = new THREE.Mesh(new THREE.BoxGeometry(length, 0.48, 0.16), interiorWallMat);
+        const upperWall = new THREE.Mesh(upperWallGeo, interiorWallMat);
         upperWall.position.set(centerX, 4.8, side * 1.82);
         parent.add(upperWall);
 
-        // Windows
         for (let wx = centerX - (length / 2 - 2.5); wx <= centerX + (length / 2 - 2.5); wx += 3.2) {
-          const win = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.22, 0.08), this.windowMaterial);
+          const win = new THREE.Mesh(winGeo, this.windowMaterial);
           win.position.set(wx, 3.8, side * 1.91);
           parent.add(win);
         }
 
-        // Sliding doors if requested
         if (hasEntranceDoors) {
           for (const dx of [centerX - length * 0.25, centerX + length * 0.25]) {
-            const door = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.45, 0.12), this.doorMaterial);
+            const door = new THREE.Mesh(doorGeo, this.doorMaterial);
             door.position.set(dx, 2.65, side * 1.93);
             door.userData.closedX = dx;
             door.userData.side = side;
@@ -693,63 +755,68 @@ export class AITrainManager {
             parent.add(door);
             doors.push(door);
 
-            const grabPole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 3.4, 8), this.chromeMat);
+            const grabPole = new THREE.Mesh(grabGeo, this.chromeMat);
             grabPole.position.set(dx, 3.2, side * 1.25);
             parent.add(grabPole);
           }
         }
       }
 
-      // Warm Ceiling Lights (emissive fixtures only — avoids 21 shader PointLights per train)
+      const fixtureGeo = this.getSharedBoxGeo(1.6, 0.06, 0.4);
       for (const lx of [centerX - length * 0.3, centerX, centerX + length * 0.3]) {
-        const fixture = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.06, 0.4), new THREE.MeshBasicMaterial({ color: 0xfffae6 }));
+        const fixture = new THREE.Mesh(fixtureGeo, ceilingLightMat);
         fixture.position.set(lx, 5.12, 0);
         parent.add(fixture);
       }
     };
 
-    // Helper: Build gangway connector
     const addGangway = (parent: THREE.Group, startX: number, endX: number) => {
       const midX = (startX + endX) * 0.5;
       const len = Math.abs(startX - endX);
+      const bellowsGeo = this.getSharedBoxGeo(len, 3.0, 0.22);
       for (const side of [-1, 1]) {
-        const bellows = new THREE.Mesh(new THREE.BoxGeometry(len, 3.0, 0.22), this.gangwayBellowsMat);
+        const bellows = new THREE.Mesh(bellowsGeo, this.gangwayBellowsMat);
         bellows.position.set(midX, 3.0, side * 1.35);
         parent.add(bellows);
       }
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(len, 0.22, 2.7), this.gangwayBellowsMat);
+      const roof = new THREE.Mesh(this.getSharedBoxGeo(len, 0.22, 2.7), this.gangwayBellowsMat);
       roof.position.set(midX, 4.5, 0);
       parent.add(roof);
 
-      const bridge = new THREE.Mesh(new THREE.BoxGeometry(len, 0.16, 2.35), new THREE.MeshStandardMaterial({ color: 0x333b42, metalness: 0.7, roughness: 0.5 }));
+      const bridge = new THREE.Mesh(this.getSharedBoxGeo(len, 0.16, 2.35), bridgeMat);
       bridge.position.set(midX, 1.48, 0);
       bridge.receiveShadow = true;
       parent.add(bridge);
 
-      const coupler = new THREE.Mesh(new THREE.BoxGeometry(len, 0.35, 0.45), this.wheelMaterial);
+      const coupler = new THREE.Mesh(this.getSharedBoxGeo(len, 0.35, 0.45), this.wheelMaterial);
       coupler.position.set(midX, 0.75, 0);
       parent.add(coupler);
     };
 
-    // Helper: Seated NPC Survivor avatar
+    const npcTorsoGeo = this.getSharedBoxGeo(0.48, 0.65, 0.4);
+    const npcHeadGeo = this.getSharedSphereGeo(0.18, 10, 8);
+    const npcCapGeo = this.getSharedBoxGeo(0.38, 0.12, 0.38);
+    const npcLegsGeo = this.getSharedBoxGeo(0.42, 0.42, 0.5);
+
     const addCivilianNPC = (parent: THREE.Group, px: number, pz: number, jacketColor: number, roleName: string) => {
       const npcGroup = new THREE.Group();
       npcGroup.position.set(px, 1.85, pz);
       npcGroup.name = `NPC_${roleName}`;
 
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.65, 0.4), new THREE.MeshStandardMaterial({ color: jacketColor, roughness: 0.8 }));
+      const torsoMat = this.getSharedStdMat(`npc_jacket_${jacketColor}`, { color: jacketColor, roughness: 0.8 });
+      const torso = new THREE.Mesh(npcTorsoGeo, torsoMat);
       torso.position.set(0, 0.42, 0);
       npcGroup.add(torso);
 
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), new THREE.MeshStandardMaterial({ color: 0xd4a373, roughness: 0.7 }));
+      const head = new THREE.Mesh(npcHeadGeo, npcSkinMat);
       head.position.set(0, 0.85, 0);
       npcGroup.add(head);
 
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.38), new THREE.MeshStandardMaterial({ color: 0x222222 }));
+      const cap = new THREE.Mesh(npcCapGeo, npcCapMat);
       cap.position.set(0, 0.95, 0);
       npcGroup.add(cap);
 
-      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.5), new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.8 }));
+      const legs = new THREE.Mesh(npcLegsGeo, npcPantsMat);
       legs.position.set(0.15, 0.05, 0);
       npcGroup.add(legs);
 
@@ -763,70 +830,86 @@ export class AITrainManager {
     cabGroup.name = 'COMPARTMENT_1_LOCOMOTIVE_CAB';
     buildShell(cabGroup, 9.5, 17.0, true);
 
-    // Aerodynamic Nose & Cowcatcher at X = +18.0
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3.2, 3.6), bodyMat);
+    const nose = new THREE.Mesh(this.getSharedBoxGeo(2.4, 3.2, 3.6), bodyMat);
     nose.position.set(18.0, 2.65, 0);
     nose.castShadow = true;
     cabGroup.add(nose);
 
-    const cowcatcher = new THREE.Mesh(new THREE.ConeGeometry(2.1, 1.8, 4), new THREE.MeshStandardMaterial({ color: 0x22262a, metalness: 0.85, roughness: 0.3 }));
+    const cowcatcherGeoKey = 'cowcatcher_cone';
+    let cowcatcherGeo = this.trainGeoPool.get(cowcatcherGeoKey);
+    if (!cowcatcherGeo) {
+      cowcatcherGeo = new THREE.ConeGeometry(2.1, 1.8, 4);
+      cowcatcherGeo.userData.__sharedResource = true;
+      this.trainGeoPool.set(cowcatcherGeoKey, cowcatcherGeo);
+    }
+    const cowcatcher = new THREE.Mesh(cowcatcherGeo, roofMat);
     cowcatcher.rotation.z = -Math.PI / 2;
     cowcatcher.rotation.y = Math.PI / 4;
     cowcatcher.position.set(19.6, 1.1, 0);
     cowcatcher.castShadow = true;
     cabGroup.add(cowcatcher);
 
-    // Windshield looking forward
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.45, 3.2), this.windowMaterial);
+    const windshield = new THREE.Mesh(this.getSharedBoxGeo(0.12, 1.45, 3.2), this.windowMaterial);
     windshield.position.set(19.15, 3.75, 0);
     cabGroup.add(windshield);
 
-    // Main Master Driver Console
-    const consoleMesh = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 2.6), new THREE.MeshStandardMaterial({ color: 0x1f2429, roughness: 0.8 }));
+    const consoleMesh = new THREE.Mesh(this.getSharedBoxGeo(0.9, 0.9, 2.6), consoleMat);
     consoleMesh.position.set(18.0, 3.1, 0);
     cabGroup.add(consoleMesh);
 
-    // Speedometer & Telemetry Digital Dials
-    const dialSpeed = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.22), new THREE.MeshBasicMaterial({ color: 0x38ef7d }));
+    const dialPlaneKey = 'cab_dial_plane';
+    let dialPlaneGeo = this.trainGeoPool.get(dialPlaneKey);
+    if (!dialPlaneGeo) {
+      dialPlaneGeo = new THREE.PlaneGeometry(0.45, 0.22);
+      dialPlaneGeo.userData.__sharedResource = true;
+      this.trainGeoPool.set(dialPlaneKey, dialPlaneGeo);
+    }
+    const dialSpeed = new THREE.Mesh(dialPlaneGeo, dialSpeedMat);
     dialSpeed.position.set(17.9, 3.65, -0.5);
     dialSpeed.rotation.y = -Math.PI / 2;
     cabGroup.add(dialSpeed);
 
-    const dialPanto = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.22), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    const dialPanto = new THREE.Mesh(dialPlaneGeo, dialPantoMat);
     dialPanto.position.set(17.9, 3.65, 0.5);
     dialPanto.rotation.y = -Math.PI / 2;
     cabGroup.add(dialPanto);
 
-    // Animated Control Throttle Lever
-    const leverBase = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.15, 0.1), this.chromeMat);
+    const leverBase = new THREE.Mesh(this.getSharedBoxGeo(0.1, 0.15, 0.1), this.chromeMat);
     leverBase.position.set(17.7, 3.6, -0.2);
     cabGroup.add(leverBase);
 
-    const driverArm = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.35, 6), this.chromeMat);
+    const driverArm = new THREE.Mesh(this.getSharedCylGeo(0.03, 0.03, 0.35, 6), this.chromeMat);
     driverArm.position.set(17.7, 3.75, -0.2);
     cabGroup.add(driverArm);
     animatedDriverArm = driverArm;
 
-    // AI Driver NPC (Seated on left side at main controls)
     const driverNpc = new THREE.Group();
     driverNpc.position.set(16.8, 1.85, -0.65);
     driverNpc.name = 'AI_DRIVER_NPC';
-    const driverTorso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.65, 0.4), new THREE.MeshStandardMaterial({ color: 0x1e3a5f }));
+    const driverTorso = new THREE.Mesh(
+      this.getSharedBoxGeo(0.5, 0.65, 0.4),
+      this.getSharedStdMat('driver_uniform', { color: 0x1e3a5f })
+    );
     driverTorso.position.set(0, 0.42, 0);
     driverNpc.add(driverTorso);
-    const driverHead = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), new THREE.MeshStandardMaterial({ color: 0xd4a373 }));
+    const driverHead = new THREE.Mesh(npcHeadGeo, npcSkinMat);
     driverHead.position.set(0, 0.85, 0);
     driverNpc.add(driverHead);
-    const driverCap = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.42), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
+    const driverCap = new THREE.Mesh(
+      this.getSharedBoxGeo(0.4, 0.14, 0.42),
+      this.getSharedStdMat('driver_cap', { color: 0x0f172a })
+    );
     driverCap.position.set(0.04, 0.95, 0);
     driverNpc.add(driverCap);
-    const driverSeat = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.85, 0.75), new THREE.MeshStandardMaterial({ color: 0x111827 }));
+    const driverSeat = new THREE.Mesh(
+      this.getSharedBoxGeo(0.75, 0.85, 0.75),
+      this.getSharedStdMat('driver_seat', { color: 0x111827 })
+    );
     driverSeat.position.set(-0.05, 0.1, 0);
     driverNpc.add(driverSeat);
     cabGroup.add(driverNpc);
 
-    // PILOT OBSERVER SEAT for Player (Right side, facing forward looking out windshield)
-    const pilotObserverSeatMesh = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.9, 0.85), new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.6 }));
+    const pilotObserverSeatMesh = new THREE.Mesh(this.getSharedBoxGeo(0.85, 0.9, 0.85), pilotSeatMat);
     pilotObserverSeatMesh.position.set(16.8, 2.2, 0.65);
     pilotObserverSeatMesh.castShadow = true;
     cabGroup.add(pilotObserverSeatMesh);
@@ -839,10 +922,10 @@ export class AITrainManager {
       isOccupied: false,
     });
 
-    // Dual Forward Halogen Headlights + Spotlights
-    const lampL = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), this.headlightMat);
+    const lampOrbGeo = this.getSharedSphereGeo(0.28, 10, 8);
+    const lampL = new THREE.Mesh(lampOrbGeo, this.headlightMat);
     lampL.position.set(19.1, 2.4, -0.95);
-    const lampR = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), this.headlightMat);
+    const lampR = new THREE.Mesh(lampOrbGeo, this.headlightMat);
     lampR.position.set(19.1, 2.4, 0.95);
     cabGroup.add(lampL, lampR);
 
@@ -867,19 +950,18 @@ export class AITrainManager {
     cabinLight.visible = false;
     cabGroup.add(cabinLight);
 
-    // Roof Pantograph
-    const pantographBase = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.25, 2.2), this.chromeMat);
+    const pantographBase = new THREE.Mesh(this.getSharedBoxGeo(1.8, 0.25, 2.2), this.chromeMat);
     pantographBase.position.set(8.0, 5.65, 0);
     cabGroup.add(pantographBase);
-    const armLower = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.2, 6), this.chromeMat);
+    const armLower = new THREE.Mesh(this.getSharedCylGeo(0.04, 0.04, 2.2, 6), this.chromeMat);
     armLower.position.set(7.4, 6.6, 0);
     armLower.rotation.z = Math.PI / 4;
     cabGroup.add(armLower);
-    const armUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.0, 6), this.chromeMat);
+    const armUpper = new THREE.Mesh(this.getSharedCylGeo(0.035, 0.035, 2.0, 6), this.chromeMat);
     armUpper.position.set(8.6, 7.6, 0);
     armUpper.rotation.z = -Math.PI / 4;
     cabGroup.add(armUpper);
-    const contactStrip = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 2.6), new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.9 }));
+    const contactStrip = new THREE.Mesh(this.getSharedBoxGeo(0.2, 0.08, 2.6), contactStripMat);
     contactStrip.position.set(8.0, 8.2, 0);
     cabGroup.add(contactStrip);
 
@@ -887,26 +969,27 @@ export class AITrainManager {
     addBogie(cabGroup, 4.5, 1);
     root.add(cabGroup);
 
-    // Gangway 1-2 (Vestibule: X = +1.0 to -1.0)
     addGangway(root, 1.0, -1.0);
 
     // =========================================================================
-    // 2. COMPARTMENT 2: STANDARD PASSENGER COACH (X: -1.0 to -25.0, Center: -13.0)
+    // 2. COMPARTMENT 2: STANDARD PASSENGER COACH
     // =========================================================================
     const coachGroup = new THREE.Group();
     coachGroup.name = 'COMPARTMENT_2_PASSENGER_COACH';
     buildShell(coachGroup, -13.0, 24.0, true);
 
-    // Seating rows & Luggage racks
+    const c2SeatBaseGeo = this.getSharedBoxGeo(1.5, 0.45, 0.85);
+    const c2SeatBackGeo = this.getSharedBoxGeo(1.5, 0.9, 0.16);
+    const c2RackGeo = this.getSharedBoxGeo(1.8, 0.06, 0.75);
     let seatNum = 1;
     for (let sx = -4.0; sx >= -22.0; sx -= 3.2) {
       for (const side of [-1, 1]) {
-        const seatBase = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.45, 0.85), this.seatFabricMat);
+        const seatBase = new THREE.Mesh(c2SeatBaseGeo, this.seatFabricMat);
         seatBase.position.set(sx, 1.9, side * 1.05);
         seatBase.castShadow = true;
         coachGroup.add(seatBase);
 
-        const seatBack = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.9, 0.16), this.seatFabricMat);
+        const seatBack = new THREE.Mesh(c2SeatBackGeo, this.seatFabricMat);
         seatBack.position.set(sx - 0.42, 2.5, side * 1.05);
         coachGroup.add(seatBack);
 
@@ -919,7 +1002,7 @@ export class AITrainManager {
           isOccupied: false,
         });
 
-        const rack = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.06, 0.75), this.chromeMat);
+        const rack = new THREE.Mesh(c2RackGeo, this.chromeMat);
         rack.position.set(sx, 4.4, side * 1.35);
         coachGroup.add(rack);
       }
@@ -932,44 +1015,40 @@ export class AITrainManager {
     addBogie(coachGroup, -21.0, 2);
     root.add(coachGroup);
 
-    // Gangway 2-3 (Vestibule: X = -25.0 to -27.0)
     addGangway(root, -25.0, -27.0);
 
     // =========================================================================
-    // 3. COMPARTMENT 3: DINING CARRIAGE (X: -27.0 to -51.0, Center: -39.0)
+    // 3. COMPARTMENT 3: DINING CARRIAGE
     // =========================================================================
     const diningGroup = new THREE.Group();
     diningGroup.name = 'COMPARTMENT_3_DINING_CARRIAGE';
     buildShell(diningGroup, -39.0, 24.0, false);
 
-    // Food Service Counter / Bar (Right side: Z = 0.95, X: -31.0 to -37.0)
-    const barCounter = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.05, 0.8), this.woodMat);
+    const barCounter = new THREE.Mesh(this.getSharedBoxGeo(5.8, 1.05, 0.8), this.woodMat);
     barCounter.position.set(-34.0, 2.0, 0.95);
     barCounter.castShadow = true;
     diningGroup.add(barCounter);
 
-    const coffeeMaker = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.55, 0.4), this.chromeMat);
+    const coffeeMaker = new THREE.Mesh(this.getSharedBoxGeo(0.6, 0.55, 0.4), this.chromeMat);
     coffeeMaker.position.set(-35.5, 2.75, 0.95);
     diningGroup.add(coffeeMaker);
 
-    // Dining Attendant NPC
     addCivilianNPC(diningGroup, -34.0, 1.45, 0xd97706, 'Dining_Attendant');
 
-    // Dining Booths & Tables (Left side: Z = -1.0)
+    const diningTableGeo = this.getSharedBoxGeo(1.8, 0.85, 1.0);
+    const diningLampGeo = this.getSharedCylGeo(0.08, 0.16, 0.3, 8);
+    const diningChairGeo = this.getSharedBoxGeo(0.7, 0.85, 0.7);
     for (let dx = -31.0; dx >= -47.0; dx -= 4.5) {
-      // Dining Table
-      const table = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.85, 1.0), this.woodMat);
+      const table = new THREE.Mesh(diningTableGeo, this.woodMat);
       table.position.set(dx, 1.9, -1.0);
       diningGroup.add(table);
 
-      // Shaded Tabletop Lamp
-      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.16, 0.3, 8), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+      const lamp = new THREE.Mesh(diningLampGeo, lampShadeMat);
       lamp.position.set(dx, 2.45, -1.0);
       diningGroup.add(lamp);
 
-      // Dining Chairs
       for (const chairOffset of [-0.65, 0.65]) {
-        const chair = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.85, 0.7), this.seatDiningMat);
+        const chair = new THREE.Mesh(diningChairGeo, this.seatDiningMat);
         chair.position.set(dx + chairOffset, 1.9, -1.0);
         diningGroup.add(chair);
 
@@ -990,35 +1069,33 @@ export class AITrainManager {
     addBogie(diningGroup, -47.0, 3);
     root.add(diningGroup);
 
-    // Gangway 3-4 (Vestibule: X = -51.0 to -53.0)
     addGangway(root, -51.0, -53.0);
 
     // =========================================================================
-    // 4. COMPARTMENT 4: SLEEPING CARRIAGE (X: -53.0 to -77.0, Center: -65.0)
+    // 4. COMPARTMENT 4: SLEEPING CARRIAGE
     // =========================================================================
     const sleeperGroup = new THREE.Group();
     sleeperGroup.name = 'COMPARTMENT_4_SLEEPING_CARRIAGE';
     buildShell(sleeperGroup, -65.0, 24.0, false);
 
-    // Private Berths with Bunk Beds along one side
+    const partWallGeo = this.getSharedBoxGeo(0.12, 3.2, 1.6);
+    const bunkLowerGeo = this.getSharedBoxGeo(1.9, 0.45, 1.1);
+    const bunkUpperGeo = this.getSharedBoxGeo(1.9, 0.25, 1.1);
+    const pillowGeo = this.getSharedBoxGeo(0.4, 0.15, 0.7);
     for (let bx = -56.0; bx >= -74.0; bx -= 4.2) {
-      // Partition wall
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.2, 1.6), interiorWallMat);
+      const wall = new THREE.Mesh(partWallGeo, interiorWallMat);
       wall.position.set(bx, 3.1, -1.0);
       sleeperGroup.add(wall);
 
-      // Lower bunk
-      const bunkLower = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.45, 1.1), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+      const bunkLower = new THREE.Mesh(bunkLowerGeo, bunkMat);
       bunkLower.position.set(bx - 1.0, 1.8, -1.1);
       sleeperGroup.add(bunkLower);
 
-      // Upper bunk
-      const bunkUpper = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.25, 1.1), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+      const bunkUpper = new THREE.Mesh(bunkUpperGeo, bunkMat);
       bunkUpper.position.set(bx - 1.0, 3.4, -1.1);
       sleeperGroup.add(bunkUpper);
 
-      // Pillow & Blanket
-      const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.15, 0.7), new THREE.MeshStandardMaterial({ color: 0xf1f5f9 }));
+      const pillow = new THREE.Mesh(pillowGeo, pillowMat);
       pillow.position.set(bx - 0.25, 2.1, -1.1);
       sleeperGroup.add(pillow);
 
@@ -1038,30 +1115,32 @@ export class AITrainManager {
     addBogie(sleeperGroup, -73.0, 4);
     root.add(sleeperGroup);
 
-    // Gangway 4-5 (Vestibule: X = -77.0 to -79.0)
     addGangway(root, -77.0, -79.0);
 
     // =========================================================================
-    // 5. COMPARTMENT 5: AC CHAIR CAR / EXECUTIVE CLASS (X: -79.0 to -103.0, Center: -91.0)
+    // 5. COMPARTMENT 5: AC CHAIR CAR / EXECUTIVE CLASS
     // =========================================================================
     const chairCarGroup = new THREE.Group();
     chairCarGroup.name = 'COMPARTMENT_5_AC_CHAIR_CAR';
     buildShell(chairCarGroup, -91.0, 24.0, true);
 
-    // 2x2 Reclining Executive Seats with tray tables
+    const c5SeatBaseGeo = this.getSharedBoxGeo(1.6, 0.45, 0.9);
+    const c5SeatBackGeo = this.getSharedBoxGeo(1.6, 0.92, 0.18);
+    const c5TrayGeo = this.getSharedBoxGeo(1.4, 0.04, 0.45);
+    const c5RackGeo = this.getSharedBoxGeo(1.8, 0.06, 0.8);
     let ccSeatNum = 1;
     for (let cx = -82.0; cx >= -100.0; cx -= 3.2) {
       for (const side of [-1, 1]) {
-        const seatBase = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.45, 0.9), this.seatFabricMat);
+        const seatBase = new THREE.Mesh(c5SeatBaseGeo, this.seatFabricMat);
         seatBase.position.set(cx, 1.9, side * 1.05);
         seatBase.castShadow = true;
         chairCarGroup.add(seatBase);
 
-        const seatBack = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.92, 0.18), this.seatFabricMat);
+        const seatBack = new THREE.Mesh(c5SeatBackGeo, this.seatFabricMat);
         seatBack.position.set(cx - 0.42, 2.5, side * 1.05);
         chairCarGroup.add(seatBack);
 
-        const tray = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.04, 0.45), this.chromeMat);
+        const tray = new THREE.Mesh(c5TrayGeo, this.chromeMat);
         tray.position.set(cx + 0.4, 2.1, side * 1.05);
         chairCarGroup.add(tray);
 
@@ -1074,7 +1153,7 @@ export class AITrainManager {
           isOccupied: false,
         });
 
-        const overheadRack = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.06, 0.8), this.chromeMat);
+        const overheadRack = new THREE.Mesh(c5RackGeo, this.chromeMat);
         overheadRack.position.set(cx, 4.4, side * 1.35);
         chairCarGroup.add(overheadRack);
       }
@@ -1087,26 +1166,26 @@ export class AITrainManager {
     addBogie(chairCarGroup, -99.0, 5);
     root.add(chairCarGroup);
 
-    // Gangway 5-6 (Vestibule: X = -103.0 to -105.0)
     addGangway(root, -103.0, -105.0);
 
     // =========================================================================
-    // 6. COMPARTMENT 6: SLEEPER / GENERAL SECOND CLASS (X: -105.0 to -129.0, Center: -117.0)
+    // 6. COMPARTMENT 6: SLEEPER / GENERAL SECOND CLASS
     // =========================================================================
     const generalGroup = new THREE.Group();
     generalGroup.name = 'COMPARTMENT_6_GENERAL_SLEEPER';
     buildShell(generalGroup, -117.0, 24.0, true);
 
-    // Transverse cushioned bench bays and open upper luggage bunks
+    const benchGeo = this.getSharedBoxGeo(1.8, 0.5, 0.95);
+    const upperBunkGeo = this.getSharedBoxGeo(1.8, 0.08, 0.95);
     let genSeatNum = 1;
     for (let gx = -108.0; gx >= -126.0; gx -= 4.0) {
       for (const side of [-1, 1]) {
-        const bench = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.5, 0.95), this.seatDiningMat);
+        const bench = new THREE.Mesh(benchGeo, this.seatDiningMat);
         bench.position.set(gx, 1.9, side * 1.05);
         bench.castShadow = true;
         generalGroup.add(bench);
 
-        const upperLuggageBunk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 0.95), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+        const upperLuggageBunk = new THREE.Mesh(upperBunkGeo, luggageBunkMat);
         upperLuggageBunk.position.set(gx, 3.8, side * 1.05);
         generalGroup.add(upperLuggageBunk);
 
@@ -1128,25 +1207,23 @@ export class AITrainManager {
     addBogie(generalGroup, -125.0, 6);
     root.add(generalGroup);
 
-    // Gangway 6-7 (Vestibule: X = -129.0 to -131.0)
     addGangway(root, -129.0, -131.0);
 
     // =========================================================================
-    // 7. COMPARTMENT 7: OBSERVATION LOUNGE & LUXURY TAIL (X: -131.0 to -155.0, Center: -143.0)
+    // 7. COMPARTMENT 7: OBSERVATION LOUNGE & LUXURY TAIL
     // =========================================================================
     const loungeGroup = new THREE.Group();
     loungeGroup.name = 'COMPARTMENT_7_OBSERVATION_LOUNGE';
     buildShell(loungeGroup, -143.0, 24.0, false);
 
-    // Giant Panoramic Rear Aerodynamic Window
-    const rearWindow = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.2, 3.2), this.windowMaterial);
+    const rearWindow = new THREE.Mesh(this.getSharedBoxGeo(0.14, 2.2, 3.2), this.windowMaterial);
     rearWindow.position.set(-154.95, 3.65, 0);
     loungeGroup.add(rearWindow);
 
-    // Luxurious swivel armchairs facing panoramic rear and side vistas
+    const armchairGeo = this.getSharedBoxGeo(1.2, 0.85, 0.95);
     for (const rz of [-1.0, 1.0]) {
       for (const lx of [-135.0, -141.0, -147.0, -153.0]) {
-        const armchair = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.85, 0.95), this.seatLoungeMat);
+        const armchair = new THREE.Mesh(armchairGeo, this.seatLoungeMat);
         armchair.position.set(lx, 2.05, rz);
         loungeGroup.add(armchair);
 
@@ -1161,9 +1238,9 @@ export class AITrainManager {
       }
     }
 
-    // Rear Ruby Red Dual LED Tail Lights (emissive meshes only — no per-train PointLight flood)
+    const tailOrbGeo = this.getSharedSphereGeo(0.24, 10, 8);
     for (const side of [-1, 1]) {
-      const tailLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), this.tailLightMat);
+      const tailLight = new THREE.Mesh(tailOrbGeo, this.tailLightMat);
       tailLight.position.set(-155.0, 2.5, side * 1.1);
       loungeGroup.add(tailLight);
       tailLights.push(tailLight);
@@ -1218,6 +1295,8 @@ export class AITrainManager {
       seatLoungeMat: this.seatLoungeMat,
     });
 
+    instance.group.userData.stationWorldX = x;
+    instance.group.userData.stationWorldZ = hallZ;
     this.megaStationInstances.set(key, instance);
     this.stationGroups.set(key, instance.group);
     this.scene.add(instance.group);
@@ -1298,21 +1377,32 @@ export class AITrainManager {
   }
 
   /** Animates station automation without requiring every facility to run a full AI tick. */
-  private updateStationSystems(delta: number, playerPosition?: THREE.Vector3): void {
+  private updateStationSystems(delta: number, playerPosition?: THREE.Vector3, cameraPosition?: THREE.Vector3): void {
     const pPos = playerPosition ?? this.stationFallbackPlayerPos;
+    const cPos = cameraPosition ?? pPos;
     let anyStationNear = false;
+    let refForStation = pPos;
     for (const instance of this.megaStationInstances.values()) {
-      const sx = instance.group.position.x;
-      const sz = instance.group.position.z;
-      const dx = pPos.x - sx;
-      const dz = pPos.z - sz;
-      const distSq = dx * dx + dz * dz;
-      const vis = distSq < 420 * 420;
+      const sx = typeof instance.group.userData.stationWorldX === 'number'
+        ? instance.group.userData.stationWorldX
+        : instance.group.position.x;
+      const sz = typeof instance.group.userData.stationWorldZ === 'number'
+        ? instance.group.userData.stationWorldZ
+        : instance.group.position.z;
+      const dxP = pPos.x - sx;
+      const dzP = pPos.z - sz;
+      const dxC = cPos.x - sx;
+      const dzC = cPos.z - sz;
+      const distSqP = dxP * dxP + dzP * dzP;
+      const distSqC = dxC * dxC + dzC * dzC;
+      const distSq = Math.min(distSqP, distSqC);
+      const vis = distSq < 460 * 460;
       if (instance.group.visible !== vis) {
         instance.group.visible = vis;
       }
-      if (distSq < 280 * 280) {
+      if (distSq < 320 * 320) {
         anyStationNear = true;
+        refForStation = distSqC < distSqP ? cPos : pPos;
       }
     }
 
@@ -1348,13 +1438,19 @@ export class AITrainManager {
 
     for (const instance of this.megaStationInstances.values()) {
       if (instance.group.visible) {
-        instance.update(delta, pPos, this.stationLiveRowsCache);
+        instance.update(delta, refForStation, this.stationLiveRowsCache);
       }
     }
   }
 
   // --- Frame Loop: Pure AI Autonomous Navigation & Stopwatch Countdowns ---
-  public update(delta: number, playerPosition: THREE.Vector3, gameTimeMinutes?: number, dayCount?: number): void {
+  public update(
+    delta: number,
+    playerPosition: THREE.Vector3,
+    gameTimeMinutes?: number,
+    dayCount?: number,
+    cameraPosition?: THREE.Vector3
+  ): void {
     if (typeof gameTimeMinutes === 'number' && Number.isFinite(gameTimeMinutes)) {
       this.currentGameTimeMinutes = gameTimeMinutes;
     }
@@ -1362,7 +1458,7 @@ export class AITrainManager {
       this.currentDayCount = dayCount;
     }
     const clampedDelta = Math.min(delta, 0.1);
-    this.updateStationSystems(clampedDelta, playerPosition);
+    this.updateStationSystems(clampedDelta, playerPosition, cameraPosition);
 
     this.worldGeomTimer += clampedDelta;
     const shouldCheckWorldGeom = this.worldGeomTimer >= 0.35;
@@ -1371,9 +1467,10 @@ export class AITrainManager {
     }
 
     const geomBudget = { chunksLeft: 2, stationsLeft: 1 };
+    const geomRefPos = cameraPosition ?? playerPosition;
     if (shouldCheckWorldGeom) {
       for (const train of this.trains) {
-        this.ensureWorldGeometry(playerPosition.x, train.z, train.line, geomBudget);
+        this.ensureWorldGeometry(geomRefPos.x, train.z, train.line, geomBudget);
         if (geomBudget.chunksLeft <= 0 && geomBudget.stationsLeft <= 0) break;
       }
     }
@@ -2426,6 +2523,10 @@ export class AITrainManager {
     this.sharedBallastGeo.dispose();
     this.sharedRailGeo.dispose();
     this.sharedSleeperGeo.dispose();
+    for (const geo of this.trainGeoPool.values()) geo.dispose();
+    for (const mat of this.trainMatPool.values()) mat.dispose();
+    this.trainGeoPool.clear();
+    this.trainMatPool.clear();
     this.railChunks.clear();
     this.stationGroups.clear();
     this.trains = [];

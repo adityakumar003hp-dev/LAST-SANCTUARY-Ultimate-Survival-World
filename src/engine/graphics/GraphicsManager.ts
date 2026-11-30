@@ -291,7 +291,11 @@ export function saveStoredGraphicsConfig(config: GraphicsManagerConfig): void {
   }
 }
 
-export function probeGraphicsHardware(): GraphicsHardwareCapabilities {
+export function getDeviceHardwareHints(): {
+  isMobile: boolean;
+  hasTouch: boolean;
+  deviceMemoryGb: number;
+} {
   const hasTouch =
     typeof window !== 'undefined' &&
     typeof navigator !== 'undefined' &&
@@ -308,6 +312,13 @@ export function probeGraphicsHardware(): GraphicsHardwareCapabilities {
   const deviceMemoryGb = typeof reportedMemory === 'number' && Number.isFinite(reportedMemory)
     ? reportedMemory
     : 4;
+  return { isMobile, hasTouch, deviceMemoryGb };
+}
+
+export function probeGraphicsHardware(
+  existingGl?: WebGLRenderingContext | WebGL2RenderingContext | null
+): GraphicsHardwareCapabilities {
+  const { isMobile, hasTouch, deviceMemoryGb } = getDeviceHardwareHints();
 
   if (typeof document === 'undefined') {
     return {
@@ -324,9 +335,20 @@ export function probeGraphicsHardware(): GraphicsHardwareCapabilities {
   }
 
   try {
-    const probeCanvas = document.createElement('canvas');
-    const gl2 = probeCanvas.getContext('webgl2');
-    const gl = gl2 || probeCanvas.getContext('webgl');
+    let gl: WebGLRenderingContext | WebGL2RenderingContext | null = existingGl ?? null;
+    let ownsProbeContext = false;
+    let isWebGL2 = false;
+
+    if (gl) {
+      isWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    } else {
+      const probeCanvas = document.createElement('canvas');
+      const gl2 = probeCanvas.getContext('webgl2');
+      gl = gl2 || probeCanvas.getContext('webgl');
+      isWebGL2 = Boolean(gl2);
+      ownsProbeContext = true;
+    }
+
     if (!gl) {
       return {
         isMobile,
@@ -355,7 +377,9 @@ export function probeGraphicsHardware(): GraphicsHardwareCapabilities {
       ? Math.max(1, Number(gl.getParameter((anisoExt as any).MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || 4)
       : 1;
 
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    if (ownsProbeContext) {
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
 
     return {
       isMobile,
@@ -365,7 +389,7 @@ export function probeGraphicsHardware(): GraphicsHardwareCapabilities {
       maxRenderBufferDim,
       maxTextureDim,
       maxAnisotropy,
-      isWebGL2: Boolean(gl2),
+      isWebGL2,
       deviceMemoryGb,
     };
   } catch {
@@ -418,6 +442,7 @@ export class GraphicsManager {
   private lowFpsTimer: number = 0;
   private recoveryTimer: number = 0;
   private chunkCooldownFrames: number = 0;
+  private startupWarmupFrames: number = 6;
 
   private lowHeatRecoveryTimer: number = 0;
 
@@ -712,6 +737,12 @@ export class GraphicsManager {
   ): { changed: boolean; emergencyTrimRequested: boolean } {
     const elapsedMs = Math.max(1, rawElapsedSec * 1000);
     this.lastFrameWorkMs = frameWorkMs;
+
+    if (this.startupWarmupFrames > 0) {
+      this.startupWarmupFrames--;
+      this.chunkCooldownFrames = 0;
+      return { changed: false, emergencyTrimRequested: false };
+    }
 
     if (rawElapsedSec < 0.3) {
       const instFps = 1 / Math.max(0.004, rawElapsedSec);

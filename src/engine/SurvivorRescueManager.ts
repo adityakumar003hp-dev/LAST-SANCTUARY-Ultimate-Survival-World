@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getTerrainHeight } from './Terrain';
 import { buildRealisticHumanoid } from './rendering/RealisticHumanoidBuilder';
+import { extractHumanRigBones, updateHumanGaitPose } from './rendering/HumanGaitAnimator';
 
 export interface SurvivorDialogue {
   id: string;
@@ -80,6 +81,7 @@ export class SurvivorRescueManager {
   private seed: number;
   private survivors: Survivor[] = [];
   private rescuedIds = new Set<string>();
+  private idleClock = 0;
 
   constructor(scene: THREE.Scene, seed: number) {
     this.scene = scene;
@@ -193,21 +195,32 @@ export class SurvivorRescueManager {
     safeRadius: number,
     onConverted?: (pos: [number, number, number]) => void
   ) {
+    this.idleClock += delta * 2.0;
     const completed: string[] = [];
-    for (const s of this.survivors) {
+    for (let i = 0; i < this.survivors.length; i++) {
+      const s = this.survivors[i];
       if (s.rescued || s.infectionStage === 'zombie') continue;
-      const lLeg = s.mesh.getObjectByName('leftLeg');
-      const rLeg = s.mesh.getObjectByName('rightLeg');
-      const lArm = s.mesh.getObjectByName('leftArm');
-      const rArm = s.mesh.getObjectByName('rightArm');
+      const bones = extractHumanRigBones(s.mesh, '+Z');
 
       if (s.infectionStage === 'stunned') {
         s.walkPhase += delta * 22;
         const shiver = Math.sin(s.walkPhase) * 0.08;
-        s.mesh.rotation.x = THREE.MathUtils.damp(s.mesh.rotation.x, 0.22, 4, delta);
-        s.mesh.rotation.z = shiver;
-        if (lArm) lArm.rotation.x = -0.6 + shiver;
-        if (rArm) rArm.rotation.x = -0.6 - shiver;
+        s.mesh.rotation.x = THREE.MathUtils.damp(s.mesh.rotation.x, 0, 6, delta);
+        s.mesh.rotation.z = shiver * 0.6;
+        updateHumanGaitPose(
+          bones,
+          {
+            speed: 0,
+            stridePhase: 0,
+            idlePhase: this.idleClock + i * 1.1,
+            lockArms: true,
+            lockHead: true,
+          },
+          delta
+        );
+        if (bones.spine) bones.spine.rotation.x = THREE.MathUtils.damp(bones.spine.rotation.x, 0.24, 4, delta);
+        if (bones.leftArm) bones.leftArm.rotation.x = 0.6 + shiver;
+        if (bones.rightArm) bones.rightArm.rotation.x = 0.6 - shiver;
         s.infectionTimer = Math.max(0, (s.infectionTimer ?? 60) - delta);
         if (s.infectionTimer <= 0) {
           s.infectionStage = 'zombie';
@@ -217,41 +230,55 @@ export class SurvivorRescueManager {
         continue;
       }
 
+      s.mesh.rotation.x = THREE.MathUtils.damp(s.mesh.rotation.x, 0, 8, delta);
+      s.mesh.rotation.z = THREE.MathUtils.damp(s.mesh.rotation.z, 0, 8, delta);
+
       if (!s.following) {
-        s.walkPhase += delta * 2.0;
-        const breathe = Math.sin(s.walkPhase) * 0.03;
-        if (lArm) lArm.rotation.x = breathe;
-        if (rArm) rArm.rotation.x = -breathe;
+        updateHumanGaitPose(
+          bones,
+          {
+            speed: 0,
+            walkSpeed: 4.2,
+            stridePhase: s.walkPhase,
+            idlePhase: this.idleClock + i * 1.3,
+          },
+          delta
+        );
         continue;
       }
 
-      const target = new THREE.Vector3(player.x, 0, player.z + 3.2);
-      const direction = new THREE.Vector3(target.x - s.position.x, 0, target.z - s.position.z);
-      const distance = direction.length();
+      const dx = player.x - s.position.x;
+      const dz = player.z + 3.2 - s.position.z;
+      const distance = Math.hypot(dx, dz);
       if (distance > 0.8) {
-        direction.normalize();
-        s.position.addScaledVector(direction, Math.min(distance, delta * 3.2));
-        s.mesh.position.copy(s.position);
-        s.mesh.rotation.y = Math.atan2(direction.x, direction.z);
-        s.walkPhase += delta * 9.5;
-        const swing = Math.sin(s.walkPhase) * 0.55;
-        if (lLeg && rLeg) {
-          lLeg.rotation.x = swing;
-          rLeg.rotation.x = -swing;
-        }
-        if (lArm && rArm) {
-          lArm.rotation.x = -swing * 0.7;
-          rArm.rotation.x = swing * 0.7;
-        }
+        const moveStep = Math.min(distance, delta * 3.2);
+        s.position.x += (dx / distance) * moveStep;
+        s.position.z += (dz / distance) * moveStep;
+        s.mesh.position.x = s.position.x;
+        s.mesh.position.z = s.position.z;
+        s.mesh.rotation.y = Math.atan2(dx, dz);
+        s.walkPhase += delta * (3.2 / 4.2) * 6.8;
+        updateHumanGaitPose(
+          bones,
+          {
+            speed: 3.2,
+            walkSpeed: 4.5,
+            stridePhase: s.walkPhase,
+            idlePhase: this.idleClock + i * 1.3,
+          },
+          delta
+        );
       } else {
-        if (lLeg && rLeg) {
-          lLeg.rotation.x = THREE.MathUtils.damp(lLeg.rotation.x, 0, 8, delta);
-          rLeg.rotation.x = THREE.MathUtils.damp(rLeg.rotation.x, 0, 8, delta);
-        }
-        if (lArm && rArm) {
-          lArm.rotation.x = THREE.MathUtils.damp(lArm.rotation.x, 0, 8, delta);
-          rArm.rotation.x = THREE.MathUtils.damp(rArm.rotation.x, 0, 8, delta);
-        }
+        updateHumanGaitPose(
+          bones,
+          {
+            speed: 0,
+            walkSpeed: 4.5,
+            stridePhase: s.walkPhase,
+            idlePhase: this.idleClock + i * 1.3,
+          },
+          delta
+        );
       }
       s.position.y = getTerrainHeight(s.position.x, s.position.z, this.seed);
       s.mesh.position.y = s.position.y;

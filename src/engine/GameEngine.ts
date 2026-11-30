@@ -16,7 +16,7 @@ import {
   disposeProceduralTextures,
 } from '../utils/proceduralTextures';
 import { HarvestableResource, PlacedStructure, PlayerStats, Quest, SaveSlotMetadata, FullGameSave, GameMode, Difficulty, ItemDefinition, VehicleState, CompanionState, EcosystemDossier, EcosystemMetrics, InventorySlot, RailwayTicket, GraphicsQuality, GraphicsQualityMode, GraphicsManagerConfig, GraphicsManagerSnapshot, BaseLevel, BaseState, NPCRole } from '../types/game';
-import { GraphicsManager, probeGraphicsHardware } from './graphics/GraphicsManager';
+import { GraphicsManager, getDeviceHardwareHints, probeGraphicsHardware } from './graphics/GraphicsManager';
 import { ITEMS } from '../data/items';
 import { saveGameToSlot, CURRENT_SAVE_VERSION } from '../utils/storage';
 import { ChunkManager } from './world/ChunkManager';
@@ -228,6 +228,15 @@ export class GameEngine {
   public graphicsManager: GraphicsManager;
   public activeQualityMode: GraphicsQualityMode = 'balanced';
   private baseFov: number = 70;
+  private dynamicFovOffset: number = 0;
+  private appliedDynamicFovOffset: number = 0;
+  private vehicleCamYaw: number = Math.PI;
+  private vehicleCamPitch: number = 0.14;
+  private vehicleCamInitialized: boolean = false;
+  private vehicleManualLookTimer: number = 0;
+  private prevVehicleInputYaw: number = 0;
+  private prevVehicleInputPitch: number = 0;
+  private readonly _vehicleCamTarget = new THREE.Vector3();
   private resizeObserver: ResizeObserver | null = null;
   private envIntensityMultiplier: number = 1.0;
   private sunIntensityMultiplier: number = 1.0;
@@ -350,6 +359,7 @@ export class GameEngine {
     jump: false,
     sprint: false,
     crouch: false,
+    aim: false,
     analogX: 0,
     analogZ: 0,
     isAnalog: false,
@@ -406,19 +416,12 @@ export class GameEngine {
         : { ...DEFAULT_EARTH_ORIGIN };
     WorldCoordinates.setWorldOrigin(this.earthOrigin);
 
-    // 1. Probe GPU hardware & initialize GraphicsManager BEFORE creating WebGLRenderer
-    const hwCaps = probeGraphicsHardware();
-    this.graphicsManager = new GraphicsManager(hwCaps);
-    const isMobile = hwCaps.isMobile;
-    this.isSoftwareGl = hwCaps.isSoftwareGl;
-    this.maxRenderBufferDim = hwCaps.maxRenderBufferDim;
-    this.maxTextureDim = hwCaps.maxTextureDim;
-
-    // Initialize Three.js WebGLRenderer safely with MSAA on hardware GPUs
+    // 1. Initialize a single WebGLRenderer directly (avoids double WebGL context spin-up/loseContext on mobile/iframes)
+    const hints = getDeviceHardwareHints();
     let glRenderer: THREE.WebGLRenderer;
     try {
       glRenderer = new THREE.WebGLRenderer({
-        antialias: !this.isSoftwareGl && !isMobile && hwCaps.deviceMemoryGb > 2,
+        antialias: !hints.isMobile && hints.deviceMemoryGb > 2,
         powerPreference: 'high-performance',
         failIfMajorPerformanceCaveat: false,
         preserveDrawingBuffer: false,
@@ -438,6 +441,18 @@ export class GameEngine {
       });
     }
     this.renderer = glRenderer;
+
+    // 2. Inspect actual GPU hardware capabilities from the live context (no throwaway context)
+    const hwCaps = probeGraphicsHardware(this.renderer.getContext());
+    this.graphicsManager = new GraphicsManager(hwCaps);
+    const isMobile = hwCaps.isMobile;
+    this.isSoftwareGl = hwCaps.isSoftwareGl;
+    this.maxRenderBufferDim = hwCaps.maxRenderBufferDim;
+    this.maxTextureDim = hwCaps.maxTextureDim;
+    try {
+      this.graphicsManager.caps.maxAnisotropy = Math.max(1, this.renderer.capabilities.getMaxAnisotropy());
+    } catch {}
+
     this.renderer.domElement.style.touchAction = 'none';
     this.renderer.domElement.addEventListener('pointerdown', this.onPassengerPointerDown);
     this.renderer.domElement.addEventListener('pointermove', this.onPassengerPointerMove);
@@ -463,18 +478,6 @@ export class GameEngine {
         this.startLoop();
       }
     }, false);
-
-    // Refine hardware WebGL buffer/texture ceilings directly from active context
-    try {
-      const glCtx = this.renderer.getContext();
-      if (glCtx) {
-        this.maxRenderBufferDim = Math.min(8192, Number(glCtx.getParameter(glCtx.MAX_RENDERBUFFER_SIZE)) || this.maxRenderBufferDim);
-        this.maxTextureDim = Math.min(8192, Number(glCtx.getParameter(glCtx.MAX_TEXTURE_SIZE)) || this.maxTextureDim);
-        this.graphicsManager.caps.maxRenderBufferDim = this.maxRenderBufferDim;
-        this.graphicsManager.caps.maxTextureDim = this.maxTextureDim;
-        this.graphicsManager.caps.maxAnisotropy = Math.max(1, this.renderer.capabilities.getMaxAnisotropy());
-      }
-    } catch {}
 
     const width = Math.max(container.clientWidth || window.innerWidth, 280);
     const height = Math.max(container.clientHeight || window.innerHeight, 240);
@@ -505,14 +508,18 @@ export class GameEngine {
       this.baseFov,
       width / height,
       0.1,
-      520
+      580
     );
     this.updateCameraProjection(width, height);
 
-    // 4. Dynamic Outdoor Atmospheric IBL via PMREMGenerator
+    // 4. Dynamic Outdoor Atmospheric IBL via PMREMGenerator (match 07:00 AM dawn on New Game to avoid Frame 1 rebake)
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.pmremGenerator.compileEquirectangularShader();
-    this.refreshOutdoorEnvironment('day', 0x1e60a8, 0xcbe5f8, 0x3b4d30, 0xfff8ea, 0.92);
+    if (!initialSave) {
+      this.refreshOutdoorEnvironment('dawn', 0x3a64a2, 0xf2a36e, 0x3b2f24, 0xffc88a, 0.84);
+    } else {
+      this.refreshOutdoorEnvironment('day', 0x1e60a8, 0xcbe5f8, 0x3b4d30, 0xfff8ea, 0.92);
+    }
 
     // 5. Outdoor Key + Atmospheric Sky Bounce Fill Lighting Rig
     this.hemiLight = new THREE.HemisphereLight(0x89c2f8, 0x3a4b32, 0.85);
@@ -759,7 +766,9 @@ export class GameEngine {
       this.player.position.set(-31.5, 0.88, 41.8);
       this.player.avatarGroup.position.set(-31.5, 0.88, 41.8);
       this.player.yaw = Math.PI;
-      this.player.startSleeping(7.0, new THREE.Vector3(-29.8, 0.245, 41.8));
+      this.player.startSleeping(6.2, new THREE.Vector3(-31.5, 0.245, 39.8));
+      // Pre-seed the 3 core chunks along the opening sightline (Oakridge, Compound, Central Station); remainder stream asynchronously
+      this.chunkManager.updatePlayerPosition(new THREE.Vector3(0, 0, 10), true, true, 3);
 
       this.playerStats = {
         health: 100,
@@ -822,11 +831,18 @@ export class GameEngine {
     // Enforce light budget BEFORE pre-warming WebGL shaders so excess local lights never compile heavy shader variants
     this.updateLocalLightBudget(true);
 
-    // Pre-warm WebGL shader programs once on desktop hardware GPUs to prevent first-frame movement stutter
+    // Non-blocking WebGL shader pre-warm ONLY when parallel shader compilation is truly asynchronous
     if (!this.isSoftwareGl && !isMobile) {
-      try {
-        this.renderer.compile(this.scene, this.camera);
-      } catch {}
+      const glCtx = this.renderer.getContext();
+      const hasParallelCompile = Boolean(glCtx?.getExtension('KHR_parallel_shader_compile'));
+      if (hasParallelCompile) {
+        const compileAsyncFn = (this.renderer as unknown as {
+          compileAsync?: (scene: THREE.Scene, camera: THREE.Camera) => Promise<void>;
+        }).compileAsync;
+        if (typeof compileAsyncFn === 'function') {
+          void compileAsyncFn.call(this.renderer, this.scene, this.camera).catch(() => {});
+        }
+      }
     }
 
     // Start loop
@@ -869,14 +885,15 @@ export class GameEngine {
   private updateCameraProjection(w: number, h: number) {
     const aspect = Math.max(0.25, w / Math.max(1, h));
     this.camera.aspect = aspect;
+    const effectiveBaseFov = THREE.MathUtils.clamp(this.baseFov + this.dynamicFovOffset, 48, 108);
     if (aspect < 1.0) {
       // Widen vertical FOV smoothly in portrait orientation so horizontal field stays open
       const clampedAspect = Math.max(aspect, 0.52);
-      const baseHalfRad = THREE.MathUtils.degToRad(this.baseFov * 0.5);
+      const baseHalfRad = THREE.MathUtils.degToRad(effectiveBaseFov * 0.5);
       const portraitFovRad = 2 * Math.atan(Math.tan(baseHalfRad) / Math.pow(clampedAspect, 0.72));
-      this.camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(portraitFovRad), this.baseFov, 96);
+      this.camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(portraitFovRad), effectiveBaseFov, 102);
     } else {
-      this.camera.fov = this.baseFov;
+      this.camera.fov = effectiveBaseFov;
     }
     this.camera.updateProjectionMatrix();
   }
@@ -930,10 +947,23 @@ export class GameEngine {
     if (this.isSoftwareGl) return;
     this.disposeComposer();
 
+    // Verify HalfFloat render-target support before constructing EffectComposer (prevents black FBO screens)
+    const gl = this.renderer.getContext();
+    const isWebGL2 = this.renderer.capabilities.isWebGL2;
+    const supportsHalfFloatFbo = Boolean(
+      isWebGL2
+        ? gl?.getExtension('EXT_color_buffer_float')
+        : gl?.getExtension('EXT_color_buffer_half_float')
+    );
+    if (!supportsHalfFloatFbo) {
+      this.usePostProcessing = false;
+      return;
+    }
+
     const w = explicitW ?? (this.lastWidth || Math.max(this.container?.clientWidth || window.innerWidth, 280));
     const h = explicitH ?? (this.lastHeight || Math.max(this.container?.clientHeight || window.innerHeight, 240));
     try {
-      const samples = this.graphicsManager.getSafeComposerSamples(w, h, this.renderer.capabilities.isWebGL2);
+      const samples = this.graphicsManager.getSafeComposerSamples(w, h, isWebGL2);
       const rt = new THREE.WebGLRenderTarget(w, h, {
         type: THREE.HalfFloatType,
         samples,
@@ -1135,7 +1165,10 @@ export class GameEngine {
       this.chunkManager.setQuality(effective.chunkQuality, false);
       this.chunkManager.setStreamingRadius(effective.viewDistanceChunks);
       if (forceChunkSync) {
-        this.chunkManager.updatePlayerPosition(this.player.position, true, true);
+        const focusPos = this.prologueManager?.cinematicCam?.isCinematicActive
+          ? this.camera.position
+          : this.player.position;
+        this.chunkManager.updatePlayerPosition(focusPos, true, true);
       }
     }
     this.globalOutbreakSimulator?.setPopulationBudget(
@@ -1152,6 +1185,7 @@ export class GameEngine {
   }
 
   public setViewDistanceChunks(chunks: number) {
+    if (this.graphicsManager.config.viewDistanceChunks === chunks) return;
     this.graphicsManager.updateConfig({ viewDistanceChunks: chunks });
     this.applyGraphicsConfiguration(true);
   }
@@ -1223,6 +1257,7 @@ export class GameEngine {
   }
 
   private startLoop() {
+    this.clock.reset();
     this.lastFramePerfTime = performance.now();
     this.lastRenderedFramePerfTime = 0;
     const tick = (timestamp?: number) => {
@@ -1281,7 +1316,10 @@ export class GameEngine {
 
       if (gov.emergencyTrimRequested) {
         const eff = this.graphicsManager.getEffectiveTarget(window.devicePixelRatio || 1, Boolean(this.composer));
-        this.chunkManager?.trimDistantChunks(eff.viewDistanceChunks, this.player.position);
+        const trimAnchor = this.prologueManager?.cinematicCam?.isCinematicActive
+          ? this.camera.position
+          : this.player.position;
+        this.chunkManager?.trimDistantChunks(Math.max(1, eff.viewDistanceChunks), trimAnchor);
       }
       if (gov.changed) {
         this.applyGraphicsConfiguration(false);
@@ -1306,8 +1344,9 @@ export class GameEngine {
     GameEngine._projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     GameEngine._frustum.setFromProjectionMatrix(GameEngine._projScreenMatrix);
     const camPos = this.camera.position;
+    const chunkRefPos = this.prologueManager?.cinematicCam?.isCinematicActive ? camPos : this.player.position;
 
-    this.chunkManager.updateFrustumCulling(this.camera, this.player.position);
+    this.chunkManager.updateFrustumCulling(this.camera, chunkRefPos);
     this.prologueManager?.townMgr?.updateFrustumCulling(GameEngine._frustum, camPos);
     this.zombieMgr?.updateFrustumCulling(GameEngine._frustum, camPos);
     this.wildlifeManager?.updateFrustumCulling(GameEngine._frustum, camPos);
@@ -1317,13 +1356,22 @@ export class GameEngine {
         const dx = mesh.position.x - camPos.x;
         const dz = mesh.position.z - camPos.z;
         const distSq = dx * dx + dz * dz;
-        if (distSq < 18 * 18) {
+        let cullRadius = mesh.userData.__cullRadius as number | undefined;
+        if (cullRadius === undefined) {
+          const box = new THREE.Box3().setFromObject(mesh);
+          const sphere = box.getBoundingSphere(new THREE.Sphere());
+          cullRadius = Math.max(5.5, (Number.isFinite(sphere.radius) ? sphere.radius : 5.5) + 1.5);
+          mesh.userData.__cullRadius = cullRadius;
+          mesh.userData.__cullCenterY = Number.isFinite(sphere.center.y) ? sphere.center.y - mesh.position.y : 1.5;
+        }
+        if (distSq < (18 + cullRadius) ** 2) {
           mesh.visible = true;
-        } else if (distSq > 200 * 200) {
+        } else if (distSq > 300 * 300) {
           mesh.visible = false;
         } else {
-          GameEngine._cullSphere.center.set(mesh.position.x, mesh.position.y + 1.5, mesh.position.z);
-          GameEngine._cullSphere.radius = 4.5;
+          const centerYOffset = (mesh.userData.__cullCenterY as number) ?? 1.5;
+          GameEngine._cullSphere.center.set(mesh.position.x, mesh.position.y + centerYOffset, mesh.position.z);
+          GameEngine._cullSphere.radius = cullRadius;
           mesh.visible = GameEngine._frustum.intersectsSphere(GameEngine._cullSphere);
         }
       });
@@ -1348,7 +1396,7 @@ export class GameEngine {
   private updateLocalLightBudget(force: boolean = false) {
     if (!force) {
       this.localLightBudgetTimer += 1 / 60;
-      if (this.localLightBudgetTimer < 1.5 && this.localLights.length) return;
+      if (this.localLightBudgetTimer < 0.25 && this.localLights.length) return;
     }
     this.localLightBudgetTimer = 0;
 
@@ -1458,8 +1506,11 @@ export class GameEngine {
       );
     }
 
-    this.soundscapeManager.update(delta, this.gameTimeMinutes, this.player.position, this.player.yaw, currentBiomeId, wx.weather, wx.intensity);
-    this.aiTrainManager.update(delta, this.player.position, this.gameTimeMinutes, this.dayCount);
+    const activeViewFocusPos = this.prologueManager?.cinematicCam?.isCinematicActive
+      ? this.camera.position
+      : this.player.position;
+    this.soundscapeManager.update(delta, this.gameTimeMinutes, activeViewFocusPos, this.player.yaw, currentBiomeId, wx.weather, wx.intensity);
+    this.aiTrainManager.update(delta, this.player.position, this.gameTimeMinutes, this.dayCount, this.camera.position);
 
     // Dusk warning
     if (this.isDusk && !this.duskWarningFired) {
@@ -1497,7 +1548,7 @@ export class GameEngine {
         this.isDusk,
         isBloodMoon,
         delta,
-        this.player.position
+        activeViewFocusPos
       );
     }
     this.updateAtmosphere(hour);
@@ -1646,28 +1697,76 @@ export class GameEngine {
       }
       this.vehicleManager.update(delta, this.inputState, this.terrain.seed);
 
-      this.player.position.set(
-        this.vehicleManager.vehicleState.position[0],
-        this.vehicleManager.vehicleState.position[1],
-        this.vehicleManager.vehicleState.position[2]
-      );
-      this.player.yaw = this.vehicleManager.vehicleState.rotationY;
+      const vState = this.vehicleManager.vehicleState;
+      const vSpeed = this.vehicleManager.currentSpeed;
+      const activeVeh = this.vehicleManager.activeVehicleId ? this.vehicleManager.vehicles.get(this.vehicleManager.activeVehicleId) : null;
+      const maxSpd = activeVeh?.def.maxSpeed || 28;
+      const speedRatio = Math.min(1.0, Math.abs(vSpeed) / Math.max(1, maxSpd));
+
+      this.player.position.set(vState.position[0], vState.position[1], vState.position[2]);
       this.player.avatarGroup.visible = false;
 
-      const forwardX = Math.sin(this.vehicleManager.vehicleState.rotationY);
-      const forwardZ = Math.cos(this.vehicleManager.vehicleState.rotationY);
-      const camX = this.vehicleManager.vehicleState.position[0] - forwardX * 6.5;
-      const camY = this.vehicleManager.vehicleState.position[1] + 3.2;
-      const camZ = this.vehicleManager.vehicleState.position[2] - forwardZ * 6.5;
+      // Capture free-look orbit deltas without fighting auto-follow
+      if (!this.vehicleCamInitialized) {
+        this.vehicleCamYaw = vState.rotationY;
+        this.vehicleCamPitch = 0.14;
+        this._vehicleCamTarget.set(vState.position[0], vState.position[1] + 1.25, vState.position[2]);
+        this.prevVehicleInputYaw = this.player.yaw;
+        this.prevVehicleInputPitch = this.player.pitch;
+        this.vehicleCamInitialized = true;
+      }
 
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, 15, delta);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camY, 15, delta);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camZ, 15, delta);
-      this.camera.lookAt(
-        this.vehicleManager.vehicleState.position[0],
-        this.vehicleManager.vehicleState.position[1] + 1.2,
-        this.vehicleManager.vehicleState.position[2]
-      );
+      const dYaw = this.player.yaw - this.prevVehicleInputYaw;
+      const dPitch = this.player.pitch - this.prevVehicleInputPitch;
+      this.prevVehicleInputYaw = this.player.yaw;
+      this.prevVehicleInputPitch = this.player.pitch;
+
+      if (Math.abs(dYaw) > 0.0003 || Math.abs(dPitch) > 0.0003) {
+        this.vehicleCamYaw += dYaw;
+        this.vehicleCamPitch = THREE.MathUtils.clamp(this.vehicleCamPitch - dPitch, -0.18, 0.58);
+        this.vehicleManualLookTimer = 1.65;
+      } else {
+        this.vehicleManualLookTimer = Math.max(0, this.vehicleManualLookTimer - delta);
+      }
+
+      // Gently re-center behind vehicle heading when driving forward/accelerating without manual orbit
+      if (this.vehicleManualLookTimer <= 0 && (Math.abs(vSpeed) > 0.7 || this.inputState.forward)) {
+        let yawDiff = vState.rotationY - this.vehicleCamYaw;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        const alignLambda = 2.4 + speedRatio * 2.4;
+        this.vehicleCamYaw = THREE.MathUtils.damp(this.vehicleCamYaw, this.vehicleCamYaw + yawDiff, alignLambda, delta);
+        this.vehicleCamPitch = THREE.MathUtils.damp(this.vehicleCamPitch, 0.14, 2.5, delta);
+      }
+
+      const vType = vState.type;
+      const baseDist =
+        vType === 'bicycle' || vType === 'motorbike' ? 4.8
+        : vType === 'armored_truck' || vType === 'news_helicopter' || vType === 'satellite_truck' || vType === 'emergency_broadcast_truck' ? 8.2
+        : 6.3;
+      const chaseDist = baseDist + speedRatio * 1.45;
+      const camFwdX = Math.sin(this.vehicleCamYaw);
+      const camFwdZ = Math.cos(this.vehicleCamYaw);
+      const cosPitch = Math.cos(this.vehicleCamPitch);
+
+      const desiredCamX = vState.position[0] - camFwdX * chaseDist * cosPitch;
+      const desiredCamZ = vState.position[2] - camFwdZ * chaseDist * cosPitch;
+      const terrainAtCam = getTerrainHeight(desiredCamX, desiredCamZ, this.terrain.seed);
+      const rawCamY = vState.position[1] + 2.15 + Math.sin(this.vehicleCamPitch) * chaseDist;
+      const desiredCamY = Math.max(terrainAtCam + 0.9, rawCamY);
+
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, desiredCamX, 14, delta);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, desiredCamY, 12, delta);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, desiredCamZ, 14, delta);
+
+      const lookAhead = (vSpeed / Math.max(1, maxSpd)) * 0.9;
+      const targetLookX = vState.position[0] + Math.sin(vState.rotationY) * lookAhead;
+      const targetLookY = vState.position[1] + 1.28;
+      const targetLookZ = vState.position[2] + Math.cos(vState.rotationY) * lookAhead;
+      this._vehicleCamTarget.x = THREE.MathUtils.damp(this._vehicleCamTarget.x, targetLookX, 20, delta);
+      this._vehicleCamTarget.y = THREE.MathUtils.damp(this._vehicleCamTarget.y, targetLookY, 16, delta);
+      this._vehicleCamTarget.z = THREE.MathUtils.damp(this._vehicleCamTarget.z, targetLookZ, 20, delta);
+      this.camera.lookAt(this._vehicleCamTarget);
 
       if (shouldSyncHud) {
         this.callbacks.onVehicleChange?.(this.vehicleManager.vehicleState, this.vehicleManager.currentSpeed);
@@ -1715,23 +1814,28 @@ export class GameEngine {
         }
       }
 
-      // Solid station walls, pillars, benches and signs block the survivor on every streamed station.
-      if (this.aiTrainManager) {
-        const stationBodyPoint = GameEngine._tmpVecA.copy(this.player.position);
-        stationBodyPoint.y += 1.0;
-        for (const hit of this.aiTrainManager.getStationCollisionBoxes()) {
-          if (!hit.box.containsPoint(stationBodyPoint)) continue;
-          const left = Math.abs(this.player.position.x - hit.box.min.x);
-          const right = Math.abs(hit.box.max.x - this.player.position.x);
-          const near = Math.abs(this.player.position.z - hit.box.min.z);
-          const far = Math.abs(hit.box.max.z - this.player.position.z);
-          const minPenetration = Math.min(left, right, near, far);
-          if (minPenetration === left) this.player.position.x = hit.box.min.x - 0.35;
-          else if (minPenetration === right) this.player.position.x = hit.box.max.x + 0.35;
-          else if (minPenetration === near) this.player.position.z = hit.box.min.z - 0.35;
-          else this.player.position.z = hit.box.max.z + 0.35;
-          this.player.velocity.x = 0;
-          this.player.velocity.z = 0;
+      // Solid station walls, pillars, benches and signs block the survivor only when inside/near a station footprint.
+      if (this.aiTrainManager && this.player.position.z >= 90 && this.player.position.z <= 360) {
+        const nearestStationX = Math.round(this.player.position.x / 1200) * 1200;
+        if (Math.abs(this.player.position.x - nearestStationX) <= 115) {
+          const stationBodyPoint = GameEngine._tmpVecA.copy(this.player.position);
+          stationBodyPoint.y += 1.0;
+          const stationBoxes = this.aiTrainManager.getStationCollisionBoxes();
+          for (let bi = 0; bi < stationBoxes.length; bi++) {
+            const box = stationBoxes[bi].box;
+            if (!box.containsPoint(stationBodyPoint)) continue;
+            const left = Math.abs(this.player.position.x - box.min.x);
+            const right = Math.abs(box.max.x - this.player.position.x);
+            const near = Math.abs(this.player.position.z - box.min.z);
+            const far = Math.abs(box.max.z - this.player.position.z);
+            const minPenetration = Math.min(left, right, near, far);
+            if (minPenetration === left) this.player.position.x = box.min.x - 0.35;
+            else if (minPenetration === right) this.player.position.x = box.max.x + 0.35;
+            else if (minPenetration === near) this.player.position.z = box.min.z - 0.35;
+            else this.player.position.z = box.max.z + 0.35;
+            this.player.velocity.x = 0;
+            this.player.velocity.z = 0;
+          }
         }
       }
 
@@ -1747,6 +1851,31 @@ export class GameEngine {
 
       this.playerStats.isSwimming = isSwimming;
       this.playerStats.isSubmerged = isSubmerged;
+    }
+
+    // 2a. Smooth GTA-style Dynamic FOV (aiming zoom, sprint rush, high-speed vehicle pull)
+    if (!this.prologueManager?.cinematicCam?.isCinematicActive) {
+      let targetFovOffset = 0;
+      if (this.vehicleManager?.vehicleState?.isOccupied) {
+        const activeVeh = this.vehicleManager.activeVehicleId
+          ? this.vehicleManager.vehicles.get(this.vehicleManager.activeVehicleId)
+          : null;
+        const maxSpd = activeVeh?.def.maxSpeed || 28;
+        const vehRatio = Math.min(1.0, Math.abs(this.vehicleManager.currentSpeed) / Math.max(1, maxSpd));
+        targetFovOffset = vehRatio * 8.5;
+      } else if (this.inputState.aim && this.player.cameraView !== 'second') {
+        targetFovOffset = -10.0;
+      } else if (this.player.isSprinting) {
+        targetFovOffset = 5.0;
+      }
+      const fovLambda = this.inputState.aim ? 12.0 : 6.5;
+      this.dynamicFovOffset = THREE.MathUtils.damp(this.dynamicFovOffset, targetFovOffset, fovLambda, delta);
+      if (Math.abs(this.dynamicFovOffset - this.appliedDynamicFovOffset) > 0.04) {
+        this.appliedDynamicFovOffset = this.dynamicFovOffset;
+        const w = this.lastWidth || Math.max(this.container?.clientWidth || window.innerWidth, 280);
+        const h = this.lastHeight || Math.max(this.container?.clientHeight || window.innerHeight, 240);
+        this.updateCameraProjection(w, h);
+      }
     }
 
     // 2b. Objective Navigation update
@@ -1774,16 +1903,21 @@ export class GameEngine {
       }
     }
 
-    // Stream the expanded world after leaving the original sanctuary starter region.
-    // The legacy starter terrain remains intact; distant chunks are generated in small batches.
-    const distanceFromStarter = Math.hypot(this.player.position.x, this.player.position.z);
-    const showStarterTerrain = distanceFromStarter <= 138;
+    // Stream the expanded world seamlessly across starter and outer quadrants.
+    // WorldTerrain uses polygonOffset layering on top inside [-130..130] so chunk 0_0 remains visible everywhere.
+    const isCinematicCamActive = Boolean(this.prologueManager?.cinematicCam?.isCinematicActive);
+    const chunkFocusPos = isCinematicCamActive
+      ? this.camera.position
+      : this.player.position;
+    const distanceFromStarter = Math.hypot(chunkFocusPos.x, chunkFocusPos.z);
+    const showStarterTerrain = distanceFromStarter <= 165 || Math.hypot(this.player.position.x, this.player.position.z) <= 165;
     this.terrain.mesh.visible = showStarterTerrain;
     this.terrain.waterMesh.visible = showStarterTerrain;
     if (this.terrain.grassMeadow) this.terrain.grassMeadow.visible = showStarterTerrain;
-    this.chunkManager.updatePlayerPosition(this.player.position, false, this.graphicsManager.shouldAllowChunkBuild());
-    const starterChunk = this.chunkManager.activeChunks.get('0_0');
-    if (starterChunk) { starterChunk.terrainMesh.visible = false; if (starterChunk.waterMesh) starterChunk.waterMesh.visible = false; }
+    const allowCinematicChunkBuild =
+      this.graphicsManager.shouldAllowChunkBuild() &&
+      (!isCinematicCamActive || this.chunkManager.activeChunks.size < 3 || this.graphicsManager.lastFrameWorkMs < 14);
+    this.chunkManager.updatePlayerPosition(chunkFocusPos, false, allowCinematicChunkBuild);
     this.wildlifeManager.update(
       delta,
       this.player.position,
@@ -2502,9 +2636,12 @@ export class GameEngine {
     const sunZ = Math.sin(sunAngle) * 55;
 
     // Texel-snap shadow frustum origin so shadow edges stay crisp without pixel-crawling shimmer
-    let snapTargetX = this.player.position.x;
-    let snapTargetY = this.player.position.y;
-    let snapTargetZ = this.player.position.z;
+    const shadowAnchor = this.prologueManager?.cinematicCam?.isCinematicActive
+      ? this.camera.position
+      : this.player.position;
+    let snapTargetX = shadowAnchor.x;
+    let snapTargetY = Math.min(shadowAnchor.y, 12);
+    let snapTargetZ = shadowAnchor.z;
     if (this.activeShadowMapRes > 0) {
       const frustumSpan = Math.max(1, (this.dirLight.shadow.camera.right - this.dirLight.shadow.camera.left));
       const texelWorld = frustumSpan / this.activeShadowMapRes;
@@ -2526,11 +2663,13 @@ export class GameEngine {
         (apt.vehicleGate2Open ? 4 : 0) |
         (apt.garageShutterOpen ? 8 : 0)
       : 0;
-    const playerMovedSq = this.player.position.distanceToSquared(this.lastShadowTargetPos);
+    const isCinematicShadowMode = Boolean(this.prologueManager?.cinematicCam?.isCinematicActive);
+    const moveThresholdSq = isCinematicShadowMode ? 196 : 2.25;
+    const playerMovedSq = shadowAnchor.distanceToSquared(this.lastShadowTargetPos);
     const sunMovedSq = GameEngine._tmpVecA.distanceToSquared(this.lastShadowSunPos);
     const shouldRefreshShadows =
       this.shadowMapDirty ||
-      playerMovedSq >= 2.25 ||
+      playerMovedSq >= moveThresholdSq ||
       sunMovedSq >= 0.64 ||
       structCount !== this.lastShadowStructCount ||
       doorMask !== this.lastShadowDoorMask;
@@ -2540,7 +2679,7 @@ export class GameEngine {
       this.dirLight.target.position.set(snapTargetX, snapTargetY, snapTargetZ);
       this.dirLight.target.updateMatrixWorld();
       this.lastShadowSunPos.copy(GameEngine._tmpVecA);
-      this.lastShadowTargetPos.copy(this.player.position);
+      this.lastShadowTargetPos.copy(shadowAnchor);
       this.lastShadowStructCount = structCount;
       this.lastShadowDoorMask = doorMask;
       this.shadowMapDirty = false;
@@ -2551,9 +2690,9 @@ export class GameEngine {
 
     // Keep atmospheric sky fill opposite the sun
     this.fillLight.position.set(
-      this.player.position.x - sunX * 0.7,
-      this.player.position.y + 38,
-      this.player.position.z - sunZ * 0.7
+      shadowAnchor.x - sunX * 0.7,
+      shadowAnchor.y + 38,
+      shadowAnchor.z - sunZ * 0.7
     );
   }
 
@@ -4921,6 +5060,7 @@ export class GameEngine {
       return;
     }
     this.player.avatarGroup.visible = false;
+    this.vehicleCamInitialized = false;
     soundEngine.playBuildSnap();
     this.callbacks.onVehicleChange?.(this.vehicleManager.vehicleState, this.vehicleManager.currentSpeed);
   }
@@ -4928,10 +5068,15 @@ export class GameEngine {
   public exitVehicle() {
     if (!this.vehicleManager) return;
     const vPos = [...this.vehicleManager.vehicleState.position];
+    const vRotY = this.vehicleManager.vehicleState.rotationY;
     this.vehicleManager.exitVehicle();
+    this.vehicleCamInitialized = false;
     this.player.avatarGroup.visible = this.player.cameraView !== 'first';
     this.player.position.x = vPos[0] + 2.2;
     this.player.position.z = vPos[2];
+    this.player.yaw = vRotY + Math.PI;
+    this.player.pitch = THREE.MathUtils.clamp(this.player.pitch, -0.5, 0.5);
+    this.player.snapCameraToCurrentAngles();
     this.callbacks.onVehicleChange?.(null, 0);
   }
 

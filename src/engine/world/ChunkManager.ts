@@ -21,6 +21,7 @@ export class ChunkManager {
   private static readonly _chunkBox = new THREE.Box3();
   private static readonly _chunkMin = new THREE.Vector3();
   private static readonly _chunkMax = new THREE.Vector3();
+  private static readonly _camPos = new THREE.Vector3();
 
   public scene: THREE.Scene;
   public worldSeed: number;
@@ -32,6 +33,7 @@ export class ChunkManager {
   public apocalypticSeverity: number = 0;
 
   private isUpdating: boolean = false;
+  private hasPendingChunks: boolean = false;
   private lastCheckedPos: THREE.Vector3 = new THREE.Vector3(-99999, -99999, -99999);
   private frameThrottle: number = 0;
   private customRadius: number | null = null;
@@ -146,18 +148,22 @@ export class ChunkManager {
   public updateFrustumCulling(camera: THREE.Camera, playerPos: THREE.Vector3) {
     ChunkManager._projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     ChunkManager._frustum.setFromProjectionMatrix(ChunkManager._projScreenMatrix);
-    const propCullDistSq = this.quality === 'low' ? 180 * 180 : 340 * 340;
+    camera.getWorldPosition(ChunkManager._camPos);
+    const propCullDistSq = this.quality === 'low' ? 190 * 190 : 360 * 360;
 
     this.activeChunks.forEach((chunk) => {
       const [minX, minZ] = WorldCoordinates.chunkToWorldOrigin(chunk.data.coord.cx, chunk.data.coord.cz);
       const [centerX, centerZ] = WorldCoordinates.chunkToWorldCenter(chunk.data.coord.cx, chunk.data.coord.cz);
-      const distSq = (centerX - playerPos.x) ** 2 + (centerZ - playerPos.z) ** 2;
+      const camDistSq = (centerX - ChunkManager._camPos.x) ** 2 + (centerZ - ChunkManager._camPos.z) ** 2;
+      const refDistSq = (centerX - playerPos.x) ** 2 + (centerZ - playerPos.z) ** 2;
+      const distSq = Math.min(camDistSq, refDistSq);
 
-      if (distSq < 36 * 36) {
+      // 195m covers the entire half-diagonal (181m) of a 256x256m chunk so active chunks never pop out
+      if (distSq < 195 * 195) {
         chunk.group.visible = true;
       } else {
-        ChunkManager._chunkMin.set(minX - 12, chunk.data.minElevation - 25, minZ - 12);
-        ChunkManager._chunkMax.set(minX + 268, Math.max(chunk.data.maxElevation + 60, 80), minZ + 268);
+        ChunkManager._chunkMin.set(minX - 32, chunk.data.minElevation - 40, minZ - 32);
+        ChunkManager._chunkMax.set(minX + 288, Math.max(chunk.data.maxElevation + 140, 180), minZ + 288);
         ChunkManager._chunkBox.set(ChunkManager._chunkMin, ChunkManager._chunkMax);
         chunk.group.visible = ChunkManager._frustum.intersectsBox(ChunkManager._chunkBox);
       }
@@ -177,7 +183,7 @@ export class ChunkManager {
 
   /**
    * Updates streaming around player position.
-   * Loads newly entered chunks, unloads far chunks, triggers background worker prefetching, and updates LODs.
+   * Loads newly entered chunks, unloads far chunks with hysteresis, triggers background worker prefetching, and updates LODs.
    */
   public updatePlayerPosition(
     playerPos: THREE.Vector3,
@@ -189,8 +195,10 @@ export class ChunkManager {
 
     if (!force) {
       this.frameThrottle++;
-      if (this.frameThrottle % 6 !== 0) return;
-      if (playerPos.distanceToSquared(this.lastCheckedPos) < 25) {
+      const hasQueue = this.hasPendingChunks || this.pendingOsmRefreshKeys.size > 0;
+      const throttleStride = hasQueue ? 2 : 6;
+      if (this.frameThrottle % throttleStride !== 0) return;
+      if (!hasQueue && playerPos.distanceToSquared(this.lastCheckedPos) < 25) {
         return;
       }
     }
@@ -209,7 +217,6 @@ export class ChunkManager {
     }
 
     const radius = this.customRadius ?? LODManager.getActiveRadius(this.quality);
-    const requiredKeys = new Set<string>();
     const chunksToLoad: { coord: ChunkCoord; dist: number }[] = [];
 
     for (let dx = -radius; dx <= radius; dx++) {
@@ -217,40 +224,46 @@ export class ChunkManager {
         const cx = playerCoord.cx + dx;
         const cz = playerCoord.cz + dz;
         const key = WorldCoordinates.chunkKey(cx, cz);
-        requiredKeys.add(key);
 
         if (!this.activeChunks.has(key)) {
           chunksToLoad.push({
             coord: { cx, cz },
-            dist: Math.max(Math.abs(dx), Math.abs(dz)),
+            dist: dx * dx + dz * dz,
           });
         }
       }
     }
 
-    // Unload chunks outside active streaming radius
-    const toUnload: string[] = [];
-    this.activeChunks.forEach((_chunk, key) => {
-      if (!requiredKeys.has(key)) {
-        toUnload.push(key);
-      }
-    });
+    // Hysteresis unload (+1 chunk buffer) and never unload while chunk building is throttled
+    if (allowChunkBuild || force) {
+      const keepRadius = radius + 1;
+      const toUnload: string[] = [];
+      this.activeChunks.forEach((chunk, key) => {
+        const dist = Math.max(
+          Math.abs(chunk.data.coord.cx - playerCoord.cx),
+          Math.abs(chunk.data.coord.cz - playerCoord.cz)
+        );
+        if (dist > keepRadius) {
+          toUnload.push(key);
+        }
+      });
 
-    for (let i = 0; i < toUnload.length; i++) {
-      const key = toUnload[i];
-      const chunk = this.activeChunks.get(key);
-      if (chunk) {
-        this.scene.remove(chunk.group);
-        chunk.dispose();
-        this.activeChunks.delete(key);
-        this.topologyVersion++;
+      for (let i = 0; i < toUnload.length; i++) {
+        const key = toUnload[i];
+        const chunk = this.activeChunks.get(key);
+        if (chunk) {
+          this.scene.remove(chunk.group);
+          chunk.dispose();
+          this.activeChunks.delete(key);
+          this.topologyVersion++;
+        }
       }
     }
 
     // Sort chunks to load by distance so closest load first
     chunksToLoad.sort((a, b) => a.dist - b.dist);
 
-    // Limit loads per tick (max 1 chunk per frame, or staggered batch on load) to prevent micro-stutters
+    // Limit loads per tick (max 1 chunk per eligible tick, or larger batch on startup/teleport) to prevent micro-stutters
     const batchCount = !allowChunkBuild && !force ? 0 : Math.min(chunksToLoad.length, force ? maxForcedBatch : 1);
     for (let i = 0; i < batchCount; i++) {
       const { coord } = chunksToLoad[i];
@@ -319,8 +332,9 @@ export class ChunkManager {
       }
     }
 
-    if (chunksToLoad.length > batchCount || this.pendingOsmRefreshKeys.size > 0) {
-      // Allow immediate continuation on next eligible frame instead of waiting for 5m movement
+    this.hasPendingChunks = chunksToLoad.length > batchCount;
+    if (this.hasPendingChunks || this.pendingOsmRefreshKeys.size > 0) {
+      // Allow immediate continuation on next eligible tick instead of waiting for 5m movement
       this.lastCheckedPos.set(-99999, -99999, -99999);
     }
 

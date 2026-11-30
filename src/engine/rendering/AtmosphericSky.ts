@@ -16,6 +16,7 @@ export class AtmosphericSky {
   private sunLight: THREE.DirectionalLight;
   private starsGeometry: THREE.BufferGeometry;
   private starsPoints: THREE.Points;
+  private _overcastTint: THREE.Color = new THREE.Color();
 
   constructor(scene: THREE.Scene, sunLight: THREE.DirectionalLight) {
     this.sunLight = sunLight;
@@ -23,7 +24,7 @@ export class AtmosphericSky {
     this.group.name = 'atmospheric_sky';
 
     // 1. Procedural Atmospheric Skydome (Rayleigh-Mie scatter, silver-lined multi-octave clouds, twilight belt & lunar mare)
-    const domeGeo = new THREE.SphereGeometry(350, 40, 28);
+    const domeGeo = new THREE.SphereGeometry(450, 40, 28);
 
     this.skyMaterial = new THREE.ShaderMaterial({
       uniforms: {
@@ -192,10 +193,13 @@ export class AtmosphericSky {
           }
 
           gl_FragColor = vec4(clamp(sky, vec3(0.0), vec3(6.0)), 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }
       `,
       side: THREE.BackSide,
       depthWrite: false,
+      toneMapped: true,
     });
 
     this.skyMesh = new THREE.Mesh(domeGeo, this.skyMaterial);
@@ -211,7 +215,7 @@ export class AtmosphericSky {
     for (let i = 0; i < starCount; i++) {
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(0.06 + Math.random() * 0.94);
-      const r = 340;
+      const r = 438;
 
       starPositions[i * 3 + 0] = r * Math.sin(phi) * Math.cos(theta);
       starPositions[i * 3 + 1] = r * Math.cos(phi);
@@ -265,10 +269,10 @@ export class AtmosphericSky {
     isDusk: boolean,
     isBloodMoon: boolean,
     delta: number,
-    playerPosition: THREE.Vector3
+    anchorPosition: THREE.Vector3
   ) {
-    // Keep skydome centered around player
-    this.group.position.copy(playerPosition);
+    // Keep skydome centered around active view X/Z at ground horizon level (Y=0) so aerial cinematics never lift the horizon
+    this.group.position.set(anchorPosition.x, 0, anchorPosition.z);
 
     const uniforms = this.skyMaterial.uniforms;
     uniforms.time.value += delta;
@@ -277,18 +281,31 @@ export class AtmosphericSky {
     const hour = (timeMinutes % 1440) / 60;
     const overcastVis = 1.0 - (uniforms.weatherOvercast.value as number) * 0.85;
 
-    // Atmospheric Rayleigh/Mie transitions
-    if (hour >= 5.5 && hour < 8.0) {
-      // Dawn / Sunrise: Soft golden pink to fresh morning azure
-      const t = (hour - 5.5) / 2.5;
-      uniforms.topColor.value.setRGB(0.12 + t * 0.08, 0.28 + t * 0.28, 0.62 + t * 0.25);
-      uniforms.bottomColor.value.setRGB(0.9, 0.55, 0.35);
-      uniforms.horizonColor.value.setRGB(1.0, 0.72 - t * 0.15, 0.48 - t * 0.2);
-      uniforms.sunColor.value.setRGB(1.0, 0.88, 0.6);
+    // Atmospheric Rayleigh/Mie transitions (continuous, seam-free gradients)
+    if (hour >= 5.5 && hour < 8.5) {
+      // Dawn / Sunrise -> Crisp Daylight (smooth interpolation all the way to hour 8.5)
+      const raw = (hour - 5.5) / 3.0;
+      const t = raw * raw * (3 - 2 * raw);
+      uniforms.topColor.value.setRGB(
+        THREE.MathUtils.lerp(0.10, 0.12, t),
+        THREE.MathUtils.lerp(0.24, 0.44, t),
+        THREE.MathUtils.lerp(0.56, 0.88, t)
+      );
+      uniforms.bottomColor.value.setRGB(
+        THREE.MathUtils.lerp(0.86, 0.72, t),
+        THREE.MathUtils.lerp(0.56, 0.84, t),
+        THREE.MathUtils.lerp(0.42, 0.94, t)
+      );
+      uniforms.horizonColor.value.setRGB(
+        THREE.MathUtils.lerp(0.98, 0.82, t),
+        THREE.MathUtils.lerp(0.72, 0.91, t),
+        THREE.MathUtils.lerp(0.54, 0.98, t)
+      );
+      uniforms.sunColor.value.setRGB(1.0, THREE.MathUtils.lerp(0.86, 0.98, t), THREE.MathUtils.lerp(0.62, 0.92, t));
       uniforms.isNight.value = 0.0;
       uniforms.isBloodMoon.value = 0.0;
-      (this.starsPoints.material as THREE.PointsMaterial).opacity = Math.max(0, 1.0 - t * 1.5) * overcastVis;
-    } else if (hour >= 8.0 && hour < 17.0) {
+      (this.starsPoints.material as THREE.PointsMaterial).opacity = Math.max(0, 1.0 - raw * 2.2) * overcastVis;
+    } else if (hour >= 8.5 && hour < 17.0) {
       // Crisp Daylight: Rich cobalt blue zenith, soft pale horizon
       uniforms.topColor.value.setRGB(0.12, 0.44, 0.88);
       uniforms.bottomColor.value.setRGB(0.72, 0.84, 0.94);
@@ -299,14 +316,15 @@ export class AtmosphericSky {
       (this.starsPoints.material as THREE.PointsMaterial).opacity = 0.0;
     } else if (hour >= 17.0 && hour < 20.5) {
       // Sunset / Golden Hour: Amber, fiery crimson, deep twilight gradient
-      const t = (hour - 17.0) / 3.5;
-      uniforms.topColor.value.setRGB(0.25 - t * 0.2, 0.22 - t * 0.18, 0.48 - t * 0.36);
-      uniforms.bottomColor.value.setRGB(0.4 - t * 0.3, 0.2 - t * 0.15, 0.15);
-      uniforms.horizonColor.value.setRGB(0.95 - t * 0.5, 0.45 - t * 0.35, 0.2 - t * 0.12);
-      uniforms.sunColor.value.setRGB(1.0, 0.45, 0.15);
-      uniforms.isNight.value = t > 0.6 ? 1.0 : 0.0;
+      const raw = (hour - 17.0) / 3.5;
+      const t = raw * raw * (3 - 2 * raw);
+      uniforms.topColor.value.setRGB(0.25 - t * 0.21, 0.28 - t * 0.24, 0.56 - t * 0.44);
+      uniforms.bottomColor.value.setRGB(0.45 - t * 0.36, 0.24 - t * 0.18, 0.20 - t * 0.08);
+      uniforms.horizonColor.value.setRGB(0.95 - t * 0.65, 0.48 - t * 0.36, 0.24 - t * 0.10);
+      uniforms.sunColor.value.setRGB(1.0, 0.48, 0.18);
+      uniforms.isNight.value = THREE.MathUtils.clamp((raw - 0.5) * 4.0, 0.0, 1.0);
       uniforms.isBloodMoon.value = isBloodMoon ? 1.0 : 0.0;
-      (this.starsPoints.material as THREE.PointsMaterial).opacity = Math.max(0, (t - 0.5) * 2.0) * overcastVis;
+      (this.starsPoints.material as THREE.PointsMaterial).opacity = Math.max(0, (raw - 0.5) * 2.0) * overcastVis;
     } else {
       // Night / Midnight / Blood Moon
       if (isBloodMoon) {
@@ -328,7 +346,18 @@ export class AtmosphericSky {
 
   public getHorizonColor(out?: THREE.Color): THREE.Color {
     const c = this.skyMaterial.uniforms.horizonColor.value as THREE.Color;
-    return out ? out.copy(c) : c;
+    const overcast = this.skyMaterial.uniforms.weatherOvercast.value as number;
+    const night = this.skyMaterial.uniforms.isNight.value as number;
+    const target = out ? out.copy(c) : c;
+    if (overcast > 0.01) {
+      this._overcastTint.setRGB(
+        THREE.MathUtils.lerp(0.32, 0.05, night) * 1.15,
+        THREE.MathUtils.lerp(0.37, 0.07, night) * 1.15,
+        THREE.MathUtils.lerp(0.42, 0.11, night) * 1.15
+      );
+      target.lerp(this._overcastTint, overcast * 0.78);
+    }
+    return target;
   }
 
   public dispose() {

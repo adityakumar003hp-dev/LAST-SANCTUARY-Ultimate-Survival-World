@@ -5,6 +5,7 @@ import { soundEngine } from '../../utils/audio';
 import { UnifiedPhysicsManager } from '../physics/UnifiedPhysicsManager';
 import { ApartmentBuilding } from './ApartmentBuilding';
 import { buildRealisticHumanoid } from '../rendering/RealisticHumanoidBuilder';
+import { extractHumanRigBones, updateHumanGaitPose } from '../rendering/HumanGaitAnimator';
 
 export class StoryCompanionManager {
   public scene: THREE.Scene;
@@ -13,6 +14,15 @@ export class StoryCompanionManager {
   public companionMeshes: Map<'marcus' | 'chloe' | 'maya' | 'rohan', THREE.Group> = new Map();
   private walkTime: number = 0;
   private gestureTimers = new Map<string, number>();
+  private stridePhases = new Map<string, number>();
+  private static readonly _formationOffsets: Record<'marcus' | 'chloe' | 'maya' | 'rohan', THREE.Vector3> = {
+    marcus: new THREE.Vector3(1.8, 0, 1.6),
+    chloe: new THREE.Vector3(-1.8, 0, 1.6),
+    maya: new THREE.Vector3(0, 0, 3.2),
+    rohan: new THREE.Vector3(0, 0, -1.8),
+  };
+  private static readonly _tmpFormationTarget = new THREE.Vector3();
+  private static readonly _tmpDesiredPos = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -136,7 +146,7 @@ export class StoryCompanionManager {
       bandanaColor: c.color,
       hasBelt: true,
       armAliasStyle: 'full',
-      initialRightArmPitch: -Math.PI / 4,
+      initialRightArmPitch: 0,
       castShadow: true,
     });
     return rig.group;
@@ -158,18 +168,16 @@ export class StoryCompanionManager {
 
   public update(delta: number, playerPos: THREE.Vector3, isEscapeOrShelter: boolean, apartment?: ApartmentBuilding) {
     this.walkTime += delta;
-
-    // Formation offsets when following player
-    const formationOffsets: Record<'marcus' | 'chloe' | 'maya' | 'rohan', THREE.Vector3> = {
-      marcus: new THREE.Vector3(1.8, 0, 1.6),
-      chloe: new THREE.Vector3(-1.8, 0, 1.6),
-      maya: new THREE.Vector3(0, 0, 3.2),
-      rohan: new THREE.Vector3(0, 0, -1.8),
-    };
+    let idx = 0;
 
     this.companions.forEach((c, id) => {
       const mesh = this.companionMeshes.get(id);
       if (!mesh) return;
+
+      const bones = extractHumanRigBones(mesh, '-Z');
+      const idlePhase = this.walkTime * 2.0 + idx * 1.4;
+      idx++;
+      let stridePhase = this.stridePhases.get(id) ?? idx * 1.1;
 
       const gestureLeft = this.gestureTimers.get(id);
       const gestureActive = gestureLeft !== undefined && gestureLeft > 0;
@@ -178,63 +186,77 @@ export class StoryCompanionManager {
         const next = gestureLeft - delta;
         if (next <= 0) {
           this.gestureTimers.delete(id);
-          const lA = this.getLimb(mesh, 'leftArm');
-          const rA = this.getLimb(mesh, 'rightArm');
-          const lL = this.getLimb(mesh, 'leftLeg');
-          const rL = this.getLimb(mesh, 'rightLeg');
-          if (lA) lA.rotation.set(0, 0, 0);
-          if (rA) rA.rotation.set(-Math.PI / 4, 0, 0);
-          if (lL) lL.rotation.set(0, 0, 0);
-          if (rL) rL.rotation.set(0, 0, 0);
+          updateHumanGaitPose(bones, { speed: 0, stridePhase, idlePhase }, 0.16);
         } else {
           this.gestureTimers.set(id, next);
+          updateHumanGaitPose(
+            bones,
+            {
+              speed: 0,
+              stridePhase,
+              idlePhase,
+              lockArms: true,
+            },
+            delta
+          );
 
-          // Active continuous gesture animation
-          const lA = this.getLimb(mesh, 'leftArm');
-          const rA = this.getLimb(mesh, 'rightArm');
-          const lL = this.getLimb(mesh, 'leftLeg');
-          const rL = this.getLimb(mesh, 'rightLeg');
+          const lA = bones.leftArm;
+          const rA = bones.rightArm;
+          const lFA = bones.leftForearm;
+          const rFA = bones.rightForearm;
+          const lL = bones.leftLeg;
+          const rL = bones.rightLeg;
 
           const gestureType = (mesh.userData.activeGesture as string) || 'handshake';
           if (gestureType === 'handshake') {
-            const pump = Math.sin(this.walkTime * 12) * 0.15;
+            const pump = Math.sin(this.walkTime * 12) * 0.14;
             if (rA) {
-              rA.rotation.x = -1.15 + pump;
-              rA.rotation.z = -0.32;
+              rA.rotation.x = 1.02 + pump;
+              rA.rotation.z = -0.14;
             }
-            if (lA) lA.rotation.x = 0.12;
+            if (rFA) rFA.rotation.x = 0.42;
+            if (lA) {
+              lA.rotation.x = 0.04;
+              lA.rotation.z = -0.065;
+            }
           } else if (gestureType === 'clap') {
             const clapCycle = Math.sin(this.walkTime * 14);
             if (lA) {
-              lA.rotation.x = -1.2;
-              lA.rotation.z = -0.35 + clapCycle * 0.22;
+              lA.rotation.x = 0.95;
+              lA.rotation.z = 0.30 - clapCycle * 0.16;
             }
             if (rA) {
-              rA.rotation.x = -1.2;
-              rA.rotation.z = 0.35 - clapCycle * 0.22;
+              rA.rotation.x = 0.95;
+              rA.rotation.z = -0.30 + clapCycle * 0.16;
             }
+            if (lFA) lFA.rotation.x = 0.68;
+            if (rFA) rFA.rotation.x = 0.68;
           } else if (gestureType === 'dance') {
             const danceWave = Math.sin(this.walkTime * 8);
             const danceBeat = Math.sin(this.walkTime * 16);
             if (lA) {
-              lA.rotation.x = danceBeat * 0.3;
-              lA.rotation.z = 0.75 + danceWave * 0.35;
+              lA.rotation.x = 0.25 + danceBeat * 0.25;
+              lA.rotation.z = -(0.85 + danceWave * 0.25);
             }
             if (rA) {
-              rA.rotation.x = -danceBeat * 0.3;
-              rA.rotation.z = -0.75 - danceWave * 0.35;
+              rA.rotation.x = 0.25 - danceBeat * 0.25;
+              rA.rotation.z = 0.85 + danceWave * 0.25;
             }
-            if (lL) lL.rotation.x = danceWave * 0.38;
-            if (rL) rL.rotation.x = -danceWave * 0.38;
+            if (lFA) lFA.rotation.x = 0.65;
+            if (rFA) rFA.rotation.x = 0.65;
+            if (lL) lL.rotation.x = danceWave * 0.34;
+            if (rL) rL.rotation.x = -danceWave * 0.34;
           }
         }
       }
 
       if (c.isFollowing && !gestureActive) {
-        const offset = formationOffsets[id];
-        const targetX = playerPos.x + offset.x;
-        const targetZ = playerPos.z + offset.z;
-        const formationTarget = new THREE.Vector3(targetX, playerPos.y, targetZ);
+        const offset = StoryCompanionManager._formationOffsets[id];
+        const formationTarget = StoryCompanionManager._tmpFormationTarget.set(
+          playerPos.x + offset.x,
+          playerPos.y,
+          playerPos.z + offset.z
+        );
         const legalWaypoint = apartment?.getCompanionNavigationWaypoint(mesh.position, formationTarget) ?? null;
         const navigationTarget = legalWaypoint ?? formationTarget;
 
@@ -242,17 +264,12 @@ export class StoryCompanionManager {
         const dz = navigationTarget.z - mesh.position.z;
         const dist = Math.hypot(dx, dz);
 
-        const lLeg = this.getLimb(mesh, 'leftLeg');
-        const rLeg = this.getLimb(mesh, 'rightLeg');
-        const lArm = this.getLimb(mesh, 'leftArm');
-        const rArm = this.getLimb(mesh, 'rightArm');
-
         if (dist > 0.45) {
           const moveSpeed = isEscapeOrShelter ? 6.2 : 4.0;
           const step = Math.min(dist, delta * moveSpeed);
           const angle = Math.atan2(dx, dz);
 
-          const desiredPos = new THREE.Vector3(
+          const desiredPos = StoryCompanionManager._tmpDesiredPos.set(
             mesh.position.x + Math.sin(angle) * step,
             mesh.position.y,
             mesh.position.z + Math.cos(angle) * step
@@ -267,29 +284,47 @@ export class StoryCompanionManager {
             mesh.position.x = desiredPos.x;
             mesh.position.z = desiredPos.z;
           }
-          mesh.rotation.y = angle;
+          // Face travel direction (-Z nose -> angle + PI)
+          const targetYaw = angle + Math.PI;
+          const yawDiff = Math.atan2(Math.sin(targetYaw - mesh.rotation.y), Math.cos(targetYaw - mesh.rotation.y));
+          mesh.rotation.y += yawDiff * Math.min(1, delta * 10);
 
-          // Leg & arm walk swing
-          const cycle = Math.sin(this.walkTime * 12 * (moveSpeed / 4));
-          if (lLeg && rLeg) {
-            lLeg.rotation.x = cycle * 0.6;
-            rLeg.rotation.x = -cycle * 0.6;
-          }
-          if (lArm && rArm) {
-            lArm.rotation.x = -cycle * 0.5;
-            rArm.rotation.x = cycle * 0.5;
-          }
+          stridePhase += delta * (moveSpeed / 4.2) * 6.8;
+          this.stridePhases.set(id, stridePhase);
+          updateHumanGaitPose(
+            bones,
+            {
+              speed: moveSpeed,
+              walkSpeed: 4.5,
+              runSpeed: 6.5,
+              stridePhase,
+              idlePhase,
+            },
+            delta
+          );
         } else {
-          // Idle posture
-          if (lLeg && rLeg) {
-            lLeg.rotation.x = THREE.MathUtils.damp(lLeg.rotation.x, 0, 10, delta);
-            rLeg.rotation.x = THREE.MathUtils.damp(rLeg.rotation.x, 0, 10, delta);
-          }
-          if (lArm && rArm) {
-            lArm.rotation.x = THREE.MathUtils.damp(lArm.rotation.x, 0, 10, delta);
-            rArm.rotation.x = THREE.MathUtils.damp(rArm.rotation.x, 0, 10, delta);
-          }
+          updateHumanGaitPose(
+            bones,
+            {
+              speed: 0,
+              walkSpeed: 4.5,
+              stridePhase,
+              idlePhase,
+            },
+            delta
+          );
         }
+      } else if (!gestureActive) {
+        updateHumanGaitPose(
+          bones,
+          {
+            speed: 0,
+            walkSpeed: 4.5,
+            stridePhase,
+            idlePhase,
+          },
+          delta
+        );
       }
 
       mesh.position.y =

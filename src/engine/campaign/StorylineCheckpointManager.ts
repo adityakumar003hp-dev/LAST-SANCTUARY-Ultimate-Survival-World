@@ -126,7 +126,8 @@ export class StorylineCheckpointManager {
 
   constructor(private readonly engine: any) {
     if (!this.engine || this.engine.gameMode === 'story') {
-      this.initDefaultMission(1);
+      const deferOpeningCinematic = Boolean(this.engine?.prologueManager?.cinematicCam?.isCinematicActive);
+      this.initDefaultMission(1, { suppressCinematic: deferOpeningCinematic });
     }
   }
 
@@ -172,7 +173,7 @@ export class StorylineCheckpointManager {
   }
 
   /** Initializes the mission state from the canonical 200-mission catalog. */
-  public initDefaultMission(missionNumber: number) {
+  public initDefaultMission(missionNumber: number, options?: { suppressCinematic?: boolean }) {
     const def = this.getMissionDefinition(missionNumber) || LAST_SANCTUARY_CAMPAIGN[0];
     this.currentMissionNumber = def.mission;
     this.campaignDay = def.day;
@@ -197,7 +198,7 @@ export class StorylineCheckpointManager {
     }));
 
     this.activeObjective = this.objectives[0]?.description || 'Explore the world';
-    if (def.cinematic) {
+    if (def.cinematic && !options?.suppressCinematic) {
       const overrideBanner = selectedEnding
         ? {
             title: selectedEnding.title,
@@ -222,6 +223,35 @@ export class StorylineCheckpointManager {
     }
     this.syncWorldStateWithMission();
     this.syncWithEngineQuest();
+  }
+
+  /** Initiates Mission 1 right as the opening flythrough arrives in the player's Aurelion bedroom. */
+  public initiateMissionOneAfterOpening() {
+    if (this.currentMissionNumber !== 1) return;
+    this.missionStartedAt = Date.now();
+    this.syncWorldStateWithMission();
+    this.syncWithEngineQuest();
+
+    this.engine.objectiveNavigator?.setObjective?.({
+      id: 'ls_nav_m1',
+      title: `D1 · M1: ${this.missionTitle}`,
+      instruction: this.activeObjective,
+      destinationName: 'AURELION RESIDENCE F1',
+      position: [-26, 0.4, 36.8],
+      arrivalRadius: 3.5,
+    });
+
+    this.engine.callbacks?.onPrologueTitle?.({
+      title: `MISSION 1: ${this.missionTitle.toUpperCase()}`,
+      subtitle: this.activeObjective,
+      day: 'DAY 1 • THE LAST NORMAL DAY',
+    });
+    setTimeout(() => {
+      if (!this.engine?.prologueManager?.cinematicCam?.isCinematicActive) {
+        this.engine?.callbacks?.onPrologueTitle?.(null);
+      }
+    }, 3400);
+    this.engine.triggerAutoSave?.();
   }
 
   /** Exact Storyline Restoration from a save slot (supports 70, 96, and 200-mission saves). */
@@ -486,7 +516,13 @@ export class StorylineCheckpointManager {
 
   /** Complete arrival objective when reaching this mission's authored location. */
   public updateLocationProgress(playerPosition: THREE.Vector3) {
-    if (this.isFreeExplorationUnlocked || this.currentMissionNumber === 198 || Date.now() - this.missionStartedAt < 1800) {
+    if (
+      this.isFreeExplorationUnlocked ||
+      this.currentMissionNumber === 198 ||
+      this.engine.prologueManager?.cinematicCam?.isCinematicActive ||
+      this.engine.player?.isSleeping ||
+      Date.now() - this.missionStartedAt < 1800
+    ) {
       return;
     }
     const target = SAFE_CHECKPOINT_COORDINATES[this.location];

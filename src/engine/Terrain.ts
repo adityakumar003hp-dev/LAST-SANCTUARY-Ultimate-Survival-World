@@ -93,10 +93,14 @@ export class WorldTerrain {
         roughness: 0.88,
         metalness: 0.04,
         flatShading: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       })
     );
 
     this.mesh = new THREE.Mesh(geometry, material);
+    this.mesh.position.y = 0.015;
     this.mesh.receiveShadow = true;
     this.scene.add(this.mesh);
 
@@ -104,12 +108,15 @@ export class WorldTerrain {
     const waterGeo = new THREE.PlaneGeometry(36, size, 12, 48);
     waterGeo.rotateX(-Math.PI / 2);
     const waterMat = createRealisticWaterMaterial(0x164a66, false, !isConstrained);
+    waterMat.polygonOffset = true;
+    waterMat.polygonOffsetFactor = -2;
+    waterMat.polygonOffsetUnits = -2;
     if (waterMat.normalMap) {
       waterMat.normalMap.repeat.set(4, 18);
     }
 
     this.waterMesh = new THREE.Mesh(waterGeo, waterMat);
-    this.waterMesh.position.set(50, -0.6, 0);
+    this.waterMesh.position.set(50, -0.53, 0);
     this.waterMesh.receiveShadow = !isConstrained;
     this.scene.add(this.waterMesh);
 
@@ -181,13 +188,19 @@ export class WorldTerrain {
       instanced.setColorAt(placed, tint);
       placed++;
     }
-    instanced.count = placed;
-    instanced.instanceMatrix.needsUpdate = true;
-    if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true;
-    instanced.computeBoundingSphere();
-    instanced.receiveShadow = !this.isConstrained;
-    this.grassMeadow = instanced;
-    this.scene.add(instanced);
+    if (placed > 0) {
+      instanced.count = placed;
+      instanced.instanceMatrix.needsUpdate = true;
+      if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true;
+      instanced.computeBoundingSphere();
+      instanced.receiveShadow = !this.isConstrained;
+      this.grassMeadow = instanced;
+      this.scene.add(instanced);
+    } else {
+      instanced.dispose();
+      bladeGeo.dispose();
+      bladeMat.dispose();
+    }
   }
 
   private generateHarvestables() {

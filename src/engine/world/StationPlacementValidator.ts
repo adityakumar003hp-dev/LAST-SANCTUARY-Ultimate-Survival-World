@@ -33,6 +33,7 @@ export interface PlacementAuditReport {
  */
 export class StationPlacementValidator {
   private objects: StationObjectRecord[] = [];
+  private solidBoxesCache: THREE.Box3[] | null = null;
   private static instance: StationPlacementValidator | null = null;
 
   public static getInstance(): StationPlacementValidator {
@@ -43,6 +44,7 @@ export class StationPlacementValidator {
   }
 
   public clear(stationIndex?: number): void {
+    this.solidBoxesCache = null;
     if (stationIndex === undefined) {
       this.objects = [];
     } else {
@@ -82,10 +84,13 @@ export class StationPlacementValidator {
     };
 
     this.objects.push(record);
+    if (isSolid) {
+      this.solidBoxesCache = null;
+    }
     return record;
   }
 
-  public runAudit(floorHeights: Record<number, number>, stationIndex: number = 0): PlacementAuditReport {
+  public runAudit(floorHeights: Record<number, number>, stationIndex: number = 0, logReport: boolean = false): PlacementAuditReport {
     let floatingCount = 0;
     let subterraneanCount = 0;
     let intersectionCount = 0;
@@ -136,17 +141,19 @@ export class StationPlacementValidator {
 
     const isValid = floatingCount === 0 && subterraneanCount === 0 && intersectionCount === 0;
 
-    console.group(`%c[Station ${stationIndex} Object Placement Audit Report]`, 'color: #38bdf8; font-weight: bold; font-size: 13px;');
-    console.log(`Total Objects Audited: ${stationObjs.length}`);
-    console.log(`Floating Objects: ${floatingCount}`);
-    console.log(`Subterranean Objects: ${subterraneanCount}`);
-    console.log(`Solid Intersections: ${intersectionCount}`);
-    if (isValid) {
-      console.log('%c✓ 100% Geometry Placement Verification Passed. Zero overlaps, exact floor seating.', 'color: #22c55e; font-weight: bold;');
-    } else {
-      console.warn(`Detected ${issues.length} placement discrepancies:`, issues.slice(0, 10));
+    if (logReport) {
+      console.group(`%c[Station ${stationIndex} Object Placement Audit Report]`, 'color: #38bdf8; font-weight: bold; font-size: 13px;');
+      console.log(`Total Objects Audited: ${stationObjs.length}`);
+      console.log(`Floating Objects: ${floatingCount}`);
+      console.log(`Subterranean Objects: ${subterraneanCount}`);
+      console.log(`Solid Intersections: ${intersectionCount}`);
+      if (isValid) {
+        console.log('%c✓ 100% Geometry Placement Verification Passed. Zero overlaps, exact floor seating.', 'color: #22c55e; font-weight: bold;');
+      } else {
+        console.warn(`Detected ${issues.length} placement discrepancies:`, issues.slice(0, 10));
+      }
+      console.groupEnd();
     }
-    console.groupEnd();
 
     return {
       stationIndex,
@@ -165,7 +172,14 @@ export class StationPlacementValidator {
   }
 
   public getSolidCollisionBoxes(): THREE.Box3[] {
-    return this.objects.filter((o) => o.isSolid).map((o) => o.box);
+    if (!this.solidBoxesCache) {
+      const cache: THREE.Box3[] = [];
+      for (let i = 0; i < this.objects.length; i++) {
+        if (this.objects[i].isSolid) cache.push(this.objects[i].box);
+      }
+      this.solidBoxesCache = cache;
+    }
+    return this.solidBoxesCache;
   }
 }
 

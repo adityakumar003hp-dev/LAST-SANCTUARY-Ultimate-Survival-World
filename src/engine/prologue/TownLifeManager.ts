@@ -5,6 +5,7 @@ import { soundEngine } from '../../utils/audio';
 import { UnifiedPhysicsManager } from '../physics/UnifiedPhysicsManager';
 import { ApartmentBuilding } from './ApartmentBuilding';
 import { buildRealisticHumanoid, HumanoidBuildOptions } from '../rendering/RealisticHumanoidBuilder';
+import { extractHumanRigBones, updateHumanGaitPose } from '../rendering/HumanGaitAnimator';
 import {
   getAsphaltPBR,
   getConcretePBR,
@@ -1103,37 +1104,71 @@ export class TownLifeManager {
       this.fountainWaterMat.normalMap.offset.y = (this.fountainWaterMat.normalMap.offset.y + delta * 0.05) % 1;
     }
 
-    // 4. Dynamic town panic or calm breathing reactions (skip invisible citizens)
+    // 4. Dynamic town panic or calm human idle breathing & weight shifts (skip invisible citizens)
     this.citizens.forEach((c, idx) => {
       const mesh = this.citizenMeshes.get(c.id);
       if (!mesh || !mesh.visible) return;
-      const cRig = mesh.userData.__cRig;
-      const lArm = cRig?.lArm ?? mesh.getObjectByName('lArm');
-      const rArm = cRig?.rArm ?? mesh.getObjectByName('rArm');
-      const head = cRig?.head ?? mesh.getObjectByName('head');
+      const bones = extractHumanRigBones(mesh, '+Z');
+      const lArm = bones.leftArm;
+      const rArm = bones.rightArm;
+      const head = bones.head;
+      const ph = this.walkTime * 1.8 + idx * 1.3;
+
       if (c.infectionStage === 'stunned') {
-        // Visibly stunned/cowering animation while the day/night conversion timer runs.
         const shiver = Math.sin(this.walkTime * 22 + idx) * 0.08;
+        updateHumanGaitPose(
+          bones,
+          {
+            speed: 0,
+            stridePhase: 0,
+            idlePhase: ph,
+            lockArms: true,
+            lockHead: true,
+          },
+          delta
+        );
+        mesh.rotation.x = THREE.MathUtils.damp(mesh.rotation.x, 0, 6, delta);
+        mesh.rotation.z = THREE.MathUtils.damp(mesh.rotation.z, shiver * 0.7, 8, delta);
+        if (bones.spine) bones.spine.rotation.x = THREE.MathUtils.damp(bones.spine.rotation.x, 0.24, 3.5, delta);
         if (lArm && rArm) {
           lArm.rotation.x = THREE.MathUtils.damp(lArm.rotation.x, -0.55 + shiver, 6, delta);
           rArm.rotation.x = THREE.MathUtils.damp(rArm.rotation.x, -0.55 - shiver, 6, delta);
         }
-        mesh.rotation.x = THREE.MathUtils.damp(mesh.rotation.x, 0.24, 3.5, delta);
-        mesh.rotation.z = THREE.MathUtils.damp(mesh.rotation.z, shiver * 1.1, 8, delta);
         if (head) {
           head.rotation.x = THREE.MathUtils.damp(head.rotation.x, 0.34, 3.5, delta);
           head.rotation.y = shiver * 1.5;
         }
       } else if (isPanic) {
+        updateHumanGaitPose(
+          bones,
+          {
+            speed: 0,
+            stridePhase: 0,
+            idlePhase: ph,
+            lockArms: true,
+          },
+          delta
+        );
         if (lArm && rArm) {
           lArm.rotation.x = THREE.MathUtils.damp(lArm.rotation.x, -2.2, 8, delta);
           rArm.rotation.x = THREE.MathUtils.damp(rArm.rotation.x, -2.2, 8, delta);
         }
       } else {
-        const ph = this.walkTime * 1.8 + idx * 1.3;
-        if (lArm) lArm.rotation.x = THREE.MathUtils.damp(lArm.rotation.x, Math.sin(ph) * 0.06, 5, delta);
-        if (rArm) rArm.rotation.x = THREE.MathUtils.damp(rArm.rotation.x, -Math.sin(ph) * 0.06, 5, delta);
-        if (head) head.rotation.y = Math.sin(ph * 0.45) * 0.14;
+        mesh.rotation.x = THREE.MathUtils.damp(mesh.rotation.x, 0, 8, delta);
+        mesh.rotation.z = THREE.MathUtils.damp(mesh.rotation.z, 0, 8, delta);
+        updateHumanGaitPose(
+          bones,
+          {
+            speed: 0,
+            stridePhase: 0,
+            idlePhase: ph,
+            lockHead: true,
+          },
+          delta
+        );
+        if (head) {
+          head.rotation.y = THREE.MathUtils.damp(head.rotation.y, Math.sin(ph * 0.45) * 0.16, 6, delta);
+        }
       }
     });
   }
@@ -1235,13 +1270,13 @@ export class TownLifeManager {
       const dx = TownLifeManager._worldPos.x - camPos.x;
       const dz = TownLifeManager._worldPos.z - camPos.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq < (22 + item.radius) ** 2) {
+      if (distSq < (26 + item.radius) ** 2) {
         item.obj.visible = true;
-      } else if (distSq > 260 * 260) {
+      } else if (distSq > 360 * 360) {
         item.obj.visible = false;
       } else {
-        TownLifeManager._cullSphere.center.set(TownLifeManager._worldPos.x, TownLifeManager._worldPos.y + 3.0, TownLifeManager._worldPos.z);
-        TownLifeManager._cullSphere.radius = item.radius;
+        TownLifeManager._cullSphere.center.set(TownLifeManager._worldPos.x, TownLifeManager._worldPos.y + 4.0, TownLifeManager._worldPos.z);
+        TownLifeManager._cullSphere.radius = item.radius + 4.5;
         item.obj.visible = frustum.intersectsSphere(TownLifeManager._cullSphere);
       }
     }

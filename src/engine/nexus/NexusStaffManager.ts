@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { NEXUS_FLOORS, type NexusFloorNumber } from './NexusConfig';
 import { buildRealisticHumanoid, type RealisticHumanoidRig } from '../rendering/RealisticHumanoidBuilder';
+import { extractHumanRigBones, type HumanRigBones, updateHumanGaitPose } from '../rendering/HumanGaitAnimator';
 import type { NexusLiveContext, NexusLiveNpcMarker, NexusSystems } from './NexusSystems';
 
 export interface NexusStaffSpec {
@@ -196,7 +197,9 @@ const NEXUS_STAFF_ROSTER: NexusStaffSpec[] = [
 interface StaffRuntime {
   spec: NexusStaffSpec;
   rig: RealisticHumanoidRig;
-  phase: number;
+  bones: HumanRigBones;
+  stridePhase: number;
+  idlePhase: number;
   goingToB: boolean;
   waitTimer: number;
   currentX: number;
@@ -236,7 +239,9 @@ export class NexusStaffManager {
       this.roster.push({
         spec,
         rig,
-        phase: idx * 1.15,
+        bones: extractHumanRigBones(rig.group, '+Z'),
+        stridePhase: idx * 1.15,
+        idlePhase: idx * 0.9,
         goingToB: true,
         waitTimer: 2.5 + (idx % 3) * 1.2,
         currentX: spec.waypointA[0],
@@ -251,16 +256,28 @@ export class NexusStaffManager {
       const floorGroup = member.rig.group.parent;
       if (floorGroup && !floorGroup.visible) continue;
 
-      member.phase += dt * 3.4;
+      member.idlePhase += dt * 2.0;
 
       if (member.waitTimer > 0) {
         member.waitTimer -= dt;
-        // Workstation console operation animation (subtle typing / scanning)
-        const typeSwing = Math.sin(member.phase * 2.2) * 0.14;
-        member.rig.leftArm.rotation.x = -0.58 + typeSwing;
-        member.rig.rightArm.rotation.x = -0.58 - typeSwing;
-        member.rig.leftLeg.rotation.x = THREE.MathUtils.damp(member.rig.leftLeg.rotation.x, 0, 8, dt);
-        member.rig.rightLeg.rotation.x = THREE.MathUtils.damp(member.rig.rightLeg.rotation.x, 0, 8, dt);
+        updateHumanGaitPose(
+          member.bones,
+          {
+            speed: 0,
+            walkSpeed: 2.5,
+            stridePhase: member.stridePhase,
+            idlePhase: member.idlePhase,
+            lockArms: true,
+            lockHead: true,
+          },
+          dt
+        );
+        // Workstation console typing (+Z facing -> negative X reaches forward)
+        const typeSwing = Math.sin(member.idlePhase * 3.8) * 0.12;
+        member.rig.leftArm.rotation.x = THREE.MathUtils.damp(member.rig.leftArm.rotation.x, -0.44 + typeSwing * 0.5, 8, dt);
+        member.rig.rightArm.rotation.x = THREE.MathUtils.damp(member.rig.rightArm.rotation.x, -0.44 - typeSwing * 0.5, 8, dt);
+        member.rig.leftForearm.rotation.x = THREE.MathUtils.damp(member.rig.leftForearm.rotation.x, -0.78 + typeSwing, 8, dt);
+        member.rig.rightForearm.rotation.x = THREE.MathUtils.damp(member.rig.rightForearm.rotation.x, -0.78 - typeSwing, 8, dt);
 
         // Turn head subtly toward player when close on same floor
         const fy = NEXUS_FLOORS[member.spec.floor].floorY;
@@ -280,7 +297,7 @@ export class NexusStaffManager {
             dt
           );
         } else {
-          member.rig.headMesh.rotation.y = Math.sin(member.phase * 0.35) * 0.24;
+          member.rig.headMesh.rotation.y = Math.sin(member.idlePhase * 0.6) * 0.20;
         }
         continue;
       }
@@ -294,8 +311,18 @@ export class NexusStaffManager {
         member.goingToB = !member.goingToB;
         member.waitTimer = 4.2 + (member.spec.floor % 3) * 1.4;
         member.rig.group.rotation.y = member.spec.facingYaw;
+        updateHumanGaitPose(
+          member.bones,
+          {
+            speed: 0,
+            walkSpeed: 2.5,
+            stridePhase: member.stridePhase,
+            idlePhase: member.idlePhase,
+          },
+          dt
+        );
       } else {
-        const speed = 1.15;
+        const speed = 1.25;
         const step = Math.min(dist, speed * dt);
         member.currentX += (dx / dist) * step;
         member.currentZ += (dz / dist) * step;
@@ -303,11 +330,17 @@ export class NexusStaffManager {
         member.rig.group.position.z = member.currentZ;
         member.rig.group.rotation.y = Math.atan2(dx, dz);
 
-        const walkSwing = Math.sin(member.phase * 1.65) * 0.42;
-        member.rig.leftLeg.rotation.x = walkSwing;
-        member.rig.rightLeg.rotation.x = -walkSwing;
-        member.rig.leftArm.rotation.x = -walkSwing * 0.55;
-        member.rig.rightArm.rotation.x = walkSwing * 0.55;
+        member.stridePhase += dt * 4.6;
+        updateHumanGaitPose(
+          member.bones,
+          {
+            speed,
+            walkSpeed: 2.8,
+            stridePhase: member.stridePhase,
+            idlePhase: member.idlePhase,
+          },
+          dt
+        );
       }
     }
   }

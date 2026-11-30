@@ -141,6 +141,7 @@ function mergeBucket(geos: THREE.BufferGeometry[], mat: THREE.Material, castShad
   const merged = mergeGeometries(geos, false);
   for (let i = 0; i < geos.length; i++) geos[i].dispose();
   if (!merged) return null;
+  merged.computeBoundingBox();
   merged.computeBoundingSphere();
   const mesh = new THREE.Mesh(merged, mat);
   mesh.castShadow = castShadow;

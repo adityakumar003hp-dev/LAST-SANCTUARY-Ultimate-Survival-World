@@ -105,6 +105,8 @@ export class PrologueManager {
     }
   }
 
+  private openingFlythroughCompleted: boolean = false;
+
   // ==========================================
   // STORY INITIALIZATION (DAY 1 - EVENT 01)
   // ==========================================
@@ -113,31 +115,31 @@ export class PrologueManager {
     this.day = 1;
     this.chapter = 1;
     this.isCompleted = false;
+    this.openingFlythroughCompleted = false;
     this.completedEventIds = [];
     this.currentEventId = 'D1_E01_NEW_MORNING';
     this.phase = 'D1_E01_NEW_MORNING';
+    this.dialogueStep = 0;
+    this.phaseTimer = 0;
 
     this.engine.gameTimeMinutes = 420; // 07:00 AM sunny morning
     this.engine.dayCount = 1;
 
-    // Optimize chunk radius during urban events
-    this.engine.chunkManager.setStreamingRadius(1);
+    // Keep a 2-chunk radius during the opening sequence so City, Railway Station, and Compound stay loaded
+    this.engine.chunkManager.setStreamingRadius(2);
 
-    // The game begins with the player sleeping in bed in Floor 1 bedroom (-31.5, 0.65, 41.8)
-    const bedMattressPos = new THREE.Vector3(-31.5, 0.65, 41.8);
-    const wakeUpStandPos = new THREE.Vector3(-29.8, 0.245, 41.8);
+    // The game begins with the player sleeping in bed in Floor 1 bedroom (-31.5, 0.88, 41.8)
+    const bedMattressPos = new THREE.Vector3(-31.5, 0.88, 41.8);
+    const wakeUpStandPos = new THREE.Vector3(-31.5, 0.245, 39.8);
     this.engine.player.position.copy(bedMattressPos);
     this.engine.player.avatarGroup.position.copy(bedMattressPos);
     this.engine.player.velocity?.set(0, 0, 0);
-    this.engine.player.yaw = Math.PI / 2;
+    this.engine.player.yaw = Math.PI;
     this.engine.player.isGrounded = true;
 
-    // Player begins the game sleeping peacefully in bed
-    this.engine.player.startSleeping(7.0, wakeUpStandPos);
-
-    // Initial camera focuses on the player sleeping in bed inside Floor 1 bedroom
-    this.engine.camera.position.set(-29.8, 2.15, 44.0);
-    this.engine.camera.lookAt(-31.5, 0.7, 41.8);
+    // Player begins the game sleeping peacefully in bed while camera flies from City -> Station -> Compound -> Bedroom
+    this.engine.player.startSleeping(6.2, wakeUpStandPos);
+    this.engine.player.avatarGroup.visible = true;
 
     // Friends start waiting at café table
     this.companionMgr.teleportTo('marcus', [-10, 0, 16], Math.PI / 4);
@@ -146,30 +148,58 @@ export class PrologueManager {
     this.companionMgr.teleportTo('rohan', [-7.2, 0, 19.4], Math.PI / 2);
     this.companionMgr.setAllFollowing(false);
 
-    // Initial cinematic sweep and banner
-    this.cinematicCam.playTrack('town_establishing', 5.5);
+    // Fast continuous 4-act cinematic sequence (6.0s) ending inside the Aurelion F1 bedroom to initiate Mission 1
+    this.cinematicCam.playOpeningCityToBedroomSequence(6.0, () => this.onOpeningFlythroughComplete());
     this.callbacks.onTitleBanner({
-      title: 'THE BEGINNING OF THE END',
+      title: 'OAKRIDGE VALLEY',
       subtitle: 'DAY 1: THE LAST NORMAL DAY',
-      day: 'DAY 1 — 07:00 AM',
+      day: 'DAY 1 — 07:00 AM • CINEMATIC',
     });
     this.setSubtitle({
       speaker: 'Narrator',
-      text: 'Oakridge Valley. Day 1, 07:00 AM. A quiet summer morning in the city.',
-      duration: 5.0,
+      text: '07:00 AM. Oakridge wakes peacefully—traffic moves down Main Avenue under clear morning light.',
+      duration: 1.5,
     });
     this.callbacks.onPhaseChange(this.phase);
-    this.callbacks.onObjectiveUpdate('Mission: WAKE UP — Get ready for the day and check your phone [E]');
+    this.callbacks.onObjectiveUpdate('Mission 1: A Quiet Oakridge Morning — Standby for Awakening');
 
-    // Objective beacon on bedroom table / phone
+    // Objective beacon on bedroom table / console
     this.engine.objectiveNavigator.setObjective({
       id: 'story_d1_e01_wake',
-      title: 'A NEW MORNING',
-      instruction: 'Get out of bed and check your phone on the coffee table.',
-      destinationName: 'Living Room Table',
+      title: 'A QUIET OAKRIDGE MORNING',
+      instruction: 'Check your phone and apartment console on Floor 1.',
+      destinationName: 'Living Room Console',
       position: [-26, 0.4, 36.8],
       arrivalRadius: 2.5,
     });
+  }
+
+  public onOpeningFlythroughComplete() {
+    if (this.openingFlythroughCompleted || this.isCompleted) return;
+    this.openingFlythroughCompleted = true;
+
+    const p = this.engine.player;
+    if (p) {
+      p.wakeUp();
+      p.position.set(-31.5, 0.245, 39.8);
+      p.avatarGroup.position.set(-31.5, 0.245, 39.8);
+      p.avatarGroup.rotation.set(0, Math.PI, 0);
+      p.yaw = Math.PI;
+      p.setView(p.cameraView);
+    }
+
+    if (this.currentEventId === 'D1_E01_NEW_MORNING') {
+      this.startEvent('D1_E02_HOME_SWEET_HOME');
+    }
+
+    this.callbacks.onTitleBanner(null);
+    this.setSubtitle({
+      speaker: 'Player',
+      text: '7:00 AM. Sunlight feels warm. Let’s check my phone and the apartment console before meeting the crew.',
+      duration: 4.5,
+    });
+
+    this.engine.storylineManager?.initiateMissionOneAfterOpening?.();
   }
 
   // ==========================================
@@ -242,21 +272,46 @@ export class PrologueManager {
     // THE 20 CANONICAL STORYLINE EVENTS DISPATCHER
     // ------------------------------------------
     switch (this.currentEventId) {
-      // EVENT 01: A NEW MORNING
+      // EVENT 01: A NEW MORNING (City -> Railway Station -> Compound -> Aurelion Bedroom)
       case 'D1_E01_NEW_MORNING': {
-        if (this.phaseTimer > 5.5 && this.dialogueStep === 0) {
+        if (this.dialogueStep === 0 && this.phaseTimer >= 1.5) {
           this.dialogueStep = 1;
-          this.cinematicCam.playTrack('apartment_approach', 3.5);
-        } else if (this.phaseTimer > 9.0 && this.dialogueStep === 1) {
-          this.dialogueStep = 2;
-          this.cinematicCam.endCinematic();
-          this.callbacks.onTitleBanner(null);
-          this.setSubtitle({
-            speaker: 'Player',
-            text: '7:00 AM. Sunlight feels warm. Let’s get ready and explore the place before meeting up.',
-            duration: 4.5,
+          this.callbacks.onTitleBanner({
+            title: 'SANCTUARY CENTRAL STATION',
+            subtitle: 'EXPRESS LINES RUNNING ON SCHEDULE',
+            day: 'DAY 1 — CENTRAL TERMINAL • CINEMATIC',
           });
-          this.startEvent('D1_E02_HOME_SWEET_HOME');
+          this.setSubtitle({
+            speaker: 'Narrator',
+            text: 'Along the northern rail corridor, express trains glide on schedule through Central Terminal.',
+            duration: 1.5,
+          });
+        } else if (this.dialogueStep === 1 && this.phaseTimer >= 3.0) {
+          this.dialogueStep = 2;
+          this.callbacks.onTitleBanner({
+            title: 'THE AURELION COMPOUND',
+            subtitle: 'NEXUS COMMAND · GARAGE · PROTECTED GROUNDS',
+            day: 'DAY 1 — WEST ESTATES • CINEMATIC',
+          });
+          this.setSubtitle({
+            speaker: 'Narrator',
+            text: 'Beyond the western gates rises The Aurelion—your sanctuary compound before history breaks.',
+            duration: 1.5,
+          });
+        } else if (this.dialogueStep === 2 && this.phaseTimer >= 4.5) {
+          this.dialogueStep = 3;
+          this.callbacks.onTitleBanner({
+            title: 'FLOOR 1 RESIDENCE',
+            subtitle: 'BEDROOM SUITE — MISSION 1 INITIATION',
+            day: 'DAY 1 — THE AURELION • CINEMATIC',
+          });
+          this.setSubtitle({
+            speaker: 'Narrator',
+            text: 'Inside the first-floor suite, a quiet morning awaits before you meet Marcus and the crew.',
+            duration: 1.5,
+          });
+        } else if (this.phaseTimer >= 6.15 && !this.openingFlythroughCompleted) {
+          this.cinematicCam.endCinematic();
         }
         break;
       }
@@ -1212,6 +1267,16 @@ export class PrologueManager {
   }
 
   public skipPrologue() {
+    this.openingFlythroughCompleted = true;
+    const p = this.engine.player;
+    if (p && p.isSleeping) {
+      p.isSleeping = false;
+      p.position.set(-31.5, 0.245, 39.8);
+      p.avatarGroup.position.set(-31.5, 0.245, 39.8);
+      p.avatarGroup.rotation.set(0, Math.PI, 0);
+      p.yaw = Math.PI;
+      p.setView(p.cameraView);
+    }
     this.completeCampaign();
   }
 

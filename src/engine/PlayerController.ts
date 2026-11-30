@@ -6,6 +6,7 @@ import { soundEngine } from '../utils/audio';
 import { STRUCTURES } from '../data/structures';
 import { UnifiedPhysicsManager } from './physics/UnifiedPhysicsManager';
 import { buildRealisticHumanoid } from './rendering/RealisticHumanoidBuilder';
+import { extractHumanRigBones, HumanRigBones, updateHumanGaitPose } from './rendering/HumanGaitAnimator';
 import { getWoodPBR, getMetalPBR, getFabricPBR, getSkinPBR } from '../utils/proceduralTextures';
 import type { InteriorStreamingManager } from './world/InteriorStreamingManager';
 import type { MediaTowerBuilder } from './media/MediaTowerBuilder';
@@ -31,6 +32,18 @@ import {
 export class PlayerController {
   private static readonly _tmpDesiredPos = new THREE.Vector3();
 
+  private static normalizeAngle(a: number): number {
+    let r = a;
+    while (r > Math.PI) r -= Math.PI * 2;
+    while (r < -Math.PI) r += Math.PI * 2;
+    return r;
+  }
+
+  private static dampAngle(current: number, target: number, lambda: number, dt: number): number {
+    const diff = PlayerController.normalizeAngle(target - current);
+    return PlayerController.normalizeAngle(THREE.MathUtils.damp(current, current + diff, lambda, dt));
+  }
+
   public camera: THREE.PerspectiveCamera;
   public scene: THREE.Scene;
   public position: THREE.Vector3 = new THREE.Vector3(0, 0, 0);
@@ -48,6 +61,20 @@ export class PlayerController {
   public eyeHeight: number = 1.7;
   public shakeIntensity: number = 0;
   public enableCameraShake: boolean = true;
+  public isAiming: boolean = false;
+
+  // Smoothed camera & locomotion state (zero per-frame allocations)
+  private smoothVelX: number = 0;
+  private smoothVelZ: number = 0;
+  private camYaw: number = 0;
+  private camPitch: number = 0;
+  private camAnglesSynced: boolean = false;
+  private avatarYaw: number = 0;
+  private avatarYawSynced: boolean = false;
+  private avatarTurnBank: number = 0;
+  private currentShoulderOffset: number = 0.46;
+  private readonly _camLookTarget = new THREE.Vector3();
+  private camLookSynced: boolean = false;
 
   // Movement parameters
   public walkSpeed: number = 4.5;
@@ -103,6 +130,7 @@ export class PlayerController {
   private boneRightForearm?: THREE.Object3D;
   private boneTorso?: THREE.Object3D;
   private boneHead?: THREE.Object3D;
+  private gaitBones: HumanRigBones;
   private fpRightArmObj?: THREE.Object3D;
   private fpLeftArmObj?: THREE.Object3D;
 
@@ -114,31 +142,32 @@ export class PlayerController {
     // Build procedural survivor avatar
     this.avatarGroup = this.createPlayerAvatar();
     this.scene.add(this.avatarGroup);
-    this.boneLeftLeg = this.avatarGroup.getObjectByName('leftLeg');
-    this.boneRightLeg = this.avatarGroup.getObjectByName('rightLeg');
-    this.boneLeftShin = this.avatarGroup.getObjectByName('leftShin');
-    this.boneRightShin = this.avatarGroup.getObjectByName('rightShin');
-    this.boneLeftArm = this.avatarGroup.getObjectByName('leftArm');
-    this.boneRightArm = this.avatarGroup.getObjectByName('rightArm');
-    this.boneLeftForearm = this.avatarGroup.getObjectByName('leftForearm');
-    this.boneRightForearm = this.avatarGroup.getObjectByName('rightForearm');
-    this.boneTorso = this.avatarGroup.getObjectByName('torso');
-    this.boneHead = this.avatarGroup.getObjectByName('head');
+    this.gaitBones = extractHumanRigBones(this.avatarGroup, '-Z');
+    this.boneLeftLeg = this.gaitBones.leftLeg ?? undefined;
+    this.boneRightLeg = this.gaitBones.rightLeg ?? undefined;
+    this.boneLeftShin = this.gaitBones.leftShin ?? undefined;
+    this.boneRightShin = this.gaitBones.rightShin ?? undefined;
+    this.boneLeftArm = this.gaitBones.leftArm ?? undefined;
+    this.boneRightArm = this.gaitBones.rightArm ?? undefined;
+    this.boneLeftForearm = this.gaitBones.leftForearm ?? undefined;
+    this.boneRightForearm = this.gaitBones.rightForearm ?? undefined;
+    this.boneTorso = this.gaitBones.torso ?? undefined;
+    this.boneHead = this.gaitBones.head ?? undefined;
 
     // Initial position flush with terrain
     const startY = getTerrainHeight(this.position.x, this.position.z, this.worldSeed);
     this.position.y = Math.max(0, startY);
     this.avatarGroup.position.copy(this.position);
 
-    // Held item group attached to right forearm so elbow flex tracks the weapon
+    // Held item group attached inside right palm so elbow flex & grip track the weapon naturally
     this.heldToolGroup = new THREE.Group();
     const rightForearm = this.boneRightForearm || this.boneRightArm;
     if (rightForearm) {
       rightForearm.add(this.heldToolGroup);
       if (rightForearm.name === 'rightForearm') {
-        this.heldToolGroup.position.set(0, -0.27, 0.14);
+        this.heldToolGroup.position.set(0, -0.29, -0.02);
       } else {
-        this.heldToolGroup.position.set(0, -0.4, 0.2);
+        this.heldToolGroup.position.set(0, -0.4, -0.04);
       }
     }
 
@@ -175,9 +204,16 @@ export class PlayerController {
         this.boneRightForearm,
         this.boneLeftShin,
         this.boneRightShin,
+        this.gaitBones.leftFoot,
+        this.gaitBones.rightFoot,
+        this.gaitBones.spine,
+        this.gaitBones.hips,
       ];
       for (let i = 0; i < limbs.length; i++) {
         limbs[i]?.rotation.set(0, 0, 0);
+      }
+      if (this.gaitBones.hips) {
+        this.gaitBones.hips.position.set(0, this.gaitBones.hipsRestY, 0);
       }
     }
   }
@@ -234,6 +270,22 @@ export class PlayerController {
     this.velocity.set(0, 0, 0);
     this.isSwimming = false;
     this.isSubmerged = false;
+    // Show sleeping survivor body even in first-person mode so cinematic bedroom shots show them resting in bed
+    this.avatarGroup.visible = true;
+    this.fpViewmodelGroup.visible = false;
+  }
+
+  /** Immediately wakes the survivor from bed rest and restores upright stance & active camera view. */
+  public wakeUp(): void {
+    this.isSleeping = false;
+    this.sleepTimer = 0;
+    if (this.sleepReturnPosition) {
+      this.position.copy(this.sleepReturnPosition);
+    }
+    this.sleepReturnPosition = null;
+    this.avatarGroup.rotation.z = 0;
+    this.avatarGroup.rotation.x = 0;
+    this.setView(this.cameraView);
   }
 
   public isRestingOnMedicalBed = false;
@@ -258,6 +310,15 @@ export class PlayerController {
 
   public adjustCameraDistance(deltaZoom: number) {
     this.thirdPersonDistance = Math.max(1.8, Math.min(8.0, this.thirdPersonDistance + deltaZoom));
+  }
+
+  public snapCameraToCurrentAngles() {
+    this.camYaw = this.yaw;
+    this.camPitch = this.pitch;
+    this.camAnglesSynced = true;
+    this.avatarYaw = this.yaw;
+    this.avatarYawSynced = true;
+    this.camLookSynced = false;
   }
 
   public triggerCameraShake(intensity: number = 0.3) {
@@ -456,6 +517,7 @@ export class PlayerController {
       sprint: boolean;
       crouch?: boolean;
       dive?: boolean;
+      aim?: boolean;
       analogX?: number;
       analogZ?: number;
       isAnalog?: boolean;
@@ -473,6 +535,7 @@ export class PlayerController {
         this.sleepReturnPosition = null;
         this.avatarGroup.rotation.z = 0;
         this.avatarGroup.rotation.x = 0;
+        this.setView(this.cameraView);
       }
     }
 
@@ -1040,17 +1103,31 @@ export class PlayerController {
     this.isSwimming = inWaterZone;
     this.isSubmerged = inWaterZone && (this.position.y + this.eyeHeight < waterSurfaceY);
 
+    // Smooth camera look angles (eliminates mouse step jitter & touch drag micro-stutter)
+    this.isAiming = Boolean(input.aim) && !this.isSleeping && !this.isHouseInteracting;
+    if (!this.camAnglesSynced || Math.abs(PlayerController.normalizeAngle(this.yaw - this.camYaw)) > 1.35) {
+      this.camYaw = this.yaw;
+      this.camPitch = this.pitch;
+      this.camAnglesSynced = true;
+    } else {
+      const lookLambda = this.isAiming || this.swingProgress < 1.0 ? 44 : 36;
+      this.camYaw = PlayerController.dampAngle(this.camYaw, this.yaw, lookLambda, delta);
+      this.camPitch = THREE.MathUtils.damp(this.camPitch, this.pitch, lookLambda, delta);
+    }
+
     // Crouch & Sprint check
     this.isCrouching = Boolean(input.crouch && !this.isSwimming && !this.isSleeping && !this.isHouseInteracting);
     const targetEyeHeight = this.isCrouching ? 1.15 : 1.7;
-    this.eyeHeight = THREE.MathUtils.damp(this.eyeHeight, targetEyeHeight, 12, delta);
+    this.eyeHeight = THREE.MathUtils.damp(this.eyeHeight, targetEyeHeight, 14, delta);
 
-    this.isSprinting = input.sprint && !this.isCrouching && isMoving && stamina > 5;
+    this.isSprinting = input.sprint && !this.isCrouching && !this.isAiming && isMoving && stamina > 5;
     const baseSpeed = this.isSwimming
       ? (this.isSprinting ? 5.2 : 3.4)
       : this.isCrouching
         ? this.walkSpeed * 0.58
-        : (this.isSprinting ? this.runSpeed : this.walkSpeed);
+        : this.isAiming
+          ? this.walkSpeed * 0.72
+          : (this.isSprinting ? this.runSpeed : this.walkSpeed);
     const currentSpeed = input.isAnalog ? baseSpeed * Math.min(1.0, inputLen) : baseSpeed;
 
     if (this.isSprinting) {
@@ -1061,19 +1138,40 @@ export class PlayerController {
       staminaDelta = +4 * delta;
     }
 
-    // World direction relative to camera yaw
+    // Weighted horizontal inertia & exponential velocity smoothing (GTA-style acceleration & coast-down)
+    let targetVelX = 0;
+    let targetVelZ = 0;
     if (isMoving) {
-      const normX = input.isAnalog ? (moveX / inputLen) : (moveX / Math.max(0.001, inputLen));
-      const normZ = input.isAnalog ? (moveZ / inputLen) : (moveZ / Math.max(0.001, inputLen));
+      const normX = moveX / Math.max(0.001, inputLen);
+      const normZ = moveZ / Math.max(0.001, inputLen);
+      const sin = Math.sin(this.camYaw);
+      const cos = Math.cos(this.camYaw);
+      targetVelX = (-sin * normZ + cos * normX) * currentSpeed;
+      targetVelZ = (-cos * normZ - sin * normX) * currentSpeed;
+    }
 
-      const sin = Math.sin(this.yaw);
-      const cos = Math.cos(this.yaw);
+    if (this.isSleeping || this.isHouseInteracting) {
+      this.smoothVelX = 0;
+      this.smoothVelZ = 0;
+    } else {
+      const velLambda = isMoving
+        ? (this.isSwimming ? 7.5 : !this.isGrounded ? 6.0 : this.isSprinting ? 11.5 : 15.0)
+        : (this.isSwimming ? 4.5 : !this.isGrounded ? 2.5 : 13.5);
+      this.smoothVelX = THREE.MathUtils.damp(this.smoothVelX, targetVelX, velLambda, delta);
+      this.smoothVelZ = THREE.MathUtils.damp(this.smoothVelZ, targetVelZ, velLambda, delta);
+      if (!isMoving && Math.hypot(this.smoothVelX, this.smoothVelZ) < 0.04) {
+        this.smoothVelX = 0;
+        this.smoothVelZ = 0;
+      }
+    }
 
-      const worldMoveX = (-sin * normZ + cos * normX) * currentSpeed;
-      const worldMoveZ = (-cos * normZ - sin * normX) * currentSpeed;
+    this.velocity.x = this.smoothVelX;
+    this.velocity.z = this.smoothVelZ;
+    const actualSpeed = Math.hypot(this.smoothVelX, this.smoothVelZ);
 
-      const newPosX = this.position.x + worldMoveX * delta;
-      const newPosZ = this.position.z + worldMoveZ * delta;
+    if (actualSpeed > 0.02) {
+      const newPosX = this.position.x + this.smoothVelX * delta;
+      const newPosZ = this.position.z + this.smoothVelZ * delta;
 
       // Collision helper with placed structures
       const checkBlocked = (checkX: number, checkZ: number): boolean => {
@@ -1125,9 +1223,9 @@ export class PlayerController {
         }
       }
 
-      if (!this.isSwimming) {
+      if (!this.isSwimming && actualSpeed > 0.45) {
         const surface = physMgr ? physMgr.getSurfaceProfileAt(this.position.x, this.position.z) : null;
-        this.footstepTimer += delta * (this.isSprinting ? 1.6 : this.isCrouching ? 0.65 : 1.0) * (surface?.dragFactor || 1.0);
+        this.footstepTimer += delta * Math.max(0.5, actualSpeed / 4.5) * (surface?.dragFactor || 1.0);
         if (this.footstepTimer > 0.42) {
           this.footstepTimer = 0;
           if (this.position.y < 0.25 && terrainY < 0.05) {
@@ -1143,9 +1241,9 @@ export class PlayerController {
       }
     }
 
-    // Step-up assistance for curbs, road borders, and slight slopes (up to 0.45m)
+    // Smooth step-up assistance for curbs, stairs, road borders, and gentle slopes (up to 0.45m)
     if (this.isGrounded && effectiveGroundY > this.position.y && effectiveGroundY - this.position.y <= 0.45) {
-      this.position.y = effectiveGroundY;
+      this.position.y = THREE.MathUtils.damp(this.position.y, effectiveGroundY, 26, delta);
     }
 
     // Vertical physics: sleeping or house interactions lock the survivor safely in pose.
@@ -1213,127 +1311,110 @@ export class PlayerController {
     this.landCompression = THREE.MathUtils.damp(this.landCompression, 0, 12, delta);
     this.recoilKick = THREE.MathUtils.damp(this.recoilKick, 0, 14, delta);
 
-    // Advance smooth gait & idle breathing clocks
+    // Advance smooth gait & idle breathing clocks driven by actual momentum (~2.1 steps/sec walk cadence)
+    const isMovingVisual = actualSpeed > 0.22;
     this.idlePhase += delta * 2.1;
-    if (isMoving) {
-      this.stridePhase += delta * (currentSpeed / 4.2) * 8.5;
+    if (isMovingVisual) {
+      this.stridePhase += delta * (actualSpeed / 4.2) * 6.8;
     }
 
-    // Avatar position & rotation (faces player yaw)
-    this.avatarGroup.position.set(this.position.x, this.position.y - this.landCompression * 0.25, this.position.z);
+    // Avatar position & natural directional GTA-style pivot + turn banking
+    this.avatarGroup.position.set(this.position.x, this.position.y - this.landCompression * 0.16, this.position.z);
     if (!this.isHouseInteracting) {
-      this.avatarGroup.rotation.y = this.yaw;
+      const combatOrient = this.cameraView === 'first' || this.isAiming || this.swingProgress < 1.0 || this.isSwimming || this.isSleeping;
+      let targetAvatarYaw = this.camYaw;
+      if (!combatOrient && isMovingVisual) {
+        targetAvatarYaw = Math.atan2(-this.smoothVelX, -this.smoothVelZ);
+      } else if (!combatOrient && !isMovingVisual && this.avatarYawSynced) {
+        // Stay facing travel direction when stopping, gently settling only if camera sweeps > 85 deg
+        const idleDiff = Math.abs(PlayerController.normalizeAngle(this.camYaw - this.avatarYaw));
+        targetAvatarYaw = idleDiff > 1.48 ? this.camYaw : this.avatarYaw;
+      }
+
+      if (!this.avatarYawSynced) {
+        this.avatarYaw = targetAvatarYaw;
+        this.avatarYawSynced = true;
+      } else {
+        const yawLambda = combatOrient ? 22 : 12.5;
+        this.avatarYaw = PlayerController.dampAngle(this.avatarYaw, targetAvatarYaw, yawLambda, delta);
+      }
+      this.avatarGroup.rotation.y = this.avatarYaw;
+
+      const turnErr = PlayerController.normalizeAngle(targetAvatarYaw - this.avatarYaw);
+      const bankTarget = !this.isSleeping && !this.isSwimming && isMovingVisual
+        ? THREE.MathUtils.clamp(-turnErr * 0.12 * Math.min(1, actualSpeed / 5.5), -0.12, 0.12)
+        : 0;
+      this.avatarTurnBank = THREE.MathUtils.damp(this.avatarTurnBank, bankTarget, 10, delta);
     }
 
-    // Articulated multi-joint posture & limb animation (skip if house interaction controller is authoritatively animating limbs)
+    // Articulated biomechanical human gait & posture (skip if house interaction controller is authoritatively animating)
     if (!this.isHouseInteracting) {
-      const leftLeg = this.boneLeftLeg;
-      const rightLeg = this.boneRightLeg;
-      const leftShin = this.boneLeftShin;
-      const rightShin = this.boneRightShin;
-      const leftArm = this.boneLeftArm;
-      const rightArm = this.boneRightArm;
-      const leftForearm = this.boneLeftForearm;
-      const rightForearm = this.boneRightForearm;
-      const torso = this.boneTorso;
-      const head = this.boneHead;
+      this.avatarGroup.scale.y = 1.0;
 
       if (this.isSleeping) {
         this.avatarGroup.rotation.x = THREE.MathUtils.damp(this.avatarGroup.rotation.x, 0, 8, delta);
         this.avatarGroup.rotation.z = THREE.MathUtils.damp(this.avatarGroup.rotation.z, Math.PI / 2, 8, delta);
-        if (leftArm) leftArm.rotation.x = -0.12;
-        if (rightArm) rightArm.rotation.x = -0.12;
-        if (leftLeg) leftLeg.rotation.x = 0.08;
-        if (rightLeg) rightLeg.rotation.x = 0.08;
-        if (leftForearm) leftForearm.rotation.x = -0.2;
-        if (rightForearm) rightForearm.rotation.x = -0.2;
-        if (leftShin) leftShin.rotation.x = 0.12;
-        if (rightShin) rightShin.rotation.x = 0.12;
       } else if (this.isSwimming) {
         this.avatarGroup.rotation.z = THREE.MathUtils.damp(this.avatarGroup.rotation.z, 0, 10, delta);
         this.avatarGroup.rotation.x = THREE.MathUtils.damp(this.avatarGroup.rotation.x, 0.78, 8, delta);
-        const swimCycle = Math.sin(this.idlePhase * 3.8);
-        if (leftLeg && rightLeg) {
-          leftLeg.rotation.x = swimCycle * 0.68;
-          rightLeg.rotation.x = -swimCycle * 0.68;
-        }
-        if (leftShin && rightShin) {
-          leftShin.rotation.x = Math.max(0.08, -swimCycle * 0.45);
-          rightShin.rotation.x = Math.max(0.08, swimCycle * 0.45);
-        }
-        if (leftArm) {
-          leftArm.rotation.x = -Math.PI / 3 + Math.cos(this.idlePhase * 2.8) * 0.55;
-        }
-        if (leftForearm) leftForearm.rotation.x = -0.55;
       } else {
-        this.avatarGroup.rotation.z = THREE.MathUtils.damp(this.avatarGroup.rotation.z, 0, 10, delta);
-        const targetPitch = this.isCrouching ? 0.24 : (isMoving && this.isSprinting ? -0.11 : 0);
-        this.avatarGroup.rotation.x = THREE.MathUtils.damp(this.avatarGroup.rotation.x, targetPitch, 10, delta);
-        this.avatarGroup.scale.y = THREE.MathUtils.damp(this.avatarGroup.scale.y, this.isCrouching ? 0.82 : 1.0, 10, delta);
-
-        const swingAmp = this.isSprinting ? 0.72 : this.isCrouching ? 0.42 : 0.55;
-        const cycle = Math.sin(this.stridePhase);
-        const cycleCos = Math.cos(this.stridePhase);
-
-        if (leftLeg && rightLeg) {
-          if (!this.isGrounded) {
-            // Mid-air tuck pose
-            leftLeg.rotation.x = THREE.MathUtils.damp(leftLeg.rotation.x, -0.35, 10, delta);
-            rightLeg.rotation.x = THREE.MathUtils.damp(rightLeg.rotation.x, 0.22, 10, delta);
-            if (leftShin) leftShin.rotation.x = THREE.MathUtils.damp(leftShin.rotation.x, 0.65, 10, delta);
-            if (rightShin) rightShin.rotation.x = THREE.MathUtils.damp(rightShin.rotation.x, 0.35, 10, delta);
-          } else if (isMoving) {
-            leftLeg.rotation.x = cycle * swingAmp;
-            rightLeg.rotation.x = -cycle * swingAmp;
-            // Realistic knee bend on rear push-off and forward lift
-            if (leftShin) leftShin.rotation.x = Math.max(0.05, -cycleCos * 0.55 + (cycle < 0 ? 0.35 : 0.1));
-            if (rightShin) rightShin.rotation.x = Math.max(0.05, cycleCos * 0.55 + (cycle > 0 ? 0.35 : 0.1));
-          } else {
-            leftLeg.rotation.x = THREE.MathUtils.damp(leftLeg.rotation.x, 0, 12, delta);
-            rightLeg.rotation.x = THREE.MathUtils.damp(rightLeg.rotation.x, 0, 12, delta);
-            if (leftShin) leftShin.rotation.x = THREE.MathUtils.damp(leftShin.rotation.x, 0.04, 12, delta);
-            if (rightShin) rightShin.rotation.x = THREE.MathUtils.damp(rightShin.rotation.x, 0.04, 12, delta);
-          }
-        }
-
-        if (leftArm) {
-          if (isMoving) {
-            leftArm.rotation.x = -cycle * (swingAmp * 0.85);
-            if (leftForearm) leftForearm.rotation.x = -0.38 - Math.max(0, -cycle) * 0.35;
-          } else {
-            leftArm.rotation.x = THREE.MathUtils.damp(leftArm.rotation.x, Math.sin(this.idlePhase) * 0.03, 10, delta);
-            if (leftForearm) leftForearm.rotation.x = THREE.MathUtils.damp(leftForearm.rotation.x, -0.22, 10, delta);
-          }
-        }
-
-        // Subtle torso breathing expansion & stride counter-twist
-        if (torso) {
-          const breath = 1.0 + Math.sin(this.idlePhase) * 0.018;
-          torso.scale.set(breath, 1.0, breath);
-          torso.rotation.y = THREE.MathUtils.damp(torso.rotation.y, isMoving ? cycle * 0.08 : 0, 10, delta);
-        }
-        if (head) {
-          head.rotation.x = THREE.MathUtils.damp(head.rotation.x, Math.sin(this.idlePhase * 0.7) * 0.025, 8, delta);
-          head.rotation.y = THREE.MathUtils.damp(head.rotation.y, isMoving ? -cycle * 0.05 : Math.sin(this.idlePhase * 0.45) * 0.04, 8, delta);
-        }
+        // Keep ground root upright so planted soles stay flush while spine handles forward lean
+        this.avatarGroup.rotation.z = this.avatarTurnBank;
+        this.avatarGroup.rotation.x = THREE.MathUtils.damp(this.avatarGroup.rotation.x, 0, 12, delta);
       }
 
-      // Action tool swing + articulated forearm snap
-      if (rightArm) {
+      const isSocialActive = this.socialActionTimer > 0 && Boolean(this.socialAction);
+      const hasToolOrCombat = Boolean(this.activeHeldItem) || this.swingProgress < 1.0 || this.isAiming;
+
+      updateHumanGaitPose(
+        this.gaitBones,
+        {
+          speed: isMovingVisual ? actualSpeed : 0,
+          walkSpeed: this.walkSpeed,
+          runSpeed: this.runSpeed,
+          stridePhase: this.stridePhase,
+          idlePhase: this.idlePhase,
+          isGrounded: this.isGrounded,
+          isCrouching: this.isCrouching,
+          isSwimming: this.isSwimming,
+          isSleeping: this.isSleeping,
+          lockRightArm: hasToolOrCombat || isSocialActive,
+          lockArms: isSocialActive,
+        },
+        delta
+      );
+
+      // Action tool hold, aiming & articulated swing (rotation.x > 0 reaches forward toward -Z)
+      const rightArm = this.boneRightArm;
+      const rightForearm = this.boneRightForearm;
+      if (rightArm && hasToolOrCombat && !isSocialActive && !this.isSleeping && !this.isSwimming) {
         if (this.swingProgress < 1.0) {
           this.swingProgress += delta / this.swingDuration;
           const tSwing = Math.min(1.0, this.swingProgress);
-          const swingFactor = Math.sin(tSwing * Math.PI);
-          rightArm.rotation.x = -Math.PI / 4 - swingFactor * 1.15;
-          rightArm.rotation.y = -swingFactor * 0.25;
-          if (rightForearm) rightForearm.rotation.x = -0.35 - swingFactor * 0.55;
-        } else {
-          const aimPitch = this.activeHeldItem?.id === 'pulse_crossbow' ? -Math.PI / 2.25 : -Math.PI / 4;
-          const runArmMod = isMoving && !this.isSwimming ? Math.sin(this.stridePhase) * 0.16 : Math.sin(this.idlePhase) * 0.02;
-          rightArm.rotation.x = THREE.MathUtils.damp(rightArm.rotation.x, aimPitch + runArmMod - this.recoilKick * 0.35, 16, delta);
-          rightArm.rotation.y = THREE.MathUtils.damp(rightArm.rotation.y, 0, 16, delta);
+          const windAndStrike =
+            tSwing < 0.32
+              ? Math.sin((tSwing / 0.32) * (Math.PI * 0.5)) * 0.78
+              : Math.cos(((tSwing - 0.32) / 0.68) * Math.PI) * 0.78;
+          rightArm.rotation.x = 0.62 + windAndStrike;
+          rightArm.rotation.y = windAndStrike * 0.24;
+          rightArm.rotation.z = 0.10;
           if (rightForearm) {
-            const targetElbow = this.activeHeldItem?.id === 'pulse_crossbow' ? -0.25 : -0.38;
+            rightForearm.rotation.x = 0.45 + Math.max(0, windAndStrike) * 0.35;
+          }
+        } else {
+          const aimHeld = this.isAiming || this.activeHeldItem?.id === 'pulse_crossbow';
+          const targetUpperPitch = aimHeld ? 0.88 : 0.46;
+          const runArmMod = isMovingVisual ? Math.sin(this.stridePhase) * 0.14 : Math.sin(this.idlePhase) * 0.02;
+          rightArm.rotation.x = THREE.MathUtils.damp(
+            rightArm.rotation.x,
+            targetUpperPitch + runArmMod - this.recoilKick * 0.30,
+            16,
+            delta
+          );
+          rightArm.rotation.y = THREE.MathUtils.damp(rightArm.rotation.y, aimHeld ? -0.12 : 0, 16, delta);
+          rightArm.rotation.z = THREE.MathUtils.damp(rightArm.rotation.z, 0.08, 14, delta);
+          if (rightForearm) {
+            const targetElbow = aimHeld ? 0.54 : 0.48;
             rightForearm.rotation.x = THREE.MathUtils.damp(rightForearm.rotation.x, targetElbow, 14, delta);
           }
         }
@@ -1345,24 +1426,53 @@ export class PlayerController {
       this.socialActionTimer = Math.max(0, this.socialActionTimer - delta);
       const leftArm = this.boneLeftArm;
       const rightArm = this.boneRightArm;
+      const leftForearm = this.boneLeftForearm;
+      const rightForearm = this.boneRightForearm;
       const leftLeg = this.boneLeftLeg;
       const rightLeg = this.boneRightLeg;
-      const wave = Math.sin(performance.now() * 0.012);
-      const lift = this.socialAction === 'Dance' ? 1.05 + wave * 0.18 : this.socialAction === 'Clap' ? 0.95 : 0.72;
-      if (leftArm) leftArm.rotation.z = lift;
-      if (rightArm) rightArm.rotation.z = -lift;
-      if (this.socialAction === 'Clap') {
-        if (leftArm) leftArm.rotation.x = -0.3;
-        if (rightArm) rightArm.rotation.x = -0.3;
-      }
+      const wave = Math.sin(this.idlePhase * 5.2);
       if (this.socialAction === 'Dance') {
-        if (leftLeg) leftLeg.rotation.x = wave * 0.5;
-        if (rightLeg) rightLeg.rotation.x = -wave * 0.5;
+        const lift = 1.05 + wave * 0.20;
+        if (leftArm) {
+          leftArm.rotation.z = -lift;
+          leftArm.rotation.x = 0.25 + wave * 0.22;
+        }
+        if (rightArm) {
+          rightArm.rotation.z = lift;
+          rightArm.rotation.x = 0.25 - wave * 0.22;
+        }
+        if (leftForearm) leftForearm.rotation.x = 0.65;
+        if (rightForearm) rightForearm.rotation.x = 0.65;
+        if (leftLeg) leftLeg.rotation.x = wave * 0.36;
+        if (rightLeg) rightLeg.rotation.x = -wave * 0.36;
+      } else if (this.socialAction === 'Clap') {
+        const clapWave = Math.sin(this.idlePhase * 7.0);
+        if (leftArm) {
+          leftArm.rotation.x = 0.95;
+          leftArm.rotation.z = 0.30 - clapWave * 0.16;
+        }
+        if (rightArm) {
+          rightArm.rotation.x = 0.95;
+          rightArm.rotation.z = -0.30 + clapWave * 0.16;
+        }
+        if (leftForearm) leftForearm.rotation.x = 0.68;
+        if (rightForearm) rightForearm.rotation.x = 0.68;
+      } else {
+        // Handshake reach forward (-Z)
+        if (rightArm) {
+          rightArm.rotation.x = 1.02 + wave * 0.14;
+          rightArm.rotation.z = -0.14;
+        }
+        if (rightForearm) rightForearm.rotation.x = 0.42;
+        if (leftArm) {
+          leftArm.rotation.x = 0.04;
+          leftArm.rotation.z = -0.07;
+        }
       }
       if (this.socialActionTimer <= 0 && this.socialAction !== 'Dance') {
         this.socialAction = '';
-        if (leftArm) leftArm.rotation.z = 0;
-        if (rightArm) rightArm.rotation.z = 0;
+        if (leftArm) leftArm.rotation.z = -0.065;
+        if (rightArm) rightArm.rotation.z = 0.065;
       }
     }
 
@@ -1377,11 +1487,15 @@ export class PlayerController {
     if (showFP) {
       const fpRight = this.fpRightArmObj;
       const fpLeft = this.fpLeftArmObj;
+      const moveRatio = Math.min(1.0, actualSpeed / Math.max(0.1, currentSpeed));
       const breathX = Math.cos(this.idlePhase * 0.5) * 0.004;
       const breathY = Math.sin(this.idlePhase) * 0.006;
-      const walkBobX = isMoving ? Math.cos(this.stridePhase) * (this.isSprinting ? 0.022 : 0.012) : 0;
-      const walkBobY = isMoving ? Math.abs(Math.sin(this.stridePhase)) * (this.isSprinting ? -0.024 : -0.012) : 0;
+      const walkBobX = actualSpeed > 0.2 ? Math.cos(this.stridePhase) * (this.isSprinting ? 0.022 : 0.012) * moveRatio : 0;
+      const walkBobY = actualSpeed > 0.2 ? Math.abs(Math.sin(this.stridePhase)) * (this.isSprinting ? -0.024 : -0.012) * moveRatio : 0;
       const crouchOffset = this.isCrouching ? -0.035 : 0;
+      const adsPullX = this.isAiming ? -0.065 : 0;
+      const adsPullY = this.isAiming ? 0.032 : 0;
+      const adsPullZ = this.isAiming ? 0.045 : 0;
 
       let swingPitch = 0;
       let swingYaw = 0;
@@ -1395,9 +1509,9 @@ export class PlayerController {
 
       if (fpRight) {
         fpRight.position.set(
-          0.24 + breathX + walkBobX,
-          -0.24 + breathY + walkBobY + crouchOffset - this.landCompression * 0.18,
-          -0.32 + swingPush + this.recoilKick * 0.09
+          0.24 + breathX + walkBobX + adsPullX,
+          -0.24 + breathY + walkBobY + crouchOffset + adsPullY - this.landCompression * 0.18,
+          -0.32 + swingPush + adsPullZ + this.recoilKick * 0.09
         );
         fpRight.rotation.set(
           swingPitch + this.recoilKick * 0.22 + (this.isSprinting && !this.activeHeldItem ? -0.22 : 0),
@@ -1423,18 +1537,19 @@ export class PlayerController {
     // Camera Positioning (SKIP if cinematic cutscene is authoritatively controlling the camera)
     if (!isCinematicActive) {
       if (this.cameraView === 'first') {
+        const moveRatio = Math.min(1.0, actualSpeed / Math.max(0.1, currentSpeed));
         const strideBobY =
-          isMoving && this.isGrounded && !this.isSwimming
-            ? Math.abs(Math.sin(this.stridePhase)) * (this.isSprinting ? 0.052 : 0.028)
+          actualSpeed > 0.2 && this.isGrounded && !this.isSwimming
+            ? Math.abs(Math.sin(this.stridePhase)) * (this.isSprinting ? 0.052 : 0.028) * moveRatio
             : 0;
         const strideBobX =
-          isMoving && this.isGrounded && !this.isSwimming
-            ? Math.cos(this.stridePhase) * (this.isSprinting ? 0.026 : 0.012)
+          actualSpeed > 0.2 && this.isGrounded && !this.isSwimming
+            ? Math.cos(this.stridePhase) * (this.isSprinting ? 0.026 : 0.012) * moveRatio
             : 0;
 
-        let targetX = this.position.x + Math.cos(this.yaw) * strideBobX;
+        let targetX = this.position.x + Math.cos(this.camYaw) * strideBobX;
         let targetY = this.position.y + this.eyeHeight + strideBobY - this.landCompression * 0.35;
-        let targetZ = this.position.z - Math.sin(this.yaw) * strideBobX;
+        let targetZ = this.position.z - Math.sin(this.camYaw) * strideBobX;
 
         // First-person subtle camera shake
         if (this.shakeIntensity > 0 && this.enableCameraShake) {
@@ -1445,37 +1560,39 @@ export class PlayerController {
 
         this.camera.position.set(targetX, targetY, targetZ);
         this.camera.rotation.order = 'YXZ';
-        this.camera.rotation.y = this.yaw;
-        this.camera.rotation.x = this.pitch + this.recoilKick * 0.045;
+        this.camera.rotation.y = this.camYaw;
+        this.camera.rotation.x = this.camPitch + this.recoilKick * 0.045;
       } else if (this.cameraView === 'second') {
       // Cinematic front-facing observer view: in front of player
-      const forwardX = -Math.sin(this.yaw);
-      const forwardZ = -Math.cos(this.yaw);
+      const forwardX = -Math.sin(this.camYaw);
+      const forwardZ = -Math.cos(this.camYaw);
       const targetX = this.position.x;
       const targetY = this.position.y + 1.15;
       const targetZ = this.position.z;
       const camX = this.position.x + forwardX * this.observerDistance;
-      const camY = this.position.y + 1.9 + Math.max(-0.5, Math.min(1.2, this.pitch * 0.35));
+      const camY = this.position.y + 1.9 + Math.max(-0.5, Math.min(1.2, this.camPitch * 0.35));
       const camZ = this.position.z + forwardZ * this.observerDistance;
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, 12, delta);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camY, 12, delta);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camZ, 12, delta);
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, 14, delta);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camY, 14, delta);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camZ, 14, delta);
       this.camera.lookAt(targetX, targetY, targetZ);
       this.shakeIntensity = Math.max(0, this.shakeIntensity - delta * 3.5);
     } else {
-      // Third-person follow camera: positioned BEHIND player's back
-      const cosP = Math.cos(this.pitch);
-      const sinP = Math.sin(this.pitch);
-      const sinY = Math.sin(this.yaw);
-      const cosY = Math.cos(this.yaw);
+      // GTA 6-style Third-Person Over-the-Shoulder (OTS) follow camera
+      const cosP = Math.cos(this.camPitch);
+      const sinP = Math.sin(this.camPitch);
+      const sinY = Math.sin(this.camYaw);
+      const cosY = Math.cos(this.camYaw);
 
       const headX = this.position.x;
-      const headY = this.position.y + this.eyeHeight;
+      const headY = this.position.y + this.eyeHeight - this.landCompression * 0.16;
       const headZ = this.position.z;
 
-      // Vector from head to camera (behind player in +Z when yaw=0)
+      // Camera right & backward vectors
+      const rightX = cosY;
+      const rightZ = -sinY;
       const dirX = sinY * cosP;
-      const dirY = sinP + 0.15;
+      const dirY = sinP + (this.isAiming ? 0.08 : 0.14);
       const dirZ = cosY * cosP;
 
       let safeDistance = this.thirdPersonDistance;
@@ -1517,14 +1634,30 @@ export class PlayerController {
       const isNexusRoof = insideNexusEnvelope && this.position.y >= 30.6;
       const nexusCeilingY = nexusFloor ? nexusFloor.floorY + nexusFloor.ceilingHeight : 31.05;
 
+      const inAnyLift = Boolean(activeElevatorCfg || activeNexusLiftCfg);
+      const isTightInterior =
+        inAnyLift ||
+        (insideAurelionEnvelope && Boolean(aurelionLvl && !aurelionLvl.isOutdoorCrown)) ||
+        (insideNexusEnvelope && !isNexusRoof) ||
+        inStreamedInterior;
+
+      // Right-shoulder framing outdoors (smoothly centered in elevators/tight interiors so camera stays centered cleanly)
+      const targetShoulder = isTightInterior ? 0.0 : (this.isAiming ? 0.56 : 0.46);
+      this.currentShoulderOffset = THREE.MathUtils.damp(this.currentShoulderOffset, targetShoulder, 12, delta);
+
+      const aimDistLimit = this.isAiming && !inAnyLift ? 2.25 : safeDistance;
+      safeDistance = Math.min(safeDistance, aimDistLimit);
+
       // Sample along line of sight to detect wall/roof/ground clipping
       const stepCount = 5;
       const hasStructures = buildingMgr.structures.length > 0;
+      const checkCap = safeDistance;
       for (let i = 1; i <= stepCount; i++) {
-        const testDist = (i / stepCount) * this.thirdPersonDistance;
-        const testX = headX + dirX * testDist;
+        const testDist = (i / stepCount) * checkCap;
+        const shoulderAtTest = this.currentShoulderOffset * (i / stepCount);
+        const testX = headX + rightX * shoulderAtTest + dirX * testDist;
         const testY = headY + dirY * testDist;
-        const testZ = headZ + dirZ * testDist;
+        const testZ = headZ + rightZ * shoulderAtTest + dirZ * testDist;
 
         // Ground terrain check (skipped inside streamed building interiors, Aurelion & Nexus sub-levels)
         if (insideAurelionEnvelope && aurelionLvl) {
@@ -1602,17 +1735,16 @@ export class PlayerController {
       }
 
       // Smooth camera distance pull-in
-      const inAnyLift = Boolean(activeElevatorCfg || activeNexusLiftCfg);
       this.currentCamDistance = THREE.MathUtils.damp(
         this.currentCamDistance,
         safeDistance,
-        inAnyLift ? 28 : 18,
+        inAnyLift ? 28 : this.isAiming ? 16 : 18,
         delta
       );
 
-      let targetX = headX + dirX * this.currentCamDistance;
+      let targetX = headX + rightX * this.currentShoulderOffset + dirX * this.currentCamDistance;
       let targetY = headY + dirY * this.currentCamDistance;
-      let targetZ = headZ + dirZ * this.currentCamDistance;
+      let targetZ = headZ + rightZ * this.currentShoulderOffset + dirZ * this.currentCamDistance;
       if (activeElevatorCfg) {
         const shaftMinX = -26 + activeElevatorCfg.localX - activeElevatorCfg.cabW * 0.42;
         const shaftMaxX = -26 + activeElevatorCfg.localX + activeElevatorCfg.cabW * 0.42;
@@ -1668,18 +1800,32 @@ export class PlayerController {
         this.shakeIntensity = Math.max(0, this.shakeIntensity - delta * 3.5);
       }
 
-      // Smooth camera movement interpolation (tighter vertical tracking inside moving elevator cabs)
-      const camDampXZ = inAnyLift ? 32 : 22;
-      const camDampY = inAnyLift ? 46 : 22;
+      // Smooth Steadicam look-at anchor + damped camera follow
+      const lookAnchorX = headX + rightX * (this.currentShoulderOffset * 0.65);
+      const lookAnchorY = headY - (this.isAiming ? 0.04 : 0.09);
+      const lookAnchorZ = headZ + rightZ * (this.currentShoulderOffset * 0.65);
+      if (!this.camLookSynced || this._camLookTarget.distanceToSquared(PlayerController._tmpDesiredPos.set(lookAnchorX, lookAnchorY, lookAnchorZ)) > 25) {
+        this._camLookTarget.set(lookAnchorX, lookAnchorY, lookAnchorZ);
+        this.camLookSynced = true;
+      } else {
+        const lookDampXZ = inAnyLift ? 36 : 30;
+        const lookDampY = inAnyLift ? 44 : 22;
+        this._camLookTarget.x = THREE.MathUtils.damp(this._camLookTarget.x, lookAnchorX, lookDampXZ, delta);
+        this._camLookTarget.y = THREE.MathUtils.damp(this._camLookTarget.y, lookAnchorY, lookDampY, delta);
+        this._camLookTarget.z = THREE.MathUtils.damp(this._camLookTarget.z, lookAnchorZ, lookDampXZ, delta);
+      }
+
+      const camDampXZ = inAnyLift ? 34 : 24;
+      const camDampY = inAnyLift ? 46 : 20;
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetX, camDampXZ, delta);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetY, camDampY, delta);
       this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetZ, camDampXZ, delta);
 
-      this.camera.lookAt(headX, headY - 0.1, headZ);
+      this.camera.lookAt(this._camLookTarget);
     }
   }
 
-    return { staminaDelta, isMoving, isSwimming: this.isSwimming, isSubmerged: this.isSubmerged };
+    return { staminaDelta, isMoving: isMoving || actualSpeed > 0.2, isSwimming: this.isSwimming, isSubmerged: this.isSubmerged };
   }
 
   // --- High-Realism Procedural Survivor Character ---
@@ -1705,7 +1851,7 @@ export class PlayerController {
       hasHolster: true,
       hasBelt: true,
       armAliasStyle: 'full',
-      initialRightArmPitch: -Math.PI / 4,
+      initialRightArmPitch: 0,
       castShadow: true,
     });
     return rig.group;

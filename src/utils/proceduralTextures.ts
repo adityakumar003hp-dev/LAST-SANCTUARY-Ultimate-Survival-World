@@ -126,7 +126,7 @@ function compressCanvasToTextureAsync(canvas: HTMLCanvasElement, texture: THREE.
           canvas.height = 0;
           return;
         }
-        createImageBitmap(blob)
+        createImageBitmap(blob, { colorSpaceConversion: 'none' })
           .then((bitmap) => {
             if (gen !== textureGeneration) {
               bitmap.close?.();
@@ -232,7 +232,6 @@ function makeCanvasTexture(
   texture.wrapT = THREE.RepeatWrapping;
   texture.anisotropy = configuredAnisotropy;
   texture.needsUpdate = true;
-  compressCanvasToTextureAsync(canvas, texture, isColor, textureGeneration);
   return texture;
 }
 
@@ -245,9 +244,9 @@ function refreshExistingTexture(
   pixelMode = false
 ) {
   const canvas = drawIntoCanvas(width, height, draw, pixelMode);
+  texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.image = canvas;
   texture.needsUpdate = true;
-  compressCanvasToTextureAsync(canvas, texture, isColor, textureGeneration);
 }
 
 /**

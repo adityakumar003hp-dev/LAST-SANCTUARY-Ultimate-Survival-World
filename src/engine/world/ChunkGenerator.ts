@@ -285,11 +285,15 @@ export class ChunkGenerator {
 
         instancedTufts.setMatrixAt(placed++, dummy.matrix);
       }
-      instancedTufts.count = placed;
-      instancedTufts.instanceMatrix.needsUpdate = true;
-      instancedTufts.computeBoundingSphere();
-      instancedTufts.receiveShadow = quality === 'high' || quality === 'ultra';
-      group.add(instancedTufts);
+      if (placed > 0) {
+        instancedTufts.count = placed;
+        instancedTufts.instanceMatrix.needsUpdate = true;
+        instancedTufts.computeBoundingSphere();
+        instancedTufts.receiveShadow = quality === 'high' || quality === 'ultra';
+        group.add(instancedTufts);
+      } else {
+        instancedTufts.dispose();
+      }
     }
 
     // 2. Realistic Dynamic Gerstner Water Plane (oceans, seas, major rivers, lakes, submerged coasts)

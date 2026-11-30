@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { NPCSurvivor, NPCRole } from '../../types/game';
 import { TerrainGenerator } from '../world/TerrainGenerator';
 import { buildRealisticHumanoid } from '../rendering/RealisticHumanoidBuilder';
+import { extractHumanRigBones, updateHumanGaitPose } from '../rendering/HumanGaitAnimator';
 
 export class NPCSettlementManager {
   public scene: THREE.Scene;
@@ -116,15 +117,28 @@ export class NPCSettlementManager {
         mesh.visible = false;
         return;
       }
+      const bones = extractHumanRigBones(mesh, '-Z');
       if (stage === 'stunned') {
         const shiver = Math.sin(time * 9 + idx) * 0.08;
-        mesh.rotation.x = THREE.MathUtils.damp(mesh.rotation.x, 0.22, 4, delta);
-        mesh.rotation.z = shiver;
-        const lArm = mesh.getObjectByName('leftArm');
-        const rArm = mesh.getObjectByName('rightArm');
+        updateHumanGaitPose(
+          bones,
+          {
+            speed: 0,
+            stridePhase: 0,
+            idlePhase: time + idx * 1.1,
+            lockArms: true,
+            lockHead: true,
+          },
+          delta
+        );
+        mesh.rotation.x = THREE.MathUtils.damp(mesh.rotation.x, 0, 6, delta);
+        mesh.rotation.z = shiver * 0.65;
+        if (bones.spine) bones.spine.rotation.x = THREE.MathUtils.damp(bones.spine.rotation.x, -0.24, 4, delta);
+        const lArm = bones.leftArm;
+        const rArm = bones.rightArm;
         if (lArm && rArm) {
-          lArm.rotation.x = -0.6 + shiver;
-          rArm.rotation.x = -0.6 - shiver;
+          lArm.rotation.x = 0.6 + shiver;
+          rArm.rotation.x = 0.6 - shiver;
         }
         const rem = Math.max(0, (this.infectionTimerMap.get(npc.id) ?? 60) - delta);
         this.infectionTimerMap.set(npc.id, rem);
@@ -139,13 +153,18 @@ export class NPCSettlementManager {
         return;
       }
 
-      mesh.rotation.y = Math.sin(time + idx * 1.9) * 0.22;
-      const lArm = mesh.getObjectByName('leftArm');
-      const rArm = mesh.getObjectByName('rightArm');
-      if (lArm && rArm) {
-        lArm.rotation.x = Math.sin(time * 1.4 + idx) * 0.06;
-        rArm.rotation.x = -Math.sin(time * 1.4 + idx) * 0.06;
-      }
+      mesh.rotation.x = THREE.MathUtils.damp(mesh.rotation.x, 0, 8, delta);
+      mesh.rotation.z = THREE.MathUtils.damp(mesh.rotation.z, 0, 8, delta);
+      mesh.rotation.y = Math.sin(time * 0.6 + idx * 1.9) * 0.20;
+      updateHumanGaitPose(
+        bones,
+        {
+          speed: 0,
+          stridePhase: 0,
+          idlePhase: time * 0.8 + idx * 1.3,
+        },
+        delta
+      );
     });
 
     // Morale updates

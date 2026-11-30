@@ -55,8 +55,8 @@ export class NexusMaterials {
   public readonly charcoalCore: THREE.MeshStandardMaterial;
   public readonly champagneGold: THREE.MeshStandardMaterial;
   public readonly silverTitanium: THREE.MeshStandardMaterial;
-  public readonly bronzeSmartGlass: THREE.MeshPhysicalMaterial;
-  public readonly clearPanoramaGlass: THREE.MeshPhysicalMaterial;
+  public readonly bronzeSmartGlass: THREE.MeshStandardMaterial;
+  public readonly clearPanoramaGlass: THREE.MeshStandardMaterial;
 
   // Floor-Distinct Surfaces (F1..F8)
   public readonly f1TravertineMarble: THREE.MeshStandardMaterial;
@@ -75,8 +75,8 @@ export class NexusMaterials {
   public readonly amberLed: THREE.MeshBasicMaterial;
   public readonly crimsonLed: THREE.MeshBasicMaterial;
   public readonly crownGlowMat: THREE.MeshBasicMaterial;
-  public readonly holoCyanGlass: THREE.MeshPhysicalMaterial;
-  public readonly holoCrimsonGlass: THREE.MeshPhysicalMaterial;
+  public readonly holoCyanGlass: THREE.MeshStandardMaterial;
+  public readonly holoCrimsonGlass: THREE.MeshStandardMaterial;
   public readonly darkLeather: THREE.MeshStandardMaterial;
   public readonly titaniumCabInterior: THREE.MeshStandardMaterial;
 
@@ -100,25 +100,25 @@ export class NexusMaterials {
       new THREE.MeshStandardMaterial({ color: 0xbac4cf, roughness: 0.26, metalness: 0.88 })
     );
     this.bronzeSmartGlass = this.trackMat(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0x4b3b2c,
         roughness: 0.08,
-        metalness: 0.32,
-        clearcoat: 0.9,
-        clearcoatRoughness: 0.06,
+        metalness: 0.38,
+        envMapIntensity: 1.45,
         transparent: true,
         opacity: 0.62,
-        ior: 1.5,
+        depthWrite: false,
       })
     );
     this.clearPanoramaGlass = this.trackMat(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xdbeafe,
-        roughness: 0.06,
-        metalness: 0.22,
-        clearcoat: 0.9,
+        roughness: 0.07,
+        metalness: 0.28,
+        envMapIntensity: 1.4,
         transparent: true,
         opacity: 0.46,
+        depthWrite: false,
       })
     );
 
@@ -170,23 +170,27 @@ export class NexusMaterials {
     this.crownGlowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xfde68a }));
 
     this.holoCyanGlass = this.trackMat(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0x06b6d4,
         emissive: 0x0891b2,
         emissiveIntensity: 0.45,
         roughness: 0.12,
+        metalness: 0.15,
         transparent: true,
         opacity: 0.55,
+        depthWrite: false,
       })
     );
     this.holoCrimsonGlass = this.trackMat(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xf43f5e,
         emissive: 0xbe123c,
         emissiveIntensity: 0.42,
         roughness: 0.14,
+        metalness: 0.15,
         transparent: true,
         opacity: 0.52,
+        depthWrite: false,
       })
     );
     this.darkLeather = this.trackMat(

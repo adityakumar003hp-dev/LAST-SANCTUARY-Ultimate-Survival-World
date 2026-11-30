@@ -423,10 +423,11 @@ export const CinematicPostShader = {
         col += clamp(godRay * uSunColor * (uSunShaftIntensity * 0.13), vec3(0.0), vec3(1.2));
       }
 
-      // Micro-contrast & crisp color saturation
-      col = (col - 0.5) * uContrast + 0.5;
+      // Linear-HDR micro-contrast around mid-grey (0.18) prevents black crush and hue distortion before OutputPass
+      const float linearPivot = 0.18;
+      col = max(vec3(0.0), (col - linearPivot) * uContrast + linearPivot);
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(luma), col, uSaturation);
+      col = max(vec3(0.0), mix(vec3(luma), col, uSaturation));
 
       // Natural optical lens vignette
       float vig = smoothstep(0.95, 0.25, radialDist);

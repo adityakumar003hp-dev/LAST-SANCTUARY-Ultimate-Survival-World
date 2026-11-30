@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildRealisticHumanoid, HumanoidBuildOptions } from '../rendering/RealisticHumanoidBuilder';
+import { extractHumanRigBones, updateHumanGaitPose } from '../rendering/HumanGaitAnimator';
 import { getTerrainHeight } from '../Terrain';
 import { UnifiedPhysicsManager } from '../physics/UnifiedPhysicsManager';
 import type { ZombieManager } from '../ZombieManager';
@@ -236,6 +237,7 @@ export class ReporterNPCManager {
         rep.profession === 'Camera Operator' ||
         rep.profession === 'Investigative Journalist';
 
+      let moveSpeed = 0;
       if (isFieldCrew && (phase === 'asteroid_impact' || phase === 'outbreak') && rep.status !== 'stunned' && rep.status !== 'evacuated') {
         const targetX = rep.id === 'rep_cam_01' ? 85.2 : rep.id === 'rep_invest_01' ? 88.5 : 84.0;
         const targetZ = rep.id === 'rep_cam_01' ? 54.5 : rep.id === 'rep_invest_01' ? 58.0 : 56.0;
@@ -243,7 +245,8 @@ export class ReporterNPCManager {
         const dz = targetZ - inst.mesh.position.z;
         const dist = Math.hypot(dx, dz);
         if (dist > 1.2) {
-          const step = Math.min(dist, delta * 3.4);
+          moveSpeed = 3.4;
+          const step = Math.min(dist, delta * moveSpeed);
           inst.mesh.position.x += (dx / dist) * step;
           inst.mesh.position.z += (dz / dist) * step;
           inst.mesh.position.y = getTerrainHeight(inst.mesh.position.x, inst.mesh.position.z);
@@ -257,6 +260,8 @@ export class ReporterNPCManager {
         }
       }
 
+      const bones = extractHumanRigBones(inst.mesh, '+Z');
+
       // Sync stun/infection countdown strictly under active outbreak rules (never in Day 1 normal world)
       if (rep.status === 'stunned') {
         if (!isOutbreakActive) {
@@ -266,6 +271,17 @@ export class ReporterNPCManager {
           rep.infectionTimer = Math.max(0, rep.infectionTimer - delta);
           const shiver = Math.sin(inst.walkPhase * 12) * 0.08;
           inst.mesh.rotation.z = shiver;
+          updateHumanGaitPose(
+            bones,
+            {
+              speed: 0,
+              stridePhase: 0,
+              idlePhase: inst.walkPhase,
+              lockArms: true,
+              lockHead: true,
+            },
+            delta
+          );
           if (rep.infectionTimer <= 0) {
             // Convert using existing ZombieManager rules
             const spawned = zombieMgr.spawnZombie(
@@ -290,13 +306,27 @@ export class ReporterNPCManager {
         }
       } else {
         inst.mesh.rotation.z = 0;
-        inst.walkPhase += delta * (isNight ? 2.4 : 1.7);
-        const lArm = inst.mesh.getObjectByName('lArm');
-        const rArm = inst.mesh.getObjectByName('rArm');
-        const head = inst.mesh.getObjectByName('head');
-        if (lArm) lArm.rotation.x = Math.sin(inst.walkPhase) * 0.07;
-        if (rArm) rArm.rotation.x = -Math.sin(inst.walkPhase) * 0.07;
-        if (head) head.rotation.y = Math.sin(inst.walkPhase * 0.45) * 0.18;
+        inst.walkPhase += moveSpeed > 0 ? delta * (moveSpeed / 4.2) * 6.8 : delta * (isNight ? 2.2 : 1.7);
+        const holdingMic = rep.profession === 'Field Reporter' || rep.profession === 'News Anchor';
+        updateHumanGaitPose(
+          bones,
+          {
+            speed: moveSpeed,
+            walkSpeed: 4.2,
+            stridePhase: inst.walkPhase,
+            idlePhase: inst.walkPhase,
+            lockRightArm: holdingMic,
+            lockHead: moveSpeed === 0,
+          },
+          delta
+        );
+        if (holdingMic && bones.rightArm) {
+          bones.rightArm.rotation.x = THREE.MathUtils.damp(bones.rightArm.rotation.x, -0.45, 8, delta);
+          if (bones.rightForearm) bones.rightForearm.rotation.x = THREE.MathUtils.damp(bones.rightForearm.rotation.x, -0.65, 8, delta);
+        }
+        if (moveSpeed === 0 && bones.head) {
+          bones.head.rotation.y = Math.sin(inst.walkPhase * 0.45) * 0.16;
+        }
       }
 
       if (physMgr && rep.status !== 'infected') {

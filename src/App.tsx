@@ -1609,14 +1609,18 @@ export default function App() {
     };
 
     const handleMouseDown = (e: MouseEvent) => {
+      const engine = engineRef.current;
+      if (!engine || isModalActive) return;
+
+      // Check if cursor clicked on a UI button/overlay
+      if ((e.target as HTMLElement).closest('.pointer-events-auto')) return;
+
+      if (e.button === 2) {
+        engine.inputState.aim = true;
+        return;
+      }
+
       if (e.button === 0) {
-        // Left click action in world
-        const engine = engineRef.current;
-        if (!engine || isModalActive) return;
-
-        // Check if cursor clicked on a UI button/overlay
-        if ((e.target as HTMLElement).closest('.pointer-events-auto')) return;
-
         // Select a nearby friend before running the primary world action.
         if (engine.tryOpenFriendInteraction(e.clientX, e.clientY)) return;
 
@@ -1646,18 +1650,45 @@ export default function App() {
       }
     };
 
+    const handleMouseUp = (e: MouseEvent) => {
+      if (e.button === 2 && engineRef.current) {
+        engineRef.current.inputState.aim = false;
+      }
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      if (!isModalActive && !(e.target as HTMLElement).closest('.pointer-events-auto')) {
+        e.preventDefault();
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (engineRef.current) {
+        engineRef.current.inputState.aim = false;
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('contextmenu', handleContextMenu);
+    window.addEventListener('blur', handleWindowBlur);
     window.addEventListener('touchstart', handleTouchStart, { passive: true });
     window.addEventListener('wheel', handleWheel, { passive: true });
 
     return () => {
+      if (engineRef.current) {
+        engineRef.current.inputState.aim = false;
+      }
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('contextmenu', handleContextMenu);
+      window.removeEventListener('blur', handleWindowBlur);
       window.removeEventListener('touchstart', handleTouchStart);
       window.removeEventListener('wheel', handleWheel);
     };

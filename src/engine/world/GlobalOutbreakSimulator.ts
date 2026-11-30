@@ -10,6 +10,7 @@ import { getTerrainHeight } from '../Terrain';
 import { isProtectedSpawnZone } from './ProtectedSpawnZones';
 import { RailwayNetworkGenerator } from './RailwayNetworkGenerator';
 import { buildRealisticHumanoid } from '../rendering/RealisticHumanoidBuilder';
+import { extractHumanRigBones, updateHumanGaitPose } from '../rendering/HumanGaitAnimator';
 import type { ZombieManager } from '../ZombieManager';
 import {
   GlobalPopulationState,
@@ -704,15 +705,28 @@ export class GlobalOutbreakSimulator {
       if (ped.infectionStage === 'stunned') {
         ped.infectionTimer = Math.max(0, ped.infectionTimer - delta);
         const shiver = Math.sin(this.simClock * 20 + ped.walkPhase) * 0.1;
-        ped.group.rotation.x = THREE.MathUtils.damp(ped.group.rotation.x, 0.25, 4, delta);
-        ped.group.rotation.z = shiver * 0.85;
+        const bones = extractHumanRigBones(ped.group, '-Z');
+        updateHumanGaitPose(
+          bones,
+          {
+            speed: 0,
+            stridePhase: 0,
+            idlePhase: this.simClock * 1.9 + ped.walkPhase,
+            lockArms: true,
+            lockHead: true,
+          },
+          delta
+        );
+        ped.group.rotation.x = THREE.MathUtils.damp(ped.group.rotation.x, 0, 6, delta);
+        ped.group.rotation.z = shiver * 0.65;
+        if (bones.spine) bones.spine.rotation.x = THREE.MathUtils.damp(bones.spine.rotation.x, -0.25, 4, delta);
         if (ped.infectionRing) {
           ped.infectionRing.rotation.z += delta * 2.5;
           ped.infectionRing.scale.setScalar(0.92 + Math.sin(this.simClock * 8) * 0.12);
         }
         if (ped.leftArm && ped.rightArm) {
-          ped.leftArm.rotation.x = THREE.MathUtils.damp(ped.leftArm.rotation.x, -0.55 + shiver, 6, delta);
-          ped.rightArm.rotation.x = THREE.MathUtils.damp(ped.rightArm.rotation.x, -0.55 - shiver, 6, delta);
+          ped.leftArm.rotation.x = THREE.MathUtils.damp(ped.leftArm.rotation.x, 0.55 + shiver, 6, delta);
+          ped.rightArm.rotation.x = THREE.MathUtils.damp(ped.rightArm.rotation.x, 0.55 - shiver, 6, delta);
         }
         if (ped.head) {
           ped.head.rotation.x = 0.32;
@@ -795,19 +809,29 @@ export class GlobalOutbreakSimulator {
       const distToPlayerSq =
         (ped.position[0] - playerPos.x) ** 2 + (ped.position[2] - playerPos.z) ** 2;
       if (distToPlayerSq < 82 * 82) {
+        const bones = extractHumanRigBones(ped.group, '-Z');
+        const isPanic = ped.routine === 'panic';
         if (speed > 0.05) {
-          ped.walkPhase += delta * (speed * 3.1);
-          const swing = Math.sin(ped.walkPhase);
-          if (ped.leftLeg) ped.leftLeg.rotation.x = swing * 0.52;
-          if (ped.rightLeg) ped.rightLeg.rotation.x = -swing * 0.52;
-          if (ped.leftArm) ped.leftArm.rotation.x = ped.routine === 'panic' ? -2.0 + swing * 0.25 : -swing * 0.42;
-          if (ped.rightArm) ped.rightArm.rotation.x = ped.routine === 'panic' ? -2.0 - swing * 0.25 : swing * 0.42;
-        } else {
-          const idle = Math.sin(this.simClock * 1.9 + ped.walkPhase) * 0.08;
-          if (ped.leftLeg) ped.leftLeg.rotation.x = THREE.MathUtils.damp(ped.leftLeg.rotation.x, 0, 6, delta);
-          if (ped.rightLeg) ped.rightLeg.rotation.x = THREE.MathUtils.damp(ped.rightLeg.rotation.x, 0, 6, delta);
-          if (ped.leftArm) ped.leftArm.rotation.x = idle;
-          if (ped.rightArm) ped.rightArm.rotation.x = -idle;
+          ped.walkPhase += delta * (speed / 4.2) * 6.8;
+        }
+        updateHumanGaitPose(
+          bones,
+          {
+            speed,
+            walkSpeed: 2.8,
+            runSpeed: 4.8,
+            stridePhase: ped.walkPhase,
+            idlePhase: this.simClock * 1.9 + ped.walkPhase * 0.25,
+            lockArms: isPanic,
+          },
+          delta
+        );
+        if (isPanic && ped.leftArm && ped.rightArm) {
+          const panicSwing = Math.sin(ped.walkPhase);
+          ped.leftArm.rotation.x = 2.0 + panicSwing * 0.25;
+          ped.rightArm.rotation.x = 2.0 - panicSwing * 0.25;
+          if (bones.leftForearm) bones.leftForearm.rotation.x = 0.45;
+          if (bones.rightForearm) bones.rightForearm.rotation.x = 0.45;
         }
       }
     });

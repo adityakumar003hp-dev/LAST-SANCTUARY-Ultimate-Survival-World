@@ -308,22 +308,25 @@ export class UnifiedPhysicsManager {
     return this.surfaceProfiles.grass;
   }
 
+  private static readonly _zeroWindVec = new THREE.Vector3(0, 0, 0);
+  private static readonly _windOutVec = new THREE.Vector3();
+
   // --- Environmental Wind Force ---
   public getEnvironmentalWind(playerPos: THREE.Vector3, weatherType: string): THREE.Vector3 {
     // Sheltered check: Building 1 Mansion floors 1-4
     if (playerPos.x >= -41 && playerPos.x <= -11 && playerPos.z >= 26 && playerPos.z <= 50 && playerPos.y < 12.6) {
-      return new THREE.Vector3(0, 0, 0);
+      return UnifiedPhysicsManager._zeroWindVec;
     }
     // Sheltered check: Building 2 Railway Command Centre floors 1-8
     if (playerPos.x >= -85 && playerPos.x <= -63 && playerPos.z >= 53 && playerPos.z <= 71 && playerPos.y < 28.2) {
-      return new THREE.Vector3(0, 0, 0);
+      return UnifiedPhysicsManager._zeroWindVec;
     }
     // Sheltered check: Building 3 Vertical Garage levels 1-2
     if (playerPos.x >= -84 && playerPos.x <= -64 && playerPos.z >= -1 && playerPos.z <= 13 && playerPos.y < 9.0) {
-      return new THREE.Vector3(0, 0, 0);
+      return UnifiedPhysicsManager._zeroWindVec;
     }
     if (Math.abs(playerPos.x) <= 4.0 && Math.abs(playerPos.z) <= 3.5 && playerPos.y < 3.0) {
-      return new THREE.Vector3(0, 0, 0); // Inside starter cabin
+      return UnifiedPhysicsManager._zeroWindVec; // Inside starter cabin
     }
 
     // Gentle outdoor breeze / storm wind
@@ -333,7 +336,7 @@ export class UnifiedPhysicsManager {
     const wx = Math.sin(time * 0.5) * windStrength;
     const wz = Math.cos(time * 0.3) * windStrength * 0.8;
 
-    return new THREE.Vector3(wx, 0, wz);
+    return UnifiedPhysicsManager._windOutVec.set(wx, 0, wz);
   }
 
   // --- Radial Meteorite Shockwave Gameplay Event ---

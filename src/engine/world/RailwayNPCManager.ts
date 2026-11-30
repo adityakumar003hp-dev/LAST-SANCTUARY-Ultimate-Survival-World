@@ -5,6 +5,7 @@ import { getTerrainHeight } from '../Terrain';
 import { RailwayNPCSaveRecord } from '../../types/game';
 import { NPCSocialAI } from './NPCSocialAI';
 import { buildRealisticHumanoid, HumanoidHairStyle } from '../rendering/RealisticHumanoidBuilder';
+import { extractHumanRigBones, HumanRigBones, updateHumanGaitPose } from '../rendering/HumanGaitAnimator';
 import { getBrushedMetalPBR, getFabricPBR } from '../../utils/proceduralTextures';
 
 const NPC_WHEEL_GEOMETRY = new THREE.TorusGeometry(0.34, 0.045, 8, 18);
@@ -377,6 +378,7 @@ export class RailwayNPC {
   public leftLeg: THREE.Object3D;
   public rightLeg: THREE.Object3D;
   public luggageMesh?: THREE.Object3D;
+  private gaitBones: HumanRigBones;
 
   constructor(profile: RailwayNPCProfile, initialPos: THREE.Vector3, initialStationIdx = 0) {
     this.profile = profile;
@@ -398,6 +400,7 @@ export class RailwayNPC {
     this.leftLeg = leftLeg;
     this.rightLeg = rightLeg;
     this.luggageMesh = luggageMesh;
+    this.gaitBones = extractHumanRigBones(this.group, '-Z');
 
     this.group.position.copy(initialPos);
     this.yaw = Math.random() * Math.PI * 2;
@@ -514,8 +517,7 @@ export class RailwayNPC {
     if (profile.isWheelchairUser) {
       leftLeg.visible = false;
       rightLeg.visible = false;
-      torsoMesh.position.y = 0.98;
-      headMesh.position.y = 1.55;
+      rig.hips.position.y = 0.68;
       const chairFrameMat = new THREE.MeshStandardMaterial({ color: 0x39444d, metalness: 0.84, roughness: 0.28 });
       const seatFab = getFabricPBR(0x1f3546, 'tactical');
       const chairSeatMat = new THREE.MeshStandardMaterial({ map: seatFab.albedo, normalMap: seatFab.normal, roughness: 0.82 });
@@ -562,12 +564,15 @@ export class RailwayNPC {
 
     const distToPlayer = this.worldPos.distanceTo(playerPos);
 
-    // 1. Natural Head Tracking (Looks toward player when close, maintaining eye contact)
+    // 1. Natural Head Tracking (Looks toward player when close, maintaining eye contact; facing is -Z)
     if (distToPlayer < 4.8) {
       const dirX = playerPos.x - this.worldPos.x;
       const dirZ = playerPos.z - this.worldPos.z;
-      const angleToPlayer = Math.atan2(dirX, dirZ);
-      const relativeYaw = angleToPlayer - this.group.rotation.y;
+      const angleToPlayer = Math.atan2(-dirX, -dirZ);
+      const relativeYaw = Math.atan2(
+        Math.sin(angleToPlayer - this.group.rotation.y),
+        Math.cos(angleToPlayer - this.group.rotation.y)
+      );
       this.headMesh.rotation.y = THREE.MathUtils.damp(
         this.headMesh.rotation.y,
         THREE.MathUtils.clamp(relativeYaw, -1.1, 1.1),
@@ -588,8 +593,11 @@ export class RailwayNPC {
 
     // 2. Personal Space / Collision Avoidance with Player
     if (distToPlayer < 1.4 && this.state !== 'train_seated' && this.state !== 'station_sitting') {
-      const pushDir = this.worldPos.clone().sub(playerPos).setY(0).normalize();
-      this.worldPos.addScaledVector(pushDir, clampedDelta * 1.8);
+      const dxp = this.worldPos.x - playerPos.x;
+      const dzp = this.worldPos.z - playerPos.z;
+      const dLen = Math.hypot(dxp, dzp) || 1;
+      this.worldPos.x += (dxp / dLen) * clampedDelta * 1.8;
+      this.worldPos.z += (dzp / dLen) * clampedDelta * 1.8;
       this.group.position.copy(this.worldPos);
     }
 
@@ -600,50 +608,74 @@ export class RailwayNPC {
       this.updateStationBehavior(clampedDelta, stationX, stationZ, trains, worldSeed);
     }
 
-    // 4. Locomotion & Limb Animation Synthesis
+    // 4. Biomechanical Locomotion & Limb Animation Synthesis
+    const bones = this.gaitBones;
     const isMoving = this.speed > 0.1;
-    if (isMoving) {
-      this.walkPhase += clampedDelta * (this.speed / this.profile.walkSpeed) * 8.0;
 
-      // Leg swing (synchronized opposite phases)
-      this.leftLeg.rotation.x = Math.sin(this.walkPhase) * 0.58;
-      this.rightLeg.rotation.x = -Math.sin(this.walkPhase) * 0.58;
-
-      // Arm swing
-      this.leftArm.rotation.x = -Math.sin(this.walkPhase) * 0.45;
+    if (this.profile.isWheelchairUser) {
+      if (bones.hips) bones.hips.position.y = 0.68;
       if (this.profile.hasLuggage) {
-        // Firm grip on luggage handle
-        this.rightArm.rotation.x = 0.18;
+        this.rightArm.rotation.x = 0.14;
       } else {
-        this.rightArm.rotation.x = Math.sin(this.walkPhase) * 0.45;
+        this.rightArm.rotation.x = 0.38;
       }
-
-      // Natural vertical body bounce
-      this.torsoMesh.position.y = 1.15 + Math.abs(Math.sin(this.walkPhase * 2)) * 0.04;
+      this.leftArm.rotation.x = 0.38;
     } else if (this.state === 'station_sitting' || this.state === 'train_seated') {
-      // Natural Seated Posture (bent 90 degrees at hips, arms resting)
-      this.leftLeg.rotation.x = -Math.PI / 2;
-      this.rightLeg.rotation.x = -Math.PI / 2;
-      this.leftArm.rotation.x = -0.32;
-      this.rightArm.rotation.x = -0.32;
-      this.torsoMesh.position.y = 0.88;
+      // Natural Seated Posture (-Z facing: thighs +PI/2.1, knees bent -PI/2.1, arms resting on lap)
+      if (bones.hips) {
+        bones.hips.position.y = THREE.MathUtils.damp(bones.hips.position.y, bones.hipsRestY - 0.28, 10, clampedDelta);
+        bones.hips.rotation.set(0, 0, 0);
+      }
+      if (bones.spine) bones.spine.rotation.set(0, 0, 0);
+      if (bones.leftLeg) bones.leftLeg.rotation.x = Math.PI / 2.1;
+      if (bones.rightLeg) bones.rightLeg.rotation.x = Math.PI / 2.1;
+      if (bones.leftShin) bones.leftShin.rotation.x = -Math.PI / 2.1;
+      if (bones.rightShin) bones.rightShin.rotation.x = -Math.PI / 2.1;
+      if (bones.leftFoot) bones.leftFoot.rotation.x = 0;
+      if (bones.rightFoot) bones.rightFoot.rotation.x = 0;
+      if (bones.leftArm) bones.leftArm.rotation.x = 0.36;
+      if (bones.rightArm) bones.rightArm.rotation.x = this.profile.hasLuggage ? 0.16 : 0.36;
+      if (bones.leftForearm) bones.leftForearm.rotation.x = 0.64;
+      if (bones.rightForearm) bones.rightForearm.rotation.x = 0.64;
     } else if (this.state === 'station_kiosk') {
-      // Ticketing and information staff perform small, continuous terminal interactions.
-      this.leftArm.rotation.x = THREE.MathUtils.damp(this.leftArm.rotation.x, -0.18, 5, clampedDelta);
-      this.rightArm.rotation.x = -0.35 + Math.sin(this.breatheTimer * 2.4) * 0.12;
-      this.torsoMesh.position.y = 1.15 + Math.sin(this.breatheTimer) * 0.012;
-    } else {
-      // Idle standing posture with gentle rhythmic breathing
-      this.leftLeg.rotation.x = THREE.MathUtils.damp(this.leftLeg.rotation.x, 0, 8, clampedDelta);
-      this.rightLeg.rotation.x = THREE.MathUtils.damp(this.rightLeg.rotation.x, 0, 8, clampedDelta);
-      this.leftArm.rotation.x = THREE.MathUtils.damp(this.leftArm.rotation.x, 0, 8, clampedDelta);
-      this.rightArm.rotation.x = THREE.MathUtils.damp(
-        this.rightArm.rotation.x,
-        this.profile.hasLuggage ? 0.18 : 0,
-        8,
+      updateHumanGaitPose(
+        bones,
+        {
+          speed: 0,
+          walkSpeed: this.profile.walkSpeed,
+          stridePhase: this.walkPhase,
+          idlePhase: this.breatheTimer,
+          lockArms: true,
+          lockHead: true,
+        },
         clampedDelta
       );
-      this.torsoMesh.position.y = 1.15 + Math.sin(this.breatheTimer) * 0.018;
+      this.leftArm.rotation.x = THREE.MathUtils.damp(this.leftArm.rotation.x, 0.28, 6, clampedDelta);
+      this.rightArm.rotation.x = 0.42 + Math.sin(this.breatheTimer * 2.4) * 0.10;
+      if (bones.leftForearm) bones.leftForearm.rotation.x = 0.55;
+      if (bones.rightForearm) bones.rightForearm.rotation.x = 0.72 + Math.sin(this.breatheTimer * 2.4) * 0.12;
+    } else {
+      if (isMoving) {
+        this.walkPhase += clampedDelta * (this.speed / Math.max(0.5, this.profile.walkSpeed)) * 6.4;
+      }
+      updateHumanGaitPose(
+        bones,
+        {
+          speed: isMoving ? this.speed : 0,
+          walkSpeed: this.profile.walkSpeed,
+          runSpeed: this.profile.walkSpeed * 1.65,
+          stridePhase: this.walkPhase,
+          idlePhase: this.breatheTimer,
+          lockRightArm: this.profile.hasLuggage,
+          lockHead: true,
+        },
+        clampedDelta
+      );
+      if (this.profile.hasLuggage) {
+        this.rightArm.rotation.x = THREE.MathUtils.damp(this.rightArm.rotation.x, 0.10, 8, clampedDelta);
+        this.rightArm.rotation.z = THREE.MathUtils.damp(this.rightArm.rotation.z, 0.11, 8, clampedDelta);
+        if (bones.rightForearm) bones.rightForearm.rotation.x = THREE.MathUtils.damp(bones.rightForearm.rotation.x, 0.12, 8, clampedDelta);
+      }
     }
 
     // Smooth heading rotation
@@ -707,11 +739,12 @@ export class RailwayNPC {
 
       const dx = this.targetPos.x - this.worldPos.x;
       const dz = this.targetPos.z - this.worldPos.z;
-      this.targetYaw = Math.atan2(dx, dz);
+      const moveAngle = Math.atan2(dx, dz);
+      this.targetYaw = moveAngle + Math.PI; // -Z facing forward toward travel vector
 
       const moveStep = this.speed * delta;
-      this.worldPos.x += Math.sin(this.targetYaw) * moveStep;
-      this.worldPos.z += Math.cos(this.targetYaw) * moveStep;
+      this.worldPos.x += Math.sin(moveAngle) * moveStep;
+      this.worldPos.z += Math.cos(moveAngle) * moveStep;
 
       // Platform floor height
       const ground = getTerrainHeight(this.worldPos.x, this.worldPos.z, worldSeed);
@@ -723,8 +756,6 @@ export class RailwayNPC {
         this.state = 'station_sitting';
         this.stateTimer = 18 + Math.random() * 30;
         this.targetYaw = 0;
-        this.leftLeg.rotation.x = -Math.PI / 2;
-        this.rightLeg.rotation.x = -Math.PI / 2;
         return;
       }
       // Wait at the actual platform door marker until the assigned train opens its doors.

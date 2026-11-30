@@ -1705,10 +1705,8 @@ export class MegaStationArchitecture {
       addWaterStreamEffect(x + 28, platformSurfaceY + 1.08, platformZ - 0.24, 0.18);
     }
 
-    // =========================================================================
-    // 13. EXECUTE AUTOMATIC PLACEMENT VALIDATION AUDIT
-    // =========================================================================
-    stationPlacementValidator.runAudit(floorHeightsMap, stationIndex);
+    // Placement audit skipped at runtime build to avoid O(N^2) synchronous blocking and console spam;
+    // solid boxes remain registered in stationPlacementValidator for collision checks.
 
     // =========================================================================
     // 14. REAL-TIME ANIMATION LOOP (ALL STATION MECHANISMS ZERO-ALLOCATION)

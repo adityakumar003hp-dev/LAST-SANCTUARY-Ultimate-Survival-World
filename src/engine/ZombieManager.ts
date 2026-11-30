@@ -23,6 +23,7 @@ export class ZombieManager {
   private deathBaseRotMap: Map<string, number> = new Map();
   private animClock: number = 0;
   private nextId: number = 1;
+  private _lastSpawnRejectLogMs: number = 0;
 
   // Shared procedural materials
   private skinMat: THREE.MeshStandardMaterial;
@@ -112,7 +113,14 @@ export class ZombieManager {
           !isProtectedSpawnZone(candidate.x, candidate.z) &&
           !RailwayNetworkGenerator.isProtectedRailwayZone(candidate.x, candidate.z)
       );
-      if (!safe) { console.warn('[ZombieSpawn] rejected: no safe exterior point', origin); return null; }
+      if (!safe) {
+        const nowMs = performance.now();
+        if (nowMs - (this._lastSpawnRejectLogMs ?? 0) > 10000) {
+          this._lastSpawnRejectLogMs = nowMs;
+          console.warn('[ZombieSpawn] rejected: no safe exterior point', origin);
+        }
+        return null;
+      }
       position = [safe.x, position[1], safe.z];
     }
     const id = `zombie_${this.nextId++}`;

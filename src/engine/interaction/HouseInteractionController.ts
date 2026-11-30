@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PlayerController } from '../PlayerController';
 import { soundEngine } from '../../utils/audio';
+import { extractHumanRigBones, updateHumanGaitPose } from '../rendering/HumanGaitAnimator';
 
 export type InteractionState = 'IDLE' | 'APPROACH' | 'ALIGN' | 'ANIMATE' | 'COMPLETE' | 'EXITING';
 
@@ -59,6 +60,8 @@ export class HouseInteractionController {
   public sleepTotalDuration = 4.5;
   public bedMattressWorldPos = new THREE.Vector3();
   public bedStandWorldPos = new THREE.Vector3();
+  private static readonly _tmpVecA = new THREE.Vector3();
+  private static readonly _tmpVecB = new THREE.Vector3();
 
   // Callbacks
   public onPrompt?: (message: string) => void;
@@ -153,22 +156,33 @@ export class HouseInteractionController {
         // Smoothly rotate yaw
         this.player.yaw = THREE.MathUtils.lerp(this.approachStartYaw, this.config!.targetYaw, smoothT);
 
-        // Walking limb motion during approach
-        const leftLeg = this.player.avatarGroup.getObjectByName('leftLeg') as THREE.Mesh | null;
-        const rightLeg = this.player.avatarGroup.getObjectByName('rightLeg') as THREE.Mesh | null;
-        if (leftLeg && rightLeg && t < 0.98) {
-          const walkCycle = Math.sin(this.stateTimer * 14.0);
-          leftLeg.rotation.x = walkCycle * 0.45;
-          rightLeg.rotation.x = -walkCycle * 0.45;
+        // Walking gait motion during approach
+        const bones = extractHumanRigBones(this.player.avatarGroup, '-Z');
+        if (t < 0.98) {
+          updateHumanGaitPose(
+            bones,
+            {
+              speed: 2.3,
+              walkSpeed: 4.5,
+              stridePhase: this.stateTimer * 5.8,
+              idlePhase: this.stateTimer * 2.0,
+            },
+            delta
+          );
         }
 
         if (t >= 1.0) {
           this.player.position.copy(this.config!.approachPos);
           this.player.yaw = this.config!.targetYaw;
-          if (leftLeg && rightLeg) {
-            leftLeg.rotation.x = 0;
-            rightLeg.rotation.x = 0;
-          }
+          updateHumanGaitPose(
+            bones,
+            {
+              speed: 0,
+              stridePhase: 0,
+              idlePhase: this.stateTimer * 2.0,
+            },
+            0.25
+          );
           this.state = 'ALIGN';
           this.stateTimer = 0;
           this.stateDuration = 0.25;
@@ -247,10 +261,22 @@ export class HouseInteractionController {
     const type = this.config.id;
     const elapsed = this.stateTimer;
 
-    const leftArm = this.player.avatarGroup.getObjectByName('leftArm') as THREE.Mesh | null;
-    const rightArm = this.player.avatarGroup.getObjectByName('rightArm') as THREE.Mesh | null;
-    const leftLeg = this.player.avatarGroup.getObjectByName('leftLeg') as THREE.Mesh | null;
-    const rightLeg = this.player.avatarGroup.getObjectByName('rightLeg') as THREE.Mesh | null;
+    const bones = extractHumanRigBones(this.player.avatarGroup, '-Z');
+    const {
+      hips,
+      spine,
+      head,
+      leftArm,
+      rightArm,
+      leftForearm,
+      rightForearm,
+      leftLeg,
+      rightLeg,
+      leftShin,
+      rightShin,
+      leftFoot,
+      rightFoot,
+    } = bones;
 
     // -------------------------------------------------------------
     // BED SLEEP: Multi-phase realistic lie-down & wake-up
@@ -264,18 +290,18 @@ export class HouseInteractionController {
     // WASH SINK: Wash Hands & Face with flowing water
     // -------------------------------------------------------------
     if (type === 'wash_sink') {
-      // Leans forward slightly towards mirror / sink
-      this.player.avatarGroup.rotation.x = THREE.MathUtils.damp(this.player.avatarGroup.rotation.x, 0.22, 6, delta);
-      // Both arms reach towards tap and rub together in washing motion
-      const washRub = Math.sin(elapsed * 12.0) * 0.25;
+      if (spine) spine.rotation.x = THREE.MathUtils.damp(spine.rotation.x, -0.22, 6, delta);
+      const washRub = Math.sin(elapsed * 12.0) * 0.22;
       if (leftArm) {
-        leftArm.rotation.x = -Math.PI / 3 + washRub;
-        leftArm.rotation.z = 0.2;
+        leftArm.rotation.x = 0.78 + washRub * 0.5;
+        leftArm.rotation.z = 0.18;
       }
       if (rightArm) {
-        rightArm.rotation.x = -Math.PI / 3 - washRub;
-        rightArm.rotation.z = -0.2;
+        rightArm.rotation.x = 0.78 - washRub * 0.5;
+        rightArm.rotation.z = -0.18;
       }
+      if (leftForearm) leftForearm.rotation.x = 0.62 + washRub;
+      if (rightForearm) rightForearm.rotation.x = 0.62 - washRub;
       return;
     }
 
@@ -283,15 +309,14 @@ export class HouseInteractionController {
     // BATHROOM MIRROR: Look at reflection & inspect
     // -------------------------------------------------------------
     if (type === 'mirror_look') {
-      // Upright posture facing mirror, subtle head tilt and hand check
-      this.player.avatarGroup.rotation.x = THREE.MathUtils.damp(this.player.avatarGroup.rotation.x, 0, 6, delta);
-      const headCheck = Math.sin(elapsed * 2.5) * 0.12;
-      this.player.avatarGroup.rotation.y = this.config.targetYaw + headCheck;
+      if (spine) spine.rotation.x = THREE.MathUtils.damp(spine.rotation.x, 0, 6, delta);
+      const headCheck = Math.sin(elapsed * 2.5) * 0.14;
+      if (head) head.rotation.y = headCheck;
       if (rightArm) {
-        // Hand touches chin/hair briefly
-        rightArm.rotation.x = -Math.PI / 2.5 + Math.sin(elapsed * 3.0) * 0.15;
-        rightArm.rotation.z = -0.3;
+        rightArm.rotation.x = 0.92 + Math.sin(elapsed * 3.0) * 0.12;
+        rightArm.rotation.z = -0.18;
       }
+      if (rightForearm) rightForearm.rotation.x = 0.85;
       return;
     }
 
@@ -301,33 +326,38 @@ export class HouseInteractionController {
     if (type === 'shower') {
       this.player.avatarGroup.rotation.x = 0;
       this.player.avatarGroup.rotation.z = 0;
-      // Scrubbing hair and shoulders
-      const scrub = Math.sin(elapsed * 10.0) * 0.35;
+      const scrub = Math.sin(elapsed * 10.0) * 0.30;
       if (leftArm) {
-        leftArm.rotation.x = -Math.PI / 1.8 + scrub;
-        leftArm.rotation.z = 0.35;
+        leftArm.rotation.x = 1.45 + scrub;
+        leftArm.rotation.z = 0.22;
       }
       if (rightArm) {
-        rightArm.rotation.x = -Math.PI / 1.8 - scrub;
-        rightArm.rotation.z = -0.35;
+        rightArm.rotation.x = 1.45 - scrub;
+        rightArm.rotation.z = -0.22;
       }
+      if (leftForearm) leftForearm.rotation.x = 0.95;
+      if (rightForearm) rightForearm.rotation.x = 0.95;
       return;
     }
 
     // -------------------------------------------------------------
-    // TOILET: Realistic seated posture
+    // TOILET: Realistic seated posture with bent knees (-Z facing)
     // -------------------------------------------------------------
     if (type === 'toilet') {
       this.player.avatarGroup.rotation.x = 0;
       this.player.avatarGroup.rotation.z = 0;
-      // Lower body onto seat: Y lowered to seat height ~0.55
-      this.player.position.y = THREE.MathUtils.damp(this.player.position.y, this.config.approachPos.y - 0.22, 8, delta);
-      // Legs bent 90 degrees horizontal
-      if (leftLeg) leftLeg.rotation.x = -Math.PI / 2;
-      if (rightLeg) rightLeg.rotation.x = -Math.PI / 2;
-      // Arms resting on knees
-      if (leftArm) leftArm.rotation.x = -Math.PI / 3;
-      if (rightArm) rightArm.rotation.x = -Math.PI / 3;
+      if (hips) hips.position.y = THREE.MathUtils.damp(hips.position.y, bones.hipsRestY - 0.30, 8, delta);
+      this.player.position.y = THREE.MathUtils.damp(this.player.position.y, this.config.approachPos.y - 0.08, 8, delta);
+      if (leftLeg) leftLeg.rotation.x = Math.PI / 2.15;
+      if (rightLeg) rightLeg.rotation.x = Math.PI / 2.15;
+      if (leftShin) leftShin.rotation.x = -Math.PI / 2.15;
+      if (rightShin) rightShin.rotation.x = -Math.PI / 2.15;
+      if (leftFoot) leftFoot.rotation.x = 0;
+      if (rightFoot) rightFoot.rotation.x = 0;
+      if (leftArm) leftArm.rotation.x = 0.42;
+      if (rightArm) rightArm.rotation.x = 0.42;
+      if (leftForearm) leftForearm.rotation.x = 0.65;
+      if (rightForearm) rightForearm.rotation.x = 0.65;
       return;
     }
 
@@ -335,12 +365,16 @@ export class HouseInteractionController {
     // BATHTUB: Seated inside warm water
     // -------------------------------------------------------------
     if (type === 'bathtub') {
-      // Sitting inside tub: position lowered into tub basin
-      this.player.position.y = THREE.MathUtils.damp(this.player.position.y, this.config.approachPos.y - 0.28, 6, delta);
-      if (leftLeg) leftLeg.rotation.x = -Math.PI / 2.2;
-      if (rightLeg) rightLeg.rotation.x = -Math.PI / 2.2;
-      if (leftArm) leftArm.rotation.x = -Math.PI / 3.5;
-      if (rightArm) rightArm.rotation.x = -Math.PI / 3.5;
+      if (hips) hips.position.y = THREE.MathUtils.damp(hips.position.y, bones.hipsRestY - 0.34, 6, delta);
+      this.player.position.y = THREE.MathUtils.damp(this.player.position.y, this.config.approachPos.y - 0.14, 6, delta);
+      if (leftLeg) leftLeg.rotation.x = Math.PI / 2.25;
+      if (rightLeg) rightLeg.rotation.x = Math.PI / 2.25;
+      if (leftShin) leftShin.rotation.x = -0.35;
+      if (rightShin) rightShin.rotation.x = -0.35;
+      if (leftArm) leftArm.rotation.x = 0.35;
+      if (rightArm) rightArm.rotation.x = 0.35;
+      if (leftForearm) leftForearm.rotation.x = 0.55;
+      if (rightForearm) rightForearm.rotation.x = 0.55;
       return;
     }
 
@@ -348,28 +382,36 @@ export class HouseInteractionController {
     // TOWEL: Grab towel & drying gesture
     // -------------------------------------------------------------
     if (type === 'towel') {
-      const dryMotion = Math.sin(elapsed * 9.0) * 0.3;
+      const dryMotion = Math.sin(elapsed * 9.0) * 0.25;
       if (leftArm) {
-        leftArm.rotation.x = -Math.PI / 2.4 + dryMotion;
-        leftArm.rotation.z = 0.25;
+        leftArm.rotation.x = 0.95 + dryMotion;
+        leftArm.rotation.z = 0.20;
       }
       if (rightArm) {
-        rightArm.rotation.x = -Math.PI / 2.4 - dryMotion;
-        rightArm.rotation.z = -0.25;
+        rightArm.rotation.x = 0.95 - dryMotion;
+        rightArm.rotation.z = -0.20;
       }
+      if (leftForearm) leftForearm.rotation.x = 0.72;
+      if (rightForearm) rightForearm.rotation.x = 0.72;
       return;
     }
 
     // -------------------------------------------------------------
-    // SOFA & DINING CHAIR: Clean seated posture
+    // SOFA & DINING CHAIR: Clean articulated seated posture
     // -------------------------------------------------------------
     if (type === 'sofa_sit' || type === 'chair_sit') {
-      const targetSeatY = this.config.approachPos.y - 0.25;
-      this.player.position.y = THREE.MathUtils.damp(this.player.position.y, targetSeatY, 8, delta);
-      if (leftLeg) leftLeg.rotation.x = -Math.PI / 2;
-      if (rightLeg) rightLeg.rotation.x = -Math.PI / 2;
-      if (leftArm) leftArm.rotation.x = -Math.PI / 3.8;
-      if (rightArm) rightArm.rotation.x = -Math.PI / 3.8;
+      if (hips) hips.position.y = THREE.MathUtils.damp(hips.position.y, bones.hipsRestY - 0.30, 8, delta);
+      this.player.position.y = THREE.MathUtils.damp(this.player.position.y, this.config.approachPos.y - 0.08, 8, delta);
+      if (leftLeg) leftLeg.rotation.x = Math.PI / 2.15;
+      if (rightLeg) rightLeg.rotation.x = Math.PI / 2.15;
+      if (leftShin) leftShin.rotation.x = -Math.PI / 2.15;
+      if (rightShin) rightShin.rotation.x = -Math.PI / 2.15;
+      if (leftFoot) leftFoot.rotation.x = 0;
+      if (rightFoot) rightFoot.rotation.x = 0;
+      if (leftArm) leftArm.rotation.x = 0.36;
+      if (rightArm) rightArm.rotation.x = 0.36;
+      if (leftForearm) leftForearm.rotation.x = 0.62;
+      if (rightForearm) rightForearm.rotation.x = 0.62;
       return;
     }
 
@@ -378,43 +420,46 @@ export class HouseInteractionController {
     // -------------------------------------------------------------
     if (type === 'kitchen_sink') {
       const scrub = Math.sin(elapsed * 10.0) * 0.2;
-      if (leftArm) leftArm.rotation.x = -Math.PI / 2.8 + scrub;
-      if (rightArm) rightArm.rotation.x = -Math.PI / 2.8 - scrub;
+      if (leftArm) leftArm.rotation.x = 0.76 + scrub;
+      if (rightArm) rightArm.rotation.x = 0.76 - scrub;
+      if (leftForearm) leftForearm.rotation.x = 0.58;
+      if (rightForearm) rightForearm.rotation.x = 0.58;
       return;
     }
 
     if (type === 'kitchen_stove' || type === 'bath_tap' || type === 'bath_light' || type === 'bedside_lamp') {
-      // Reaches right hand to switch/knob/tap
       if (rightArm) {
-        rightArm.rotation.x = -Math.PI / 2.2;
-        rightArm.rotation.z = -0.15;
+        rightArm.rotation.x = 1.05;
+        rightArm.rotation.z = -0.10;
       }
+      if (rightForearm) rightForearm.rotation.x = 0.42;
       return;
     }
 
     if (type === 'computer') {
-      // Seated typing motion
-      this.player.position.y = THREE.MathUtils.damp(this.player.position.y, this.config.approachPos.y - 0.22, 8, delta);
-      if (leftLeg) leftLeg.rotation.x = -Math.PI / 2;
-      if (rightLeg) rightLeg.rotation.x = -Math.PI / 2;
+      if (hips) hips.position.y = THREE.MathUtils.damp(hips.position.y, bones.hipsRestY - 0.30, 8, delta);
+      this.player.position.y = THREE.MathUtils.damp(this.player.position.y, this.config.approachPos.y - 0.08, 8, delta);
+      if (leftLeg) leftLeg.rotation.x = Math.PI / 2.15;
+      if (rightLeg) rightLeg.rotation.x = Math.PI / 2.15;
+      if (leftShin) leftShin.rotation.x = -Math.PI / 2.15;
+      if (rightShin) rightShin.rotation.x = -Math.PI / 2.15;
       const typeL = Math.sin(elapsed * 16.0) * 0.08;
       const typeR = Math.cos(elapsed * 16.0) * 0.08;
-      if (leftArm) leftArm.rotation.x = -Math.PI / 2.5 + typeL;
-      if (rightArm) rightArm.rotation.x = -Math.PI / 2.5 + typeR;
+      if (leftArm) leftArm.rotation.x = 0.58;
+      if (rightArm) rightArm.rotation.x = 0.58;
+      if (leftForearm) leftForearm.rotation.x = 0.85 + typeL;
+      if (rightForearm) rightForearm.rotation.x = 0.85 + typeR;
       return;
     }
 
     if (type === 'bath_cabinet' || type === 'wardrobe') {
-      // Reaching forward to open door
-      if (rightArm) {
-        rightArm.rotation.x = -Math.PI / 2.2;
-      }
+      if (rightArm) rightArm.rotation.x = 1.08;
+      if (rightForearm) rightForearm.rotation.x = 0.35;
       return;
     }
 
     if (type === 'clock') {
-      // Look up slightly towards clock
-      this.player.avatarGroup.rotation.x = -0.25;
+      if (head) head.rotation.x = -0.25;
       return;
     }
   }
@@ -426,86 +471,91 @@ export class HouseInteractionController {
    * 3. Rests head on pillow, subtle breathing
    * 4. Sits up and stands beside bed on floor
    */
-  private updateBedSleepAnimation(delta: number, elapsed: number): void {
-    const leftArm = this.player.avatarGroup.getObjectByName('leftArm') as THREE.Mesh | null;
-    const rightArm = this.player.avatarGroup.getObjectByName('rightArm') as THREE.Mesh | null;
-    const leftLeg = this.player.avatarGroup.getObjectByName('leftLeg') as THREE.Mesh | null;
-    const rightLeg = this.player.avatarGroup.getObjectByName('rightLeg') as THREE.Mesh | null;
+  private updateBedSleepAnimation(_delta: number, elapsed: number): void {
+    const bones = extractHumanRigBones(this.player.avatarGroup, '-Z');
+    const { hips, spine, leftArm, rightArm, leftForearm, rightForearm, leftLeg, rightLeg, leftShin, rightShin } = bones;
 
-    const mattressY = this.bedMattressWorldPos.y; // 0.88
-    const sleepTotal = this.config!.duration; // e.g. 4.0s
+    const mattressY = this.bedMattressWorldPos.y;
+    const sleepTotal = this.config!.duration;
 
     // Phase 1: 0.0s to 0.7s: Sits on mattress edge
     if (elapsed < 0.7) {
       this.sleepPhase = 'sit_edge';
       const t = elapsed / 0.7;
-      // Smoothly move from edge of bed to sitting on mattress rim
-      const rimPos = new THREE.Vector3(
+      const rimPos = HouseInteractionController._tmpVecA.set(
         this.bedStandWorldPos.x * 0.4 + this.bedMattressWorldPos.x * 0.6,
-        mattressY - 0.25,
+        mattressY - 0.16,
         this.bedMattressWorldPos.z
       );
       this.player.position.lerp(rimPos, t);
-      // Legs bend down over edge
-      if (leftLeg) leftLeg.rotation.x = -Math.PI / 2.5;
-      if (rightLeg) rightLeg.rotation.x = -Math.PI / 2.5;
-      if (leftArm) leftArm.rotation.x = -Math.PI / 4;
-      if (rightArm) rightArm.rotation.x = -Math.PI / 4;
+      if (hips) hips.position.y = THREE.MathUtils.lerp(bones.hipsRestY, bones.hipsRestY - 0.24, t);
+      if (leftLeg) leftLeg.rotation.x = Math.PI / 2.2;
+      if (rightLeg) rightLeg.rotation.x = Math.PI / 2.2;
+      if (leftShin) leftShin.rotation.x = -Math.PI / 2.2;
+      if (rightShin) rightShin.rotation.x = -Math.PI / 2.2;
+      if (leftArm) leftArm.rotation.x = 0.35;
+      if (rightArm) rightArm.rotation.x = 0.35;
+      if (leftForearm) leftForearm.rotation.x = 0.48;
+      if (rightForearm) rightForearm.rotation.x = 0.48;
     }
     // Phase 2: 0.7s to 1.4s: Reclines smoothly onto mattress surface
     else if (elapsed < 1.4) {
       this.sleepPhase = 'recline';
       const t = (elapsed - 0.7) / 0.7;
-      // Player center moves to center of mattress ON TOP of bed
-      const targetBedCenter = new THREE.Vector3(
+      const targetBedCenter = HouseInteractionController._tmpVecB.set(
         this.bedMattressWorldPos.x,
-        mattressY + 0.04, // Resiliently ON TOP of mattress
+        mattressY + 0.08,
         this.bedMattressWorldPos.z
       );
       this.player.position.lerp(targetBedCenter, t);
+      if (hips) hips.position.y = THREE.MathUtils.lerp(bones.hipsRestY - 0.24, bones.hipsRestY, t);
 
-      // Smoothly rotate body from sitting to lying flat on back
       this.player.avatarGroup.rotation.x = THREE.MathUtils.lerp(0, -Math.PI / 2, t);
-      // Align head towards headboard (+Z) and feet towards (-Z)
       this.player.yaw = THREE.MathUtils.lerp(this.player.yaw, Math.PI, t);
 
-      // Legs straighten onto mattress
-      if (leftLeg) leftLeg.rotation.x = THREE.MathUtils.lerp(-Math.PI / 2.5, 0, t);
-      if (rightLeg) rightLeg.rotation.x = THREE.MathUtils.lerp(-Math.PI / 2.5, 0, t);
-      // Arms relax beside body
-      if (leftArm) leftArm.rotation.x = THREE.MathUtils.lerp(-Math.PI / 4, 0.05, t);
-      if (rightArm) rightArm.rotation.x = THREE.MathUtils.lerp(-Math.PI / 4, 0.05, t);
+      if (leftLeg) leftLeg.rotation.x = THREE.MathUtils.lerp(Math.PI / 2.2, 0.04, t);
+      if (rightLeg) rightLeg.rotation.x = THREE.MathUtils.lerp(Math.PI / 2.2, 0.04, t);
+      if (leftShin) leftShin.rotation.x = THREE.MathUtils.lerp(-Math.PI / 2.2, -0.06, t);
+      if (rightShin) rightShin.rotation.x = THREE.MathUtils.lerp(-Math.PI / 2.2, -0.06, t);
+      if (leftArm) leftArm.rotation.x = THREE.MathUtils.lerp(0.35, 0.06, t);
+      if (rightArm) rightArm.rotation.x = THREE.MathUtils.lerp(0.35, 0.06, t);
+      if (leftForearm) leftForearm.rotation.x = THREE.MathUtils.lerp(0.48, 0.18, t);
+      if (rightForearm) rightForearm.rotation.x = THREE.MathUtils.lerp(0.48, 0.18, t);
     }
     // Phase 3: 1.4s to (total - 0.8s): Peaceful sleeping with breathing on mattress
     else if (elapsed < sleepTotal - 0.8) {
       this.sleepPhase = 'sleeping';
-      // Firmly keep player on top of mattress
       this.player.position.x = this.bedMattressWorldPos.x;
       this.player.position.z = this.bedMattressWorldPos.z;
 
-      // Subtle breathing motion: chest/torso rises and falls gently
       const breathe = Math.sin(elapsed * 2.2) * 0.014;
-      this.player.position.y = mattressY + 0.04 + breathe;
+      this.player.position.y = mattressY + 0.08 + breathe;
+      if (hips) hips.position.y = bones.hipsRestY;
+      if (spine) spine.rotation.set(0, 0, 0);
 
       this.player.avatarGroup.rotation.x = -Math.PI / 2;
       this.player.yaw = Math.PI;
 
-      if (leftLeg) leftLeg.rotation.x = 0.02;
-      if (rightLeg) rightLeg.rotation.x = 0.02;
-      if (leftArm) leftArm.rotation.x = 0.08;
-      if (rightArm) rightArm.rotation.x = 0.08;
+      if (leftLeg) leftLeg.rotation.x = 0.04;
+      if (rightLeg) rightLeg.rotation.x = 0.04;
+      if (leftShin) leftShin.rotation.x = -0.08;
+      if (rightShin) rightShin.rotation.x = -0.08;
+      if (leftArm) leftArm.rotation.x = 0.06;
+      if (rightArm) rightArm.rotation.x = 0.06;
     }
     // Phase 4: Wake up: upper body rises to sitting position
     else if (elapsed < sleepTotal - 0.2) {
       this.sleepPhase = 'wake_sit';
       const t = (elapsed - (sleepTotal - 0.8)) / 0.6;
-      // Rises from lying to sitting up on mattress
       this.player.avatarGroup.rotation.x = THREE.MathUtils.lerp(-Math.PI / 2, 0, t);
       this.player.position.x = THREE.MathUtils.lerp(this.bedMattressWorldPos.x, this.bedStandWorldPos.x * 0.4 + this.bedMattressWorldPos.x * 0.6, t);
-      this.player.position.y = THREE.MathUtils.lerp(mattressY + 0.04, mattressY - 0.25, t);
+      this.player.position.y = THREE.MathUtils.lerp(mattressY + 0.08, mattressY - 0.16, t);
+      if (hips) hips.position.y = THREE.MathUtils.lerp(bones.hipsRestY, bones.hipsRestY - 0.24, t);
 
-      if (leftLeg) leftLeg.rotation.x = THREE.MathUtils.lerp(0, -Math.PI / 2.5, t);
-      if (rightLeg) rightLeg.rotation.x = THREE.MathUtils.lerp(0, -Math.PI / 2.5, t);
+      if (leftLeg) leftLeg.rotation.x = THREE.MathUtils.lerp(0.04, Math.PI / 2.2, t);
+      if (rightLeg) rightLeg.rotation.x = THREE.MathUtils.lerp(0.04, Math.PI / 2.2, t);
+      if (leftShin) leftShin.rotation.x = THREE.MathUtils.lerp(-0.08, -Math.PI / 2.2, t);
+      if (rightShin) rightShin.rotation.x = THREE.MathUtils.lerp(-0.08, -Math.PI / 2.2, t);
     }
     // Phase 5: Stands up beside bed on the floor
     else {
@@ -514,44 +564,82 @@ export class HouseInteractionController {
       this.player.position.lerp(this.bedStandWorldPos, t);
       this.player.avatarGroup.rotation.x = 0;
       this.player.yaw = this.config!.targetYaw;
+      if (hips) hips.position.y = THREE.MathUtils.lerp(bones.hipsRestY - 0.24, bones.hipsRestY, t);
       if (leftLeg) leftLeg.rotation.x = 0;
       if (rightLeg) rightLeg.rotation.x = 0;
+      if (leftShin) leftShin.rotation.x = -0.04;
+      if (rightShin) rightShin.rotation.x = -0.04;
       if (leftArm) leftArm.rotation.x = 0;
       if (rightArm) rightArm.rotation.x = 0;
     }
   }
 
   private restoreAvatarPostures(t: number): void {
-    const leftArm = this.player.avatarGroup.getObjectByName('leftArm') as THREE.Mesh | null;
-    const rightArm = this.player.avatarGroup.getObjectByName('rightArm') as THREE.Mesh | null;
-    const leftLeg = this.player.avatarGroup.getObjectByName('leftLeg') as THREE.Mesh | null;
-    const rightLeg = this.player.avatarGroup.getObjectByName('rightLeg') as THREE.Mesh | null;
+    const bones = extractHumanRigBones(this.player.avatarGroup, '-Z');
+    const { hips, spine, head, leftArm, rightArm, leftForearm, rightForearm, leftLeg, rightLeg, leftShin, rightShin, leftFoot, rightFoot } = bones;
 
     this.player.avatarGroup.rotation.x = THREE.MathUtils.lerp(this.player.avatarGroup.rotation.x, 0, t);
     this.player.avatarGroup.rotation.z = THREE.MathUtils.lerp(this.player.avatarGroup.rotation.z, 0, t);
 
-    // Return to approach position on floor if standing up from seat/bed
     if (this.config) {
       this.player.position.y = THREE.MathUtils.lerp(this.player.position.y, this.config.approachPos.y, t);
     }
 
+    if (hips) {
+      hips.position.y = THREE.MathUtils.lerp(hips.position.y, bones.hipsRestY, t);
+      hips.position.x = THREE.MathUtils.lerp(hips.position.x, 0, t);
+    }
+    if (spine) {
+      spine.rotation.x = THREE.MathUtils.lerp(spine.rotation.x, 0, t);
+      spine.rotation.z = THREE.MathUtils.lerp(spine.rotation.z, 0, t);
+    }
+    if (head) {
+      head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, 0, t);
+      head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, 0, t);
+    }
     if (leftLeg) leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, 0, t);
     if (rightLeg) rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0, t);
-    if (leftArm) leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, 0, t);
-    if (rightArm) rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -Math.PI / 4, t);
+    if (leftShin) leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, -0.04, t);
+    if (rightShin) rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, -0.04, t);
+    if (leftFoot) leftFoot.rotation.x = THREE.MathUtils.lerp(leftFoot.rotation.x, 0, t);
+    if (rightFoot) rightFoot.rotation.x = THREE.MathUtils.lerp(rightFoot.rotation.x, 0, t);
+    if (leftArm) {
+      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, 0, t);
+      leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, -0.065, t);
+    }
+    if (rightArm) {
+      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, 0, t);
+      rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, 0.065, t);
+    }
+    if (leftForearm) leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, 0.16, t);
+    if (rightForearm) rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, 0.16, t);
   }
 
   private resetAvatarPostures(): void {
     this.player.avatarGroup.rotation.x = 0;
     this.player.avatarGroup.rotation.z = 0;
-    const leftArm = this.player.avatarGroup.getObjectByName('leftArm') as THREE.Mesh | null;
-    const rightArm = this.player.avatarGroup.getObjectByName('rightArm') as THREE.Mesh | null;
-    const leftLeg = this.player.avatarGroup.getObjectByName('leftLeg') as THREE.Mesh | null;
-    const rightLeg = this.player.avatarGroup.getObjectByName('rightLeg') as THREE.Mesh | null;
-
-    if (leftLeg) leftLeg.rotation.x = 0;
-    if (rightLeg) rightLeg.rotation.x = 0;
-    if (leftArm) leftArm.rotation.x = 0;
-    if (rightArm) rightArm.rotation.x = -Math.PI / 4;
+    const bones = extractHumanRigBones(this.player.avatarGroup, '-Z');
+    if (bones.hips) {
+      bones.hips.position.set(0, bones.hipsRestY, 0);
+      bones.hips.rotation.set(0, 0, 0);
+    }
+    if (bones.spine) bones.spine.rotation.set(0, 0, 0);
+    if (bones.head) bones.head.rotation.set(0, 0, 0);
+    if (bones.leftLeg) bones.leftLeg.rotation.x = 0;
+    if (bones.rightLeg) bones.rightLeg.rotation.x = 0;
+    if (bones.leftShin) bones.leftShin.rotation.x = -0.04;
+    if (bones.rightShin) bones.rightShin.rotation.x = -0.04;
+    if (bones.leftFoot) bones.leftFoot.rotation.x = 0;
+    if (bones.rightFoot) bones.rightFoot.rotation.x = 0;
+    if (bones.leftArm) {
+      bones.leftArm.rotation.x = 0;
+      bones.leftArm.rotation.z = -0.065;
+    }
+    if (bones.rightArm) {
+      bones.rightArm.rotation.x = 0;
+      bones.rightArm.rotation.z = 0.065;
+    }
+    if (bones.leftForearm) bones.leftForearm.rotation.x = 0.16;
+    if (bones.rightForearm) bones.rightForearm.rotation.x = 0.16;
   }
 }

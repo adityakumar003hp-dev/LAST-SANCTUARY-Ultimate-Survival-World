@@ -35,9 +35,17 @@ export interface DrivableVehicleInstance {
   strobeTimer: number;
   wheels: THREE.Object3D[];
   handlebarsOrSteer?: THREE.Object3D;
+  steerAngle: number;
+  driftSlipAngle: number;
+  suspPitch: number;
+  suspRoll: number;
+  terrainPitch: number;
+  terrainRoll: number;
 }
 
 export class VehicleParkingManager {
+  private static readonly _tmpCurVec = new THREE.Vector3();
+  private static readonly _tmpNextVec = new THREE.Vector3();
   public scene: THREE.Scene;
   public vehicles: Map<string, DrivableVehicleInstance> = new Map();
   public activeVehicleId: string | null = null;
@@ -358,6 +366,12 @@ export class VehicleParkingManager {
         strobeLight,
         strobeTimer: 0,
         wheels,
+        steerAngle: 0,
+        driftSlipAngle: 0,
+        suspPitch: 0,
+        suspRoll: 0,
+        terrainPitch: 0,
+        terrainRoll: 0,
       });
     }
   }
@@ -1220,65 +1234,87 @@ export class VehicleParkingManager {
     if (!v || !v.state.isOccupied) return;
 
     const def = v.def;
+    const prevSpeed = v.currentSpeed;
+    const isGroundWheeled = def.type !== 'motorboat' && def.type !== 'news_helicopter';
+    const isHandbrake = Boolean(input.jump) && isGroundWheeled;
 
-    // Acceleration & Braking with gear shifting
-    if (input.forward && (def.fuelType === 'pedal' || v.state.batteryPercent > 0)) {
-      v.currentSpeed = Math.min(def.maxSpeed, v.currentSpeed + def.accel * delta);
+    // 2. Progressive throttle, responsive braking & natural rolling drag
+    const hasFuel = def.fuelType === 'pedal' || v.state.batteryPercent > 0;
+    if (isHandbrake && Math.abs(v.currentSpeed) > 0.2) {
+      const brakeRate = Math.max(def.drag * 3.1, 11.5);
+      if (v.currentSpeed > 0) v.currentSpeed = Math.max(0, v.currentSpeed - brakeRate * delta);
+      else v.currentSpeed = Math.min(0, v.currentSpeed + brakeRate * delta);
+    } else if (input.forward && hasFuel) {
+      const torqueCurve = v.currentSpeed < 0 ? 1.85 : 1.0 - Math.min(0.45, Math.max(0, v.currentSpeed / def.maxSpeed) * 0.45);
+      v.currentSpeed = Math.min(def.maxSpeed, v.currentSpeed + def.accel * torqueCurve * delta);
       v.state.gear = 'D';
       if (def.fuelType !== 'pedal') {
         v.state.batteryPercent = Math.max(0, v.state.batteryPercent - delta * 0.12);
       }
-    } else if (input.backward && (def.fuelType === 'pedal' || v.state.batteryPercent > 0)) {
-      v.currentSpeed = Math.max(-8.5, v.currentSpeed - def.accel * 0.75 * delta);
-      v.state.gear = 'R';
+    } else if (input.backward && hasFuel) {
+      const brakeMult = v.currentSpeed > 0.5 ? 2.15 : 0.78;
+      v.currentSpeed = Math.max(-9.5, v.currentSpeed - def.accel * brakeMult * delta);
+      v.state.gear = v.currentSpeed < -0.15 ? 'R' : 'D';
     } else {
-      // Natural rolling friction
+      const aeroDrag = def.drag * (0.75 + Math.abs(v.currentSpeed) / Math.max(8, def.maxSpeed) * 0.65);
       if (v.currentSpeed > 0) {
-        v.currentSpeed = Math.max(0, v.currentSpeed - def.drag * delta);
+        v.currentSpeed = Math.max(0, v.currentSpeed - aeroDrag * delta);
       } else if (v.currentSpeed < 0) {
-        v.currentSpeed = Math.min(0, v.currentSpeed + def.drag * delta);
+        v.currentSpeed = Math.min(0, v.currentSpeed + aeroDrag * delta);
       }
-      if (Math.abs(v.currentSpeed) < 0.1) {
+      if (Math.abs(v.currentSpeed) < 0.08) {
+        v.currentSpeed = 0;
         v.state.gear = 'P';
       }
     }
 
     // Dynamic Engine RPM calculation
-    const speedRatio = Math.abs(v.currentSpeed) / def.maxSpeed;
+    const speedRatio = Math.min(1.0, Math.abs(v.currentSpeed) / Math.max(1, def.maxSpeed));
     if (def.fuelType === 'pedal') {
-      v.state.rpm = Math.round(speedRatio * 90); // Pedal cadence RPM
+      v.state.rpm = Math.round(speedRatio * 92);
     } else {
-      v.state.rpm = Math.round(800 + speedRatio * 5200); // 800 idle - 6000 redline
+      const shiftProgress = (speedRatio * 4.0) % 1.0;
+      const revBase = 850 + speedRatio * 3400 + shiftProgress * 1750;
+      v.state.rpm = Math.round(THREE.MathUtils.clamp(revBase, 800, 6200));
     }
 
-    // Steering (helicopter can yaw in place too)
-    if (Math.abs(v.currentSpeed) > 0.15 || def.type === 'news_helicopter') {
-      const dir = v.currentSpeed >= -0.05 ? 1 : -1;
-      if (input.left) {
-        v.state.rotationY += def.steerSpeed * delta * dir;
-      }
-      if (input.right) {
-        v.state.rotationY -= def.steerSpeed * delta * dir;
-      }
+    // 3. Smooth damped steering & speed-sensitive turn curve + handbrake drift
+    const rawSteer = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+    const steerLambda = rawSteer !== 0 ? 9.5 : 12.5;
+    v.steerAngle = THREE.MathUtils.damp(v.steerAngle, rawSteer, steerLambda, delta);
+
+    const speedTurnScale = THREE.MathUtils.lerp(1.0, 0.56, speedRatio);
+    const lowSpeedAuthority = def.type === 'news_helicopter' ? 1.0 : THREE.MathUtils.clamp(Math.abs(v.currentSpeed) / 2.2, 0, 1);
+    const dir = v.currentSpeed >= -0.05 ? 1 : -1;
+    const driftTurnBoost = isHandbrake && Math.abs(v.currentSpeed) > 3.5 ? 1.42 : 1.0;
+
+    if (Math.abs(v.steerAngle) > 0.005 && (lowSpeedAuthority > 0.02 || def.type === 'news_helicopter')) {
+      v.state.rotationY += v.steerAngle * def.steerSpeed * speedTurnScale * lowSpeedAuthority * driftTurnBoost * dir * delta;
     }
 
-    // Position integration along forward heading vector with solid collider check
+    const targetSlip = isHandbrake && Math.abs(v.currentSpeed) > 3.5
+      ? THREE.MathUtils.clamp(v.steerAngle * 0.28 * Math.min(1, Math.abs(v.currentSpeed) / 10), -0.30, 0.30)
+      : 0;
+    v.driftSlipAngle = THREE.MathUtils.damp(v.driftSlipAngle, targetSlip, isHandbrake ? 7.5 : 6.0, delta);
+
+    // 4. Position integration along travel heading with zero-allocation collider resolution
+    const travelYaw = v.state.rotationY - v.driftSlipAngle * 0.45;
     const moveDist = v.currentSpeed * delta;
     const prevX = v.state.position[0];
     const prevZ = v.state.position[2];
-    const desiredX = prevX + Math.sin(v.state.rotationY) * moveDist;
-    const desiredZ = prevZ + Math.cos(v.state.rotationY) * moveDist;
+    const desiredX = prevX + Math.sin(travelYaw) * moveDist;
+    const desiredZ = prevZ + Math.cos(travelYaw) * moveDist;
 
     const physMgr = UnifiedPhysicsManager.getInstance();
-    if (physMgr && v.def.type !== 'motorboat' && v.def.type !== 'news_helicopter') {
-      const radius = v.def.type === 'bicycle' || v.def.type === 'motorbike' ? 0.65 : 1.35;
-      const curVec = new THREE.Vector3(prevX, 0.35, prevZ);
-      const nextVec = new THREE.Vector3(desiredX, 0.35, desiredZ);
+    if (physMgr && isGroundWheeled) {
+      const radius = def.type === 'bicycle' || def.type === 'motorbike' ? 0.65 : 1.35;
+      const curVec = VehicleParkingManager._tmpCurVec.set(prevX, 0.35, prevZ);
+      const nextVec = VehicleParkingManager._tmpNextVec.set(desiredX, 0.35, desiredZ);
       const res = physMgr.resolveMovement(curVec, nextVec, radius, 1.9);
       v.state.position[0] = res.resolvedPos.x;
       v.state.position[2] = res.resolvedPos.z;
       if (res.collided) {
-        v.currentSpeed *= 0.25;
+        v.currentSpeed *= 0.38;
       }
     } else {
       v.state.position[0] = desiredX;
@@ -1289,11 +1325,13 @@ export class VehicleParkingManager {
     if (!v.state.odometerKm) v.state.odometerKm = 0;
     v.state.odometerKm += Math.hypot(v.state.position[0] - prevX, v.state.position[2] - prevZ) / 1000;
 
-    // Follow terrain, water, or helicopter altitude controls
+    // 5. Follow terrain, water, or helicopter altitude smoothly
     const groundY = TerrainGenerator.getHeight(v.state.position[0], v.state.position[2], worldSeed);
-    if (v.def.type === 'motorboat') {
-      v.state.position[1] = Math.max(0.08, groundY + 0.18);
-    } else if (v.def.type === 'news_helicopter') {
+    if (def.type === 'motorboat') {
+      const waveBob = Math.sin(performance.now() * 0.0028) * 0.045;
+      const targetBoatY = Math.max(0.08, groundY + 0.18 + waveBob);
+      v.state.position[1] = THREE.MathUtils.damp(v.state.position[1], targetBoatY, 12, delta);
+    } else if (def.type === 'news_helicopter') {
       const inHelipad =
         Math.abs(v.state.position[0] - 66) <= 13 &&
         Math.abs(v.state.position[2] - (-28)) <= 10;
@@ -1304,29 +1342,64 @@ export class VehicleParkingManager {
       else if (Math.abs(v.currentSpeed) > 2.5 && nextY < minHeliY + 1.8) nextY += 2.2 * delta;
       v.state.position[1] = Math.max(minHeliY, Math.min(110, nextY));
     } else {
-      v.state.position[1] = Math.max(0.35, groundY + 0.35);
+      const targetGroundY = Math.max(0.35, groundY + 0.35);
+      v.state.position[1] = THREE.MathUtils.damp(v.state.position[1], targetGroundY, 22, delta);
     }
 
-    // Update 3D mesh position & orientation
-    v.mesh.position.set(v.state.position[0], v.state.position[1], v.state.position[2]);
-    v.mesh.rotation.y = v.state.rotationY;
+    // 6. Terrain slope alignment + dynamic GTA suspension pitch/roll
+    const fwdX = Math.sin(v.state.rotationY);
+    const fwdZ = Math.cos(v.state.rotationY);
+    const rightX = fwdZ;
+    const rightZ = -fwdX;
 
-    // Motorbike bank / helicopter pitch animation
-    if (v.def.type === 'motorbike') {
-      const leanTarget = input.left ? 0.35 : input.right ? -0.35 : 0;
-      v.mesh.rotation.z = THREE.MathUtils.damp(v.mesh.rotation.z, leanTarget, 8.0, delta);
-    } else if (v.def.type === 'news_helicopter') {
-      const pitchTarget = THREE.MathUtils.clamp(v.currentSpeed / def.maxSpeed, -0.4, 1) * 0.16;
-      v.mesh.rotation.x = THREE.MathUtils.damp(v.mesh.rotation.x, pitchTarget, 5.0, delta);
-      v.mesh.rotation.z = 0;
+    if (isGroundWheeled) {
+      const hFront = TerrainGenerator.getHeight(v.state.position[0] + fwdX * 1.6, v.state.position[2] + fwdZ * 1.6, worldSeed);
+      const hBack = TerrainGenerator.getHeight(v.state.position[0] - fwdX * 1.6, v.state.position[2] - fwdZ * 1.6, worldSeed);
+      const hRight = TerrainGenerator.getHeight(v.state.position[0] + rightX * 0.95, v.state.position[2] + rightZ * 0.95, worldSeed);
+      const hLeft = TerrainGenerator.getHeight(v.state.position[0] - rightX * 0.95, v.state.position[2] - rightZ * 0.95, worldSeed);
+
+      const targetTerrainPitch = THREE.MathUtils.clamp(-Math.atan2(hFront - hBack, 3.2), -0.42, 0.42);
+      const targetTerrainRoll = THREE.MathUtils.clamp(Math.atan2(hRight - hLeft, 1.9), -0.35, 0.35);
+      v.terrainPitch = THREE.MathUtils.damp(v.terrainPitch, targetTerrainPitch, 9.0, delta);
+      v.terrainRoll = THREE.MathUtils.damp(v.terrainRoll, targetTerrainRoll, 9.0, delta);
     } else {
-      v.mesh.rotation.x = 0;
-      v.mesh.rotation.z = 0;
+      v.terrainPitch = THREE.MathUtils.damp(v.terrainPitch, 0, 8.0, delta);
+      v.terrainRoll = THREE.MathUtils.damp(v.terrainRoll, 0, 8.0, delta);
     }
 
-    // Wheel spin animation
+    const longAccel = (v.currentSpeed - prevSpeed) / Math.max(0.001, delta);
+    const clampedAccel = THREE.MathUtils.clamp(longAccel / Math.max(6, def.accel), -1.2, 1.2);
+    if (def.type === 'motorbike' || def.type === 'bicycle') {
+      const leanTarget = v.steerAngle * (0.16 + speedRatio * 0.28) * (v.currentSpeed >= -0.1 ? 1 : -1);
+      v.suspRoll = THREE.MathUtils.damp(v.suspRoll, leanTarget, 9.0, delta);
+      v.suspPitch = THREE.MathUtils.damp(v.suspPitch, -clampedAccel * 0.045, 10.0, delta);
+    } else if (def.type === 'news_helicopter') {
+      const pitchTarget = THREE.MathUtils.clamp(v.currentSpeed / def.maxSpeed, -0.4, 1) * 0.18;
+      v.suspPitch = THREE.MathUtils.damp(v.suspPitch, pitchTarget, 5.5, delta);
+      v.suspRoll = THREE.MathUtils.damp(v.suspRoll, v.steerAngle * 0.14, 5.5, delta);
+    } else if (def.type === 'motorboat') {
+      v.suspPitch = THREE.MathUtils.damp(v.suspPitch, -speedRatio * 0.075 - clampedAccel * 0.04, 6.0, delta);
+      v.suspRoll = THREE.MathUtils.damp(v.suspRoll, -v.steerAngle * speedRatio * 0.16, 7.0, delta);
+    } else {
+      v.suspPitch = THREE.MathUtils.damp(v.suspPitch, -clampedAccel * 0.032, 10.0, delta);
+      v.suspRoll = THREE.MathUtils.damp(v.suspRoll, -v.steerAngle * speedRatio * 0.058, 9.0, delta);
+    }
+
+    // 7. Update 3D mesh position & orientation
+    v.mesh.position.set(v.state.position[0], v.state.position[1], v.state.position[2]);
+    v.mesh.rotation.order = 'YXZ';
+    v.mesh.rotation.y = v.state.rotationY + v.driftSlipAngle;
+    v.mesh.rotation.x = v.terrainPitch + v.suspPitch;
+    v.mesh.rotation.z = v.terrainRoll + v.suspRoll;
+
+    // 8. Front-wheel steering angle + smooth wheel spin
     const spinDelta = (v.currentSpeed * delta) / 0.45;
+    const frontSteerVisual = v.steerAngle * 0.44;
     for (const w of v.wheels) {
+      w.rotation.order = 'YXZ';
+      if (w.position.z > 0.25) {
+        w.rotation.y = frontSteerVisual;
+      }
       w.rotation.x += spinDelta;
     }
   }
