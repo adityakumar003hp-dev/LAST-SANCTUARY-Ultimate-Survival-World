@@ -8,6 +8,7 @@ import { BiomeGenerator } from './BiomeGenerator';
 import { WorldCoordinates } from './WorldCoordinates';
 import { RealEarthDataset, EarthGeoSample } from '../geo/RealEarthDataset';
 import { isProtectedSpawnZone } from './ProtectedSpawnZones';
+import { getLandmarkTerrainSample } from '../landmarks/LandmarkCatalog';
 
 export class TerrainGenerator {
   /**
@@ -110,10 +111,16 @@ export class TerrainGenerator {
     );
     const urbanClearBlend = Math.min(1.0, Math.min(compoundEdgeDist, townEdgeDist) / 16);
 
+    const rawResult = height * (0.2 + 0.8 * militaryFlatten) * urbanClearBlend;
+    const landmarkY = getLandmarkTerrainSample(x, z, rawResult);
+    if (landmarkY !== null) {
+      return landmarkY;
+    }
+
     if (isProtectedSpawnZone(x, z)) {
       return 0;
     }
-    return height * (0.2 + 0.8 * militaryFlatten) * urbanClearBlend;
+    return rawResult;
   }
 
   /**

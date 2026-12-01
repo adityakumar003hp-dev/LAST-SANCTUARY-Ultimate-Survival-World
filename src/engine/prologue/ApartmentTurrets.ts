@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ZombieManager } from '../ZombieManager';
 import { WildlifeManager } from '../WildlifeManager';
 import { soundEngine } from '../../utils/audio';
+import { COMPOUND_PERIMETER, COMPOUND_PERIMETER_TOWERS } from './CompoundPerimeterConfig';
 
 export interface SentryTurretState {
   id: string;
@@ -201,28 +202,14 @@ export class ApartmentTurrets {
       muzzle: muzzleGeo,
     };
 
-    // Exactly 20 armed AI sentries mounted across the expanded 100 x 126.5 m perimeter:
-    // two flanking each of the five gates (10) plus ten along the 20 perimeter towers/walls.
-    const perimeter = [
-      // Gate 1: main 12 m vehicle entrance (south wall, local X=0, Z=-75.5).
-      [-7.0, 8.0, -74.5, Math.PI], [7.0, 8.0, -74.5, Math.PI],
-      // Gate 2: west pedestrian entrance (west wall, local X=-82, Z=0).
-      [-82.0, 8.0, -3.0, Math.PI / 2], [-82.0, 8.0, 3.0, Math.PI / 2],
-      // Gate 3: east emergency pedestrian entrance (east wall, local X=+18, Z=-24).
-      [18.0, 8.0, -27.0, -Math.PI / 2], [18.0, 8.0, -21.0, -Math.PI / 2],
-      // Gate 4: south vehicle entrance straight to Garage (south wall, local X=-48, Z=-75.5).
-      [-53.0, 8.0, -74.5, Math.PI], [-43.0, 8.0, -74.5, Math.PI],
-      // Gate 5: north vehicle entrance (north wall, local X=-24, Z=+51.0).
-      [-29.0, 8.0, 50.0, 0], [-19.0, 8.0, 50.0, 0],
-      // Remaining ten sentries distributed on perimeter towers and walls.
-      [-68.0, 6.0, 50.0, 0], [8.0, 6.0, 50.0, 0],
-      [-70.0, 6.0, -74.5, Math.PI], [-25.0, 6.0, -74.5, Math.PI], [14.0, 6.0, -74.5, Math.PI],
-      [-82.0, 8.8, -43.0, Math.PI / 2], [-82.0, 8.8, 34.0, Math.PI / 2],
-      [18.0, 8.8, -43.0, -Math.PI / 2], [18.0, 8.8, 6.0, -Math.PI / 2], [18.0, 8.8, 34.0, -Math.PI / 2],
-    ] as const;
-    perimeter.forEach(([x, y, z, yaw], index) => {
-      this.createTurret(`turret_compound_${String(index + 1).padStart(2, '0')}`, new THREE.Vector3(x, y, z), yaw);
-    });
+    // Exactly 20 armed AI sentries mounted flush on the 20 Perimeter Security Tower armored decks.
+    for (const tower of COMPOUND_PERIMETER_TOWERS) {
+      this.createTurret(
+        tower.turretId,
+        new THREE.Vector3(tower.x, COMPOUND_PERIMETER.turretMountY, tower.z),
+        tower.yaw
+      );
+    }
   }
 
   private createTurret(id: string, localPos: THREE.Vector3, defaultYaw: number) {

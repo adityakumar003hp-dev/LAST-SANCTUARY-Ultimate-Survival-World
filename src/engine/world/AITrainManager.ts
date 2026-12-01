@@ -1343,6 +1343,7 @@ export class AITrainManager {
       sleepers.setMatrixAt(i, matrix);
     }
     sleepers.instanceMatrix.needsUpdate = true;
+    sleepers.computeBoundingSphere();
     group.add(sleepers);
 
     this.scene.add(group);

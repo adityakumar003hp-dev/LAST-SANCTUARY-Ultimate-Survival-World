@@ -42,7 +42,7 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
       <div className="relative w-full flex items-start justify-between px-3 sm:px-6 pt-[max(0.5rem,var(--sat))] pointer-events-none">
         {/* Objective Toast (Left/Center slot, non-colliding) */}
         {objective && phase !== 'completed' && (
-          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-amber-500/40 bg-neutral-950/92 px-3 py-1.5 sm:px-4 sm:py-2 text-xs text-neutral-100 shadow-2xl max-w-[calc(100vw-120px)] sm:max-w-md animate-in fade-in slide-in-from-top-2">
+          <div className="pointer-events-none flex items-center gap-2 rounded-xl border border-amber-500/40 bg-neutral-950/92 px-3 py-1.5 sm:px-4 sm:py-2 text-xs text-neutral-100 shadow-2xl max-w-[calc(100vw-120px)] sm:max-w-md animate-in fade-in slide-in-from-top-2">
             <span className="flex h-2 w-2 rounded-full bg-amber-400 shrink-0 animate-pulse" />
             <div className="flex flex-col min-w-0">
               <span className="font-bold text-amber-400 uppercase tracking-wider text-[9px] sm:text-[10px]">
@@ -96,7 +96,7 @@ export const CinematicOverlay: React.FC<CinematicOverlayProps> = ({
       {/* Subtitle / Dialogue Card (Placed safely ABOVE bottom controls) */}
       <div className="relative w-full flex flex-col items-center justify-end px-3 sm:px-6 pb-[calc(max(0.5rem,var(--sab))+5.5rem)] sm:pb-[calc(max(0.5rem,var(--sab))+4.5rem)] pointer-events-none">
         {subtitle && (
-          <div className="pointer-events-auto w-full max-w-lg rounded-2xl border border-neutral-800/90 bg-neutral-950/92 p-3 sm:p-4 shadow-2xl transition-all animate-in fade-in slide-in-from-bottom-2">
+          <div className="pointer-events-none w-full max-w-lg rounded-2xl border border-neutral-800/90 bg-neutral-950/92 p-3 sm:p-4 shadow-2xl transition-all animate-in fade-in slide-in-from-bottom-2">
             <div className="flex items-center gap-2 mb-1">
               <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-amber-400">
                 {subtitle.speaker}

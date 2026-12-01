@@ -66,6 +66,8 @@ import { Orion9ComplexManager } from './world/Orion9ComplexManager';
 import { RailwayRestorationComplex } from './world/RailwayRestorationComplex';
 import { LostSettlementManager } from './world/LostSettlementManager';
 import { CampaignCinematicDirector } from './campaign/CampaignCinematicDirector';
+import { LandmarkManager, type LandmarkInteractionCallbacks } from './landmarks/LandmarkManager';
+import type { LandmarkTerminalSnapshot } from './landmarks/LandmarkTypes';
 
 export interface GameEngineCallbacks {
   onStatsChange: (stats: PlayerStats) => void;
@@ -135,6 +137,8 @@ export interface GameEngineCallbacks {
   onMediaSnapshot?: (snapshot: GlobalMediaSnapshot) => void;
   onOpenMediaDashboard?: () => void;
   onOpenEndingModal?: () => void;
+  onOpenLandmarkTerminal?: (snapshot: LandmarkTerminalSnapshot) => void;
+  onLandmarkUpdate?: () => void;
 }
 
 export class GameEngine {
@@ -182,6 +186,8 @@ export class GameEngine {
   public orion9Complex: Orion9ComplexManager;
   public railwayRestorationComplex: RailwayRestorationComplex;
   public lostSettlement: LostSettlementManager;
+  public landmarkManager: LandmarkManager;
+  private landmarkCallbacks: LandmarkInteractionCallbacks | null = null;
   public cinematicDirector: CampaignCinematicDirector;
   public earthOrigin: EarthOriginConfig = { ...DEFAULT_EARTH_ORIGIN };
 
@@ -689,6 +695,9 @@ export class GameEngine {
     this.orion9Complex = new Orion9ComplexManager(this.scene);
     this.railwayRestorationComplex = new RailwayRestorationComplex(this.scene);
     this.lostSettlement = new LostSettlementManager(this.scene);
+    this.landmarkManager = new LandmarkManager(this.scene, initialSave?.landmarkState);
+    this.player.landmarkManager = this.landmarkManager;
+    this.zombieMgr.floorElevationResolver = (x, y, z) => this.landmarkManager.getFloorElevationAt(x, y, z);
     this.cinematicDirector = new CampaignCinematicDirector(this);
 
     // Storyline Checkpoint Manager (Handles all 200 missions and exact checkpoint restoration)
@@ -1291,7 +1300,7 @@ export class GameEngine {
       this.camera.updateMatrixWorld();
       this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
 
-      this.updateLocalLightBudget();
+      this.updateLocalLightBudget(false, delta);
       this.updateWorldFrustumCulling();
       if (this.usePostProcessing && this.composer) {
         try {
@@ -1360,13 +1369,13 @@ export class GameEngine {
         if (cullRadius === undefined) {
           const box = new THREE.Box3().setFromObject(mesh);
           const sphere = box.getBoundingSphere(new THREE.Sphere());
-          cullRadius = Math.max(5.5, (Number.isFinite(sphere.radius) ? sphere.radius : 5.5) + 1.5);
+          cullRadius = Math.max(6.0, (Number.isFinite(sphere.radius) ? sphere.radius : 6.0) + 2.5);
           mesh.userData.__cullRadius = cullRadius;
           mesh.userData.__cullCenterY = Number.isFinite(sphere.center.y) ? sphere.center.y - mesh.position.y : 1.5;
         }
-        if (distSq < (18 + cullRadius) ** 2) {
+        if (distSq < (22 + cullRadius) ** 2) {
           mesh.visible = true;
-        } else if (distSq > 300 * 300) {
+        } else if (distSq > 320 * 320) {
           mesh.visible = false;
         } else {
           const centerYOffset = (mesh.userData.__cullCenterY as number) ?? 1.5;
@@ -1393,9 +1402,9 @@ export class GameEngine {
     return true;
   }
 
-  private updateLocalLightBudget(force: boolean = false) {
+  private updateLocalLightBudget(force: boolean = false, delta: number = 1 / 60) {
     if (!force) {
-      this.localLightBudgetTimer += 1 / 60;
+      this.localLightBudgetTimer += Math.min(0.05, Math.max(0.001, delta));
       if (this.localLightBudgetTimer < 0.25 && this.localLights.length) return;
     }
     this.localLightBudgetTimer = 0;
@@ -2040,6 +2049,7 @@ export class GameEngine {
     this.orion9Complex?.update(this.player.position, delta);
     this.railwayRestorationComplex?.update(delta, this.player.position);
     this.lostSettlement?.update(delta, this.player.position);
+    this.landmarkManager?.update(delta, this.player.position, this.playerStats, this.zombieMgr, this.getLandmarkCallbacks());
     this.updateMediaEcosystem(delta, wx);
     this.storylineManager?.updateLocationProgress(this.player.position);
     const rescuedNow = this.rescueManager.update(
@@ -2750,6 +2760,7 @@ export class GameEngine {
     let hitZombie: { z: ZombieEntity; dist: number } | null = null;
     for (const z of this.zombieMgr.zombies) {
       if (z.state === 'dead') continue;
+      if (Math.abs(z.position[1] - this.player.position.y) > 2.6) continue;
       const dx = z.position[0] - this.player.position.x;
       const dz = z.position[2] - this.player.position.z;
       const d = Math.hypot(dx, dz);
@@ -3725,6 +3736,11 @@ export class GameEngine {
       return;
     }
 
+    // 38 Explorable World Landmarks (airports, bases, hospitals, labs, bunkers, prison, etc.)
+    if (this.landmarkManager?.handleInteract(this.player.position, this.playerStats, this.getLandmarkCallbacks())) {
+      return;
+    }
+
     // Streamed Real-Earth & Regional Building Doorways
     if (this.applyInteriorInteractResult(this.interiorStreamingManager.handleInteract(this.player.position))) {
       return;
@@ -4410,6 +4426,79 @@ export class GameEngine {
     return { ok: true };
   }
 
+  private getLandmarkCallbacks(): LandmarkInteractionCallbacks {
+    if (!this.landmarkCallbacks) {
+      this.landmarkCallbacks = {
+        onPrompt: (msg: string) => this.callbacks.onInteractionPrompt(msg),
+        onSubtitle: (speaker: string, role: string, text: string) =>
+          this.callbacks.onPrologueSubtitle?.({
+            speaker,
+            role,
+            text,
+            duration: 5.5,
+          }),
+        onItemCollected: (itemId: string, count: number) => this.callbacks.onItemCollected(itemId, count),
+        onAddXP: (xp: number) => this.addXP(xp),
+        onOpenTerminal: (snapshot: LandmarkTerminalSnapshot) => {
+          this.callbacks.onOpenLandmarkTerminal?.(snapshot);
+        },
+        onBoostPowerGrid: (amount: number) => {
+          this.globalOutbreakSimulator.powerGridStability = Math.min(
+            1,
+            this.globalOutbreakSimulator.powerGridStability + amount
+          );
+          this.callbacks.onLandmarkUpdate?.();
+        },
+        onBoostWaterSupply: (liters: number) => {
+          this.waterManager.state.storageLiters = Math.min(
+            this.waterManager.state.maxCapacityLiters,
+            this.waterManager.state.storageLiters + liters
+          );
+          this.waterManager.state.cleanWaterLiters = Math.min(
+            this.waterManager.state.maxCapacityLiters,
+            this.waterManager.state.cleanWaterLiters + liters * 0.75
+          );
+        },
+      };
+    }
+    return this.landmarkCallbacks;
+  }
+
+  public getLandmarkTerminalSnapshot(landmarkId: string): LandmarkTerminalSnapshot | null {
+    if (!this.landmarkManager || !this.player) return null;
+    return this.landmarkManager.getTerminalSnapshot(landmarkId, this.player.position);
+  }
+
+  public selectLandmarkElevatorFloor(
+    landmarkId: string,
+    targetFloorIndex: number
+  ): { ok: boolean; message: string } {
+    if (!this.landmarkManager || !this.player) {
+      return { ok: false, message: 'Landmark system unavailable.' };
+    }
+    const res = this.landmarkManager.selectElevatorFloor(landmarkId, targetFloorIndex, this.player.position);
+    this.callbacks.onInteractionPrompt(res.message);
+    if (res.ok) {
+      this.player.velocity.y = 0;
+      this.callbacks.onLandmarkUpdate?.();
+    }
+    return res;
+  }
+
+  public disarmLandmarkSecurity(landmarkId: string): boolean {
+    if (!this.landmarkManager) return false;
+    const ok = this.landmarkManager.disarmLandmarkSecurity(landmarkId);
+    if (ok) {
+      this.callbacks.onInteractionPrompt('Security relays & lockdown alarms disarmed.');
+      this.callbacks.onLandmarkUpdate?.();
+    }
+    return ok;
+  }
+
+  public getLandmarkMapSummaries() {
+    return this.landmarkManager ? this.landmarkManager.getMapSummaries() : [];
+  }
+
   public handleBedSleepInteraction(): boolean {
     const hour = this.gameTimeMinutes / 60;
     const isActualNight = hour >= 21.0 || hour < 5.0;
@@ -4762,6 +4851,13 @@ export class GameEngine {
     const worldScreenPrompt = this.mediaWorldScreens?.getNearestScreen(this.player.position, 3.5);
     if (worldScreenPrompt) {
       this.emitInteractionPrompt(`[E] Cycle Channel on ${worldScreenPrompt.label}`);
+      return;
+    }
+
+    // 38 Explorable World Landmarks Prompt
+    const landmarkPrompt = this.landmarkManager?.getNearestPrompt(this.player.position);
+    if (landmarkPrompt) {
+      this.emitInteractionPrompt(landmarkPrompt);
       return;
     }
 
@@ -5624,6 +5720,7 @@ export class GameEngine {
         aurelionState: this.prologueManager?.townMgr?.apartmentBuilding?.exportAurelionState(),
         nexusState: this.prologueManager?.townMgr?.apartmentBuilding?.exportNexusState(),
         mediaState: this.globalMediaManager?.exportSaveData(),
+        landmarkState: this.landmarkManager?.exportSaveData(),
       };
     };
 
@@ -5703,6 +5800,7 @@ export class GameEngine {
     this.orion9Complex?.dispose();
     this.railwayRestorationComplex?.dispose();
     this.lostSettlement?.dispose();
+    this.landmarkManager?.dispose(this.zombieMgr);
     this.cinematicDirector?.stopScene();
     try {
       this.atmosphericSky?.dispose();

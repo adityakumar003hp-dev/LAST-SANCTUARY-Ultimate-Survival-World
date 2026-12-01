@@ -1,5 +1,5 @@
-import React from 'react';
-import { AlertTriangle, Moon, Sun, ShieldAlert, Award } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { AlertTriangle, Moon, Sun, X } from 'lucide-react';
 
 interface HordeAlertBannerProps {
   event: 'dusk_warning' | 'night_horde_start' | 'dawn_victory' | null;
@@ -7,6 +7,14 @@ interface HordeAlertBannerProps {
 }
 
 export const HordeAlertBanner: React.FC<HordeAlertBannerProps> = ({ event, onDismiss }) => {
+  useEffect(() => {
+    if (!event) return;
+    const timer = window.setTimeout(() => {
+      onDismiss();
+    }, 8500);
+    return () => window.clearTimeout(timer);
+  }, [event, onDismiss]);
+
   if (!event) return null;
 
   let title = '';
@@ -41,12 +49,10 @@ export const HordeAlertBanner: React.FC<HordeAlertBannerProps> = ({ event, onDis
 
   return (
     <div
-      onClick={onDismiss}
-      className="pointer-events-auto absolute top-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-2xl border-2 px-6 py-3.5 shadow-2xl cursor-pointer transition-all duration-300 hover:scale-[1.02] max-w-xl text-left"
-      style={{ borderColor, backgroundColor: bgColor }}
+      className={`pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-2xl border-2 px-5 py-3 shadow-2xl transition-all duration-300 max-w-xl text-left ${borderColor} ${bgColor}`}
     >
       {icon}
-      <div>
+      <div className="min-w-0">
         <h3 className={`text-sm md:text-base font-black tracking-wider uppercase ${textColor}`}>
           {title}
         </h3>
@@ -54,6 +60,14 @@ export const HordeAlertBanner: React.FC<HordeAlertBannerProps> = ({ event, onDis
           {subtitle}
         </p>
       </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Dismiss alert"
+        className="pointer-events-auto ml-1 rounded-lg p-1 text-neutral-300 hover:bg-white/10 hover:text-white cursor-pointer shrink-0"
+      >
+        <X className="h-4 w-4" />
+      </button>
     </div>
   );
 };

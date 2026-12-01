@@ -3,6 +3,12 @@ import { UnifiedPhysicsManager } from '../physics/UnifiedPhysicsManager';
 import { soundEngine } from '../../utils/audio';
 import { ApartmentTurrets } from './ApartmentTurrets';
 import type { HostileFactionTurretTarget, TurretSaveRecord } from './ApartmentTurrets';
+import {
+  COMPOUND_PERIMETER,
+  COMPOUND_PERIMETER_TOWERS,
+  COMPOUND_WALL_PILASTERS,
+  COMPOUND_WALL_SEGMENTS,
+} from './CompoundPerimeterConfig';
 import type { CompoundSecuritySaveData } from '../../types/game';
 import { BasementControlRoom } from './BasementControlRoom';
 import { NexusCoordinator, type NexusInteractionResult } from '../nexus/NexusCoordinator';
@@ -730,60 +736,310 @@ export class ApartmentBuilding {
     const roadMat = new THREE.MeshStandardMaterial({ color: 0x252b31, roughness: 0.96 });
     const pathMat = new THREE.MeshStandardMaterial({ color: 0x7b858d, roughness: 0.86 });
     const glassMat = new THREE.MeshStandardMaterial({ color: 0x62b8d2, roughness: 0.15, metalness: 0.18, transparent: true, opacity: 0.42 });
-    // Former enclosure: 44 x 57.5 m (2,530 m²).
     // Expanded 5x enclosure: 100 x 126.5 m (12,650 m² exact) in World X: [-108, -8], Z: [-37.5, 89.0].
     // Local bounds relative to Building 1 origin (-26, 0, 38): X in [-82, +18], Z in [-75.5, +51.0].
-    const minX = -82, maxX = 18, southZ = -75.5, northZ = 51.0, wallH = 6, wallT = 0.9;
-    const addWall = (name: string, x: number, z: number, w: number, d: number) => {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, wallH, d), wallMat); wall.name = name; wall.position.set(x, wallH / 2, z); wall.castShadow = true; wall.receiveShadow = true; property.add(wall);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.22, d + 0.16), trimMat); cap.position.set(x, wallH + 0.1, z); property.add(cap);
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.15, w * 0.94), 0.08, Math.max(0.15, d * 0.94)), cyanMat); strip.position.set(x, wallH - 0.45, z); property.add(strip);
+    const { minX, maxX, southZ, northZ, wallH, footingDepth } = COMPOUND_PERIMETER;
+    const totalWallH = wallH + footingDepth;
+    const wallCenterY = (wallH - footingDepth) * 0.5;
+
+    const addWall = (name: string, x: number, z: number, w: number, d: number, axis: 'x' | 'z') => {
+      const lenOverlapX = axis === 'x' ? w + 0.12 : w;
+      const lenOverlapZ = axis === 'z' ? d + 0.12 : d;
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(lenOverlapX, totalWallH, lenOverlapZ), wallMat);
+      wall.name = name;
+      wall.position.set(x, wallCenterY, z);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      property.add(wall);
+
+      const capW = axis === 'x' ? lenOverlapX + 0.04 : w + 0.2;
+      const capD = axis === 'z' ? lenOverlapZ + 0.04 : d + 0.2;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(capW, 0.24, capD), trimMat);
+      cap.position.set(x, wallH + 0.11, z);
+      property.add(cap);
+
+      const stripW = axis === 'x' ? lenOverlapX : w + 0.06;
+      const stripD = axis === 'z' ? lenOverlapZ : d + 0.06;
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(stripW, 0.09, stripD), cyanMat);
+      strip.position.set(x, wallH - 0.45, z);
+      property.add(strip);
     };
-    const lawn = new THREE.Mesh(new THREE.PlaneGeometry(99, 125.5), grassMat); lawn.rotation.x = -Math.PI / 2; lawn.position.set(-32, 0.02, -12.25); lawn.receiveShadow = true; property.add(lawn);
-    // Exactly five gate openings: one 12 m main gate, two 2 m pedestrian gates and two 8 m vehicle gates.
-    addWall('rebirth_wall_west_south', minX, -38.25, wallT, 74.5); addWall('rebirth_wall_west_north', minX, 26.0, wallT, 50.0);
-    addWall('rebirth_wall_east_south', maxX, -50.25, wallT, 50.5); addWall('rebirth_wall_east_north', maxX, 14.0, wallT, 74.0);
-    addWall('rebirth_wall_north_west', -55.0, northZ, 54.0, wallT); addWall('rebirth_wall_north_east', -1.0, northZ, 38.0, wallT);
-    addWall('rebirth_wall_south_west', -67.0, southZ, 30.0, wallT); addWall('rebirth_wall_south_middle', -25.0, southZ, 38.0, wallT); addWall('rebirth_wall_south_east', 12.0, southZ, 12.0, wallT);
-    const tower = (x: number, z: number, side: 'left' | 'right', index: number, h = 8) => {
-      const towerGroup = new THREE.Group(); towerGroup.name = `perimeter_security_tower_${side}_${String(index + 1).padStart(2, '0')}`; towerGroup.position.set(x, 0, z);
-      const base = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.55, 2.5), darkMat); base.position.set(0, 0.28, 0); towerGroup.add(base);
-      const body = new THREE.Mesh(new THREE.BoxGeometry(2.15, h, 2.15), trimMat); body.position.set(0, h / 2 + 0.55, 0); body.castShadow = true; body.receiveShadow = true; towerGroup.add(body);
-      const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.22, 0.85), cyanMat); beacon.position.set(0, h + 0.68, 0); towerGroup.add(beacon);
-      const cam = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.55), darkMat); cam.position.set(side === 'left' ? 0.25 : -0.25, h - 0.15, side === 'left' ? 1.15 : -1.15); towerGroup.add(cam);
-      const searchlight = new THREE.SpotLight(0x9bdcff, 1.35, 34, Math.PI / 5, 0.5, 1.5); searchlight.position.set(0, h - 0.2, 0); searchlight.target.position.set(side === 'left' ? 8 : -8, 0, 0); towerGroup.add(searchlight, searchlight.target);
-      towerGroup.userData = { side, index: index + 1, systems: ['armed_turret_mount', 'cctv', 'searchlight', 'motion_sensor', 'alarm_beacon'] }; property.add(towerGroup);
-    };
-    // Exactly twenty perimeter security towers: ten along the West wall and ten along the East wall.
-    const westTowerZ = [-69, -56, -43, -30, -17, -6, 6, 20, 34, 46];
-    const eastTowerZ = [-69, -56, -43, -30, -18, -6, 6, 20, 34, 46];
-    westTowerZ.forEach((z, i) => tower(minX, z, 'left', i));
-    eastTowerZ.forEach((z, i) => tower(maxX, z, 'right', i));
-    // Gate 1: 12 m motorized main entrance (South Wall center local X=0 -> World X=-26).
-    this.compoundGateGroup = new THREE.Group(); this.compoundGateGroup.name = 'gate_1_main_motorized_12m'; this.compoundGateGroup.position.set(0, 0, southZ);
-    this.compoundGateLeftLeaf = new THREE.Group(); this.compoundGateLeftLeaf.position.x = -3; this.compoundGateRightLeaf = new THREE.Group(); this.compoundGateRightLeaf.position.x = 3;
-    for (const [pivot, sign] of [[this.compoundGateLeftLeaf, 1], [this.compoundGateRightLeaf, -1]] as const) {
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(6, 4.8, 0.28), darkMat); panel.position.set(sign * 3, 2.4, 0); pivot.add(panel);
-      for (let i = 0; i < 9; i++) { const rib = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.8, 0.34), trimMat); rib.position.set(sign * (0.4 + i * 0.65), 2.4, 0); pivot.add(rib); }
-      const led = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.1, 0.36), cyanMat); led.position.set(sign * 3, 4.4, 0); pivot.add(led);
+
+    const lawn = new THREE.Mesh(new THREE.PlaneGeometry(99, 125.5), grassMat);
+    lawn.rotation.x = -Math.PI / 2;
+    lawn.position.set(-32, 0.02, -12.25);
+    lawn.receiveShadow = true;
+    property.add(lawn);
+
+    // Continuous boundary wall segments with embedded footings & zero-gap overlaps into towers/jambs.
+    for (const seg of COMPOUND_WALL_SEGMENTS) {
+      addWall(seg.id, seg.x, seg.z, seg.w, seg.d, seg.axis);
     }
-    this.compoundGateGroup.add(this.compoundGateLeftLeaf, this.compoundGateRightLeaf); property.add(this.compoundGateGroup);
-    // Gates 2 and 3: independent pedestrian access on West (-82, 0) and East (+18, -24) walls.
-    const makePed = (x: number, z: number, side: 'left' | 'right', rotation: number) => {
-      const hinge = new THREE.Group(); hinge.name = side === 'left' ? 'gate_2_west_pedestrian_2m' : 'gate_3_east_emergency_pedestrian_2m'; hinge.position.set(x, 0, z); hinge.rotation.y = rotation;
-      const leaf = new THREE.Mesh(new THREE.BoxGeometry(2, 3.4, 0.2), darkMat); leaf.position.set(1, 1.7, 0); hinge.add(leaf);
-      const reader = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1, 0.22), cyanMat); reader.position.set(0.35, 1.2, 0.18); hinge.add(reader); property.add(hinge); return hinge;
+
+    // Evenly spaced intermediate wall pilasters/buttresses along long spans for rhythmic perimeter structure.
+    for (const pil of COMPOUND_WALL_PILASTERS) {
+      const pw = pil.axis === 'x' ? 1.25 : 1.32;
+      const pd = pil.axis === 'z' ? 1.25 : 1.32;
+      const col = new THREE.Mesh(new THREE.BoxGeometry(pw, totalWallH + 0.12, pd), darkMat);
+      col.position.set(pil.x, wallCenterY + 0.06, pil.z);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      property.add(col);
+
+      const pilCap = new THREE.Mesh(new THREE.BoxGeometry(pw + 0.16, 0.22, pd + 0.16), trimMat);
+      pilCap.position.set(pil.x, wallH + 0.2, pil.z);
+      property.add(pilCap);
+
+      const pilStrip = new THREE.Mesh(new THREE.BoxGeometry(pw + 0.04, 0.1, pd + 0.04), cyanMat);
+      pilStrip.position.set(pil.x, wallH - 0.45, pil.z);
+      property.add(pilStrip);
+    }
+
+    // Build all 20 Perimeter Security Towers (aligned 1-to-1 with the 20 AI turrets on their top pads).
+    const towerBodyH = 7.2;
+    for (const spec of COMPOUND_PERIMETER_TOWERS) {
+      const towerGroup = new THREE.Group();
+      towerGroup.name = spec.towerName;
+      towerGroup.position.set(spec.x, 0, spec.z);
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.95, 2.5), darkMat);
+      base.position.set(0, 0.075, 0);
+      base.receiveShadow = true;
+      towerGroup.add(base);
+
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2.15, towerBodyH, 2.15), trimMat);
+      body.position.set(0, 0.55 + towerBodyH * 0.5, 0);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      towerGroup.add(body);
+
+      const collar = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.27, 2.38), darkMat);
+      collar.position.set(0, 7.885, 0);
+      towerGroup.add(collar);
+
+      // Flush octagonal turret pad (top at y = 8.14) directly supporting turret_compound_XX at y = 8.12.
+      const mountPad = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.9, 0.12, 8), darkMat);
+      mountPad.position.set(0, 8.08, 0);
+      towerGroup.add(mountPad);
+
+      // 4 corner security beacons leaving the central turret deck completely unobstructed.
+      for (const [bx, bz] of [[-0.96, -0.96], [0.96, -0.96], [-0.96, 0.96], [0.96, 0.96]] as const) {
+        const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.22), cyanMat);
+        beacon.position.set(bx, 8.09, bz);
+        towerGroup.add(beacon);
+      }
+
+      // Outward-facing CCTV camera & perimeter searchlight.
+      const cam = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.28, 0.45), darkMat);
+      cam.position.set(spec.outwardX * 1.15, 7.35, spec.outwardZ * 1.15);
+      cam.rotation.y = spec.yaw;
+      towerGroup.add(cam);
+
+      const searchlight = new THREE.SpotLight(0x9bdcff, 1.35, 34, Math.PI / 5, 0.5, 1.5);
+      searchlight.position.set(spec.outwardX * 0.9, 7.4, spec.outwardZ * 0.9);
+      searchlight.target.position.set(spec.outwardX * 9.0, 0, spec.outwardZ * 9.0);
+      towerGroup.add(searchlight, searchlight.target);
+
+      towerGroup.userData = {
+        index: spec.index,
+        turretId: spec.turretId,
+        systems: ['armed_turret_mount', 'cctv', 'searchlight', 'motion_sensor', 'alarm_beacon'],
+      };
+      property.add(towerGroup);
+    }
+
+    // Helper: heavy portal frame & overhead lintel spanning seamlessly across gate openings.
+    const buildPortalHeader = (x: number, z: number, span: number, gateClearH: number, axis: 'x' | 'z', splitTrackSlot = false) => {
+      const headerH = wallH - gateClearH;
+      const headerCenterY = gateClearH + headerH * 0.5;
+      if (splitTrackSlot) {
+        // Two flanking lintel cheeks leave a clean central 0.34 m track slot for vertical-lift vehicle gates.
+        for (const offset of [-0.33, 0.33]) {
+          const w = axis === 'x' ? span + 0.48 : 0.32;
+          const d = axis === 'z' ? span + 0.48 : 0.32;
+          const lintel = new THREE.Mesh(new THREE.BoxGeometry(w, headerH, d), wallMat);
+          lintel.position.set(axis === 'z' ? x + offset : x, headerCenterY, axis === 'x' ? z + offset : z);
+          lintel.castShadow = true;
+          lintel.receiveShadow = true;
+          property.add(lintel);
+
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(axis === 'x' ? span + 0.44 : 0.36, 0.09, axis === 'z' ? span + 0.44 : 0.36), cyanMat);
+          strip.position.set(axis === 'z' ? x + offset : x, wallH - 0.45, axis === 'x' ? z + offset : z);
+          property.add(strip);
+        }
+        const capW = axis === 'x' ? span + 0.52 : 1.06;
+        const capD = axis === 'z' ? span + 0.52 : 1.06;
+        // Top cap split slightly clear of center gate travel slot
+        for (const offset of [-0.35, 0.35]) {
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(axis === 'x' ? capW : 0.36, 0.24, axis === 'z' ? capD : 0.36), trimMat);
+          cap.position.set(axis === 'z' ? x + offset : x, wallH + 0.11, axis === 'x' ? z + offset : z);
+          property.add(cap);
+        }
+      } else {
+        const w = axis === 'x' ? span + 0.48 : 0.96;
+        const d = axis === 'z' ? span + 0.48 : 0.96;
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(w, headerH, d), wallMat);
+        lintel.position.set(x, headerCenterY, z);
+        lintel.castShadow = true;
+        lintel.receiveShadow = true;
+        property.add(lintel);
+
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(axis === 'x' ? span + 0.52 : 1.12, 0.24, axis === 'z' ? span + 0.52 : 1.12), trimMat);
+        cap.position.set(x, wallH + 0.11, z);
+        property.add(cap);
+
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(axis === 'x' ? span + 0.48 : 1.02, 0.09, axis === 'z' ? span + 0.48 : 1.02), cyanMat);
+        strip.position.set(x, wallH - 0.45, z);
+        property.add(strip);
+      }
+
+      // Ground steel threshold plate
+      const sill = new THREE.Mesh(
+        new THREE.BoxGeometry(axis === 'x' ? span + 0.2 : 0.98, 0.08, axis === 'z' ? span + 0.2 : 0.98),
+        darkMat
+      );
+      sill.position.set(x, 0.04, z);
+      sill.receiveShadow = true;
+      property.add(sill);
     };
-    this.compoundPedestrianDoorLeft = makePed(minX, 0, 'left', Math.PI / 2);
-    this.compoundPedestrianDoorRight = makePed(maxX, -24, 'right', -Math.PI / 2);
+
+    // Gate 1: 12 m motorized twin-leaf main entrance (South Wall center X=0, opening X in [-6.0, +6.0]).
+    for (const jx of [-6.0, 6.0]) {
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.42, totalWallH + 0.08, 1.1), trimMat);
+      jamb.position.set(jx, wallCenterY + 0.04, southZ);
+      jamb.castShadow = true;
+      property.add(jamb);
+    }
+    buildPortalHeader(0, southZ, 12.0, 4.8, 'x', false);
+
+    this.compoundGateGroup = new THREE.Group();
+    this.compoundGateGroup.name = 'gate_1_main_motorized_12m';
+    this.compoundGateGroup.position.set(0, 0, southZ);
+    // Hinge pivots sit flush at the inner steel jamb faces (X = ±5.82); each 5.90 m leaf overlaps its jamb & center seal cleanly.
+    this.compoundGateLeftLeaf = new THREE.Group();
+    this.compoundGateLeftLeaf.position.x = -5.82;
+    this.compoundGateLeftLeaf.rotation.y = this.compoundGateOpen ? -Math.PI / 2 : 0;
+    this.compoundGateRightLeaf = new THREE.Group();
+    this.compoundGateRightLeaf.position.x = 5.82;
+    this.compoundGateRightLeaf.rotation.y = this.compoundGateOpen ? Math.PI / 2 : 0;
+
+    for (const [pivot, sign] of [[this.compoundGateLeftLeaf, 1], [this.compoundGateRightLeaf, -1]] as const) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(5.9, 4.82, 0.28), darkMat);
+      panel.position.set(sign * 2.95, 2.41, 0);
+      panel.castShadow = true;
+      pivot.add(panel);
+
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(5.92, 0.18, 0.36), trimMat);
+      topBar.position.set(sign * 2.95, 4.74, 0);
+      const botBar = new THREE.Mesh(new THREE.BoxGeometry(5.92, 0.18, 0.36), trimMat);
+      botBar.position.set(sign * 2.95, 0.1, 0);
+      pivot.add(topBar, botBar);
+
+      for (let i = 0; i < 9; i++) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.09, 4.8, 0.34), trimMat);
+        rib.position.set(sign * (0.28 + i * 0.675), 2.41, 0);
+        pivot.add(rib);
+      }
+      const led = new THREE.Mesh(new THREE.BoxGeometry(5.82, 0.1, 0.38), cyanMat);
+      led.position.set(sign * 2.95, 4.42, 0);
+      pivot.add(led);
+    }
+    // Center astragal seal flange on right leaf so zero light passes through center seam when closed
+    const astragal = new THREE.Mesh(new THREE.BoxGeometry(0.14, 4.82, 0.36), trimMat);
+    astragal.position.set(-5.88, 2.41, 0);
+    this.compoundGateRightLeaf.add(astragal);
+
+    this.compoundGateGroup.add(this.compoundGateLeftLeaf, this.compoundGateRightLeaf);
+    property.add(this.compoundGateGroup);
+
+    // Gates 2 and 3: flush 2 m pedestrian portals on West (-82, 0) and East (+18, -24) walls with transom headers & jambs.
+    const makePed = (x: number, z: number, side: 'left' | 'right', isOpen: boolean) => {
+      const isLeft = side === 'left';
+      for (const jz of [z - 1.0, z + 1.0]) {
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(1.08, totalWallH + 0.08, 0.34), trimMat);
+        jamb.position.set(x, wallCenterY + 0.04, jz);
+        jamb.castShadow = true;
+        property.add(jamb);
+      }
+      buildPortalHeader(x, z, 2.0, 3.4, 'z', false);
+
+      // Reader mounted on the solid jamb pillar (stays stationary when door opens)
+      for (const faceSign of [-1, 1]) {
+        const reader = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 0.24), cyanMat);
+        reader.position.set(x + faceSign * 0.56, 1.25, z + (isLeft ? 1.02 : -1.02));
+        property.add(reader);
+      }
+
+      const hinge = new THREE.Group();
+      hinge.name = isLeft ? 'gate_2_west_pedestrian_2m' : 'gate_3_east_emergency_pedestrian_2m';
+      // Hinge sits at exact jamb inner edge so leaf spans [-0.94..+0.92] (Gate 2) or [-24.92..-23.06] (Gate 3) cleanly inside both jambs.
+      hinge.position.set(x, 0, isLeft ? z + 0.92 : z - 0.92);
+      const closedRot = isLeft ? Math.PI / 2 : -Math.PI / 2;
+      const openRot = isLeft ? 0 : -Math.PI;
+      hinge.rotation.y = isOpen ? openRot : closedRot;
+
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.86, 3.44, 0.24), darkMat);
+      leaf.position.set(0.93, 1.72, 0);
+      leaf.castShadow = true;
+      hinge.add(leaf);
+
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.14, 0.28), trimMat);
+      frame.position.set(0.93, 3.36, 0);
+      const vision = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.1, 0.27), glassMat);
+      vision.position.set(0.93, 2.05, 0);
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.48, 0.34), trimMat);
+      handle.position.set(1.62, 1.15, 0);
+      hinge.add(frame, vision, handle);
+
+      property.add(hinge);
+      return hinge;
+    };
+    this.compoundPedestrianDoorLeft = makePed(minX, 0, 'left', this.compoundPedestrianDoorsOpen[0]);
+    this.compoundPedestrianDoorRight = makePed(maxX, -24, 'right', this.compoundPedestrianDoorsOpen[1]);
+
+    // Helper for Gates 4 & 5: 8 m vertical-lift armored vehicle portals with full-height steel guide towers.
+    const makeVehicleLiftGate = (name: string, x: number, z: number, isOpen: boolean) => {
+      for (const gx of [x - 4.02, x + 4.02]) {
+        const liftTower = new THREE.Mesh(new THREE.BoxGeometry(0.48, 10.35, 1.12), trimMat);
+        liftTower.position.set(gx, 4.775, z);
+        liftTower.castShadow = true;
+        property.add(liftTower);
+      }
+      const topGantry = new THREE.Mesh(new THREE.BoxGeometry(8.52, 0.45, 0.72), darkMat);
+      topGantry.position.set(x, 9.95, z);
+      property.add(topGantry);
+      buildPortalHeader(x, z, 8.0, 4.8, 'x', true);
+
+      const gateGroup = new THREE.Group();
+      gateGroup.name = name;
+      gateGroup.position.set(x, isOpen ? 4.95 : 0, z);
+      // 8.16 m wide leaf seats 19 cm inside both steel lift towers (inner face at ±3.78 m) for zero side gaps.
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(8.16, 4.84, 0.26), darkMat);
+      leaf.position.y = 2.42;
+      leaf.castShadow = true;
+      gateGroup.add(leaf);
+
+      const topBeam = new THREE.Mesh(new THREE.BoxGeometry(8.16, 0.18, 0.32), trimMat);
+      topBeam.position.y = 4.75;
+      const botBeam = new THREE.Mesh(new THREE.BoxGeometry(8.16, 0.18, 0.32), trimMat);
+      botBeam.position.y = 0.09;
+      const led = new THREE.Mesh(new THREE.BoxGeometry(7.9, 0.1, 0.3), cyanMat);
+      led.position.y = 4.42;
+      gateGroup.add(topBeam, botBeam, led);
+
+      for (let i = 0; i < 11; i++) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.09, 4.82, 0.32), trimMat);
+        rib.position.set(-3.75 + i * 0.75, 2.42, 0);
+        gateGroup.add(rib);
+      }
+      property.add(gateGroup);
+      return gateGroup;
+    };
+
     // Gate 4: independent 8 m South vehicle entrance straight into Garage road (local X = -48).
-    this.vehicleGateGroup = new THREE.Group(); this.vehicleGateGroup.name = 'gate_4_independent_vehicle_8m'; this.vehicleGateGroup.position.set(-48, this.vehicleGateOpen ? 5.0 : 0, southZ);
-    const vehicleLeaf = new THREE.Mesh(new THREE.BoxGeometry(8, 4.8, 0.28), darkMat); vehicleLeaf.position.y = 2.4; this.vehicleGateGroup.add(vehicleLeaf);
-    for (let i = 0; i < 11; i++) { const rib = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.8, 0.34), trimMat); rib.position.set(-3.7 + i * 0.74, 2.4, 0); this.vehicleGateGroup.add(rib); } property.add(this.vehicleGateGroup);
+    this.vehicleGateGroup = makeVehicleLiftGate('gate_4_independent_vehicle_8m', -48, southZ, this.vehicleGateOpen);
     // Gate 5: independent 8 m North vehicle entrance (local X = -24, cleanly clear of Railway Station at Z=94).
-    this.vehicleGate2Group = new THREE.Group(); this.vehicleGate2Group.name = 'gate_5_north_vehicle_8m'; this.vehicleGate2Group.position.set(-24, this.vehicleGate2Open ? 5.0 : 0, northZ);
-    const vehicleLeaf2 = new THREE.Mesh(new THREE.BoxGeometry(8, 4.8, 0.28), darkMat); vehicleLeaf2.position.y = 2.4; this.vehicleGate2Group.add(vehicleLeaf2);
-    for (let i = 0; i < 11; i++) { const rib = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.8, 0.34), trimMat); rib.position.set(-3.7 + i * 0.74, 2.4, 0); this.vehicleGate2Group.add(rib); } property.add(this.vehicleGate2Group);
+    this.vehicleGate2Group = makeVehicleLiftGate('gate_5_north_vehicle_8m', -24, northZ, this.vehicleGate2Open);
     // Internal paved vehicle avenues, garage/gate connectors, pedestrian walkways, and courtyard plaza.
     const road = (name: string, x: number, z: number, w: number, d: number) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), roadMat); m.name = name; m.position.set(x, 0.08, z); m.receiveShadow = true; property.add(m);
@@ -1114,7 +1370,54 @@ export class ApartmentBuilding {
       this.fanBlades.rotation.y += this.state.fanSpeed * delta;
     }
 
-    // 2. Dynamic House & Bathroom Animations
+    // 2. Dynamic House, Bathroom & Compound Perimeter Gate Animations
+    if (this.compoundGateLeftLeaf && this.compoundGateRightLeaf) {
+      this.compoundGateLeftLeaf.rotation.y = THREE.MathUtils.damp(
+        this.compoundGateLeftLeaf.rotation.y,
+        this.compoundGateOpen ? -Math.PI / 2 : 0,
+        7.5,
+        delta
+      );
+      this.compoundGateRightLeaf.rotation.y = THREE.MathUtils.damp(
+        this.compoundGateRightLeaf.rotation.y,
+        this.compoundGateOpen ? Math.PI / 2 : 0,
+        7.5,
+        delta
+      );
+    }
+    if (this.compoundPedestrianDoorLeft) {
+      this.compoundPedestrianDoorLeft.rotation.y = THREE.MathUtils.damp(
+        this.compoundPedestrianDoorLeft.rotation.y,
+        this.compoundPedestrianDoorsOpen[0] ? 0 : Math.PI / 2,
+        8.5,
+        delta
+      );
+    }
+    if (this.compoundPedestrianDoorRight) {
+      this.compoundPedestrianDoorRight.rotation.y = THREE.MathUtils.damp(
+        this.compoundPedestrianDoorRight.rotation.y,
+        this.compoundPedestrianDoorsOpen[1] ? -Math.PI : -Math.PI / 2,
+        8.5,
+        delta
+      );
+    }
+    if (this.vehicleGateGroup) {
+      this.vehicleGateGroup.position.y = THREE.MathUtils.damp(
+        this.vehicleGateGroup.position.y,
+        this.vehicleGateOpen ? 4.95 : 0,
+        7.0,
+        delta
+      );
+    }
+    if (this.vehicleGate2Group) {
+      this.vehicleGate2Group.position.y = THREE.MathUtils.damp(
+        this.vehicleGate2Group.position.y,
+        this.vehicleGate2Open ? 4.95 : 0,
+        7.0,
+        delta
+      );
+    }
+
     if (this.bathroomDoorGroup) {
       const targetAngle = this.bathroomDoorOpen ? -Math.PI / 2 : 0;
       this.bathroomDoorGroup.rotation.y = THREE.MathUtils.damp(this.bathroomDoorGroup.rotation.y, targetAngle, 8, delta);
@@ -1953,10 +2256,6 @@ export class ApartmentBuilding {
 
   public toggleCompoundGate(): boolean {
     this.compoundGateOpen = !this.compoundGateOpen;
-    if (this.compoundGateLeftLeaf && this.compoundGateRightLeaf) {
-      this.compoundGateLeftLeaf.rotation.y = this.compoundGateOpen ? -Math.PI / 2 : 0;
-      this.compoundGateRightLeaf.rotation.y = this.compoundGateOpen ? Math.PI / 2 : 0;
-    }
     UnifiedPhysicsManager.getInstance()?.setDoorOpenState('apt_compound_gate', this.compoundGateOpen);
     soundEngine.playGateToggle(this.compoundGateOpen);
     return this.compoundGateOpen;
@@ -1965,10 +2264,6 @@ export class ApartmentBuilding {
   public toggleCompoundPedestrianDoor(side: 'left' | 'right'): boolean {
     const index = side === 'left' ? 0 : 1;
     this.compoundPedestrianDoorsOpen[index] = !this.compoundPedestrianDoorsOpen[index];
-    const hinge = side === 'left' ? this.compoundPedestrianDoorLeft : this.compoundPedestrianDoorRight;
-    if (hinge) hinge.rotation.y = this.compoundPedestrianDoorsOpen[index]
-      ? (side === 'left' ? 0 : 0)
-      : (side === 'left' ? Math.PI / 2 : -Math.PI / 2);
     UnifiedPhysicsManager.getInstance()?.setDoorOpenState(`apt_compound_door_${side}`, this.compoundPedestrianDoorsOpen[index]);
     soundEngine.playGateToggle(this.compoundPedestrianDoorsOpen[index]);
     return this.compoundPedestrianDoorsOpen[index];
@@ -2104,7 +2399,6 @@ export class ApartmentBuilding {
 
   public toggleVehicleGate(): boolean {
     this.vehicleGateOpen = !this.vehicleGateOpen;
-    if (this.vehicleGateGroup) this.vehicleGateGroup.position.y = this.vehicleGateOpen ? 5.0 : 0;
     UnifiedPhysicsManager.getInstance()?.setDoorOpenState('apt_vehicle_gate', this.vehicleGateOpen);
     soundEngine.playGateToggle(this.vehicleGateOpen);
     return this.vehicleGateOpen;
@@ -2112,7 +2406,6 @@ export class ApartmentBuilding {
 
   public toggleSecondVehicleGate(): boolean {
     this.vehicleGate2Open = !this.vehicleGate2Open;
-    if (this.vehicleGate2Group) this.vehicleGate2Group.position.y = this.vehicleGate2Open ? 5.0 : 0;
     UnifiedPhysicsManager.getInstance()?.setDoorOpenState('apt_vehicle_gate_2', this.vehicleGate2Open);
     soundEngine.playGateToggle(this.vehicleGate2Open);
     return this.vehicleGate2Open;
@@ -2151,9 +2444,9 @@ export class ApartmentBuilding {
       this.compoundGateRightLeaf.rotation.y = this.compoundGateOpen ? Math.PI / 2 : 0;
     }
     if (this.compoundPedestrianDoorLeft) this.compoundPedestrianDoorLeft.rotation.y = this.compoundPedestrianDoorsOpen[0] ? 0 : Math.PI / 2;
-    if (this.compoundPedestrianDoorRight) this.compoundPedestrianDoorRight.rotation.y = this.compoundPedestrianDoorsOpen[1] ? 0 : -Math.PI / 2;
-    if (this.vehicleGateGroup) this.vehicleGateGroup.position.y = this.vehicleGateOpen ? 5.0 : 0;
-    if (this.vehicleGate2Group) this.vehicleGate2Group.position.y = this.vehicleGate2Open ? 5.0 : 0;
+    if (this.compoundPedestrianDoorRight) this.compoundPedestrianDoorRight.rotation.y = this.compoundPedestrianDoorsOpen[1] ? -Math.PI : -Math.PI / 2;
+    if (this.vehicleGateGroup) this.vehicleGateGroup.position.y = this.vehicleGateOpen ? 4.95 : 0;
+    if (this.vehicleGate2Group) this.vehicleGate2Group.position.y = this.vehicleGate2Open ? 4.95 : 0;
     if (this.garageShutterGroup) this.garageShutterGroup.position.y = this.garageShutterOpen ? 2.65 : 0;
 
     const physics = UnifiedPhysicsManager.getInstance();
@@ -2214,23 +2507,17 @@ export class ApartmentBuilding {
 
     // Expanded five-times-area compound: 100 x 126.5 m (12,650 m2), 6 m walls and exactly five gates.
     // Local bounds: X in [-82, +18], Z in [-75.5, +51.0] (World X: [-108, -8], Z: [-37.5, +89.0]).
-    const perimeterWalls: Array<[string, number, number, number, number]> = [
-      ['rebirth_west_south', -82, -38.25, 0.9, 74.5], ['rebirth_west_north', -82, 26.0, 0.9, 50.0],
-      ['rebirth_east_south', 18, -50.25, 0.9, 50.5], ['rebirth_east_north', 18, 14.0, 0.9, 74.0],
-      ['rebirth_north_west', -55.0, 51.0, 54.0, 0.9], ['rebirth_north_east', -1.0, 51.0, 38.0, 0.9],
-      ['rebirth_south_west', -67.0, -75.5, 30.0, 0.9], ['rebirth_south_middle', -25.0, -75.5, 38.0, 0.9],
-      ['rebirth_south_east', 12.0, -75.5, 12.0, 0.9],
-    ];
-    for (const [id, x, z, w, d] of perimeterWalls) physMgr.registerBoxCollider(`apt_${id}`, 'wall', [ox + x, 3.0, oz + z], w, 6, d);
-    const westTowerZ = [-69, -56, -43, -30, -17, -6, 6, 20, 34, 46];
-    const eastTowerZ = [-69, -56, -43, -30, -18, -6, 6, 20, 34, 46];
-    westTowerZ.forEach((z, i) => physMgr.registerBoxCollider(`rebirth_tower_left_${i + 1}`, 'wall', [ox - 82, 4.55, oz + z], 2.15, 8, 2.15));
-    eastTowerZ.forEach((z, i) => physMgr.registerBoxCollider(`rebirth_tower_right_${i + 1}`, 'wall', [ox + 18, 4.55, oz + z], 2.15, 8, 2.15));
-    physMgr.registerBoxCollider('apt_compound_gate', 'wall', [ox, 2.4, oz - 75.5], 12, 4.8, 0.3, 0, this.compoundGateOpen);
-    physMgr.registerBoxCollider('apt_compound_door_left', 'wall', [ox - 82, 1.7, oz], 2, 3.4, 0.2, Math.PI / 2, this.compoundPedestrianDoorsOpen[0]);
-    physMgr.registerBoxCollider('apt_compound_door_right', 'wall', [ox + 18, 1.7, oz - 24], 2, 3.4, 0.2, -Math.PI / 2, this.compoundPedestrianDoorsOpen[1]);
-    physMgr.registerBoxCollider('apt_vehicle_gate', 'wall', [ox - 48, 2.4, oz - 75.5], 8, 4.8, 0.3, 0, this.vehicleGateOpen);
-    physMgr.registerBoxCollider('apt_vehicle_gate_2', 'wall', [ox - 24, 2.4, oz + 51.0], 8, 4.8, 0.3, 0, this.vehicleGate2Open);
+    for (const seg of COMPOUND_WALL_SEGMENTS) {
+      physMgr.registerBoxCollider(`apt_${seg.colliderId}`, 'wall', [ox + seg.x, 3.0, oz + seg.z], seg.w, 6, seg.d);
+    }
+    for (const tower of COMPOUND_PERIMETER_TOWERS) {
+      physMgr.registerBoxCollider(tower.colliderId, 'wall', [ox + tower.x, 4.1, oz + tower.z], 2.25, 8.2, 2.25);
+    }
+    physMgr.registerBoxCollider('apt_compound_gate', 'wall', [ox, 2.4, oz - 75.5], 12, 4.8, 0.5, 0, this.compoundGateOpen);
+    physMgr.registerBoxCollider('apt_compound_door_left', 'wall', [ox - 82, 1.7, oz], 0.5, 3.4, 2.0, 0, this.compoundPedestrianDoorsOpen[0]);
+    physMgr.registerBoxCollider('apt_compound_door_right', 'wall', [ox + 18, 1.7, oz - 24], 0.5, 3.4, 2.0, 0, this.compoundPedestrianDoorsOpen[1]);
+    physMgr.registerBoxCollider('apt_vehicle_gate', 'wall', [ox - 48, 2.4, oz - 75.5], 8, 4.8, 0.5, 0, this.vehicleGateOpen);
+    physMgr.registerBoxCollider('apt_vehicle_gate_2', 'wall', [ox - 24, 2.4, oz + 51.0], 8, 4.8, 0.5, 0, this.vehicleGate2Open);
     // (Building 1 colliders handled above by registerAurelionStructure1Colliders)
 
     // Building 2: THE NEXUS 8-Floor Grand Railway Intelligence Headquarters at local (-48, 0, 24)

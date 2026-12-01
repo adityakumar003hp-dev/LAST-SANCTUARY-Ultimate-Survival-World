@@ -1270,13 +1270,13 @@ export class TownLifeManager {
       const dx = TownLifeManager._worldPos.x - camPos.x;
       const dz = TownLifeManager._worldPos.z - camPos.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq < (26 + item.radius) ** 2) {
+      if (distSq < (32 + item.radius) ** 2) {
         item.obj.visible = true;
-      } else if (distSq > 360 * 360) {
+      } else if (distSq > 390 * 390) {
         item.obj.visible = false;
       } else {
         TownLifeManager._cullSphere.center.set(TownLifeManager._worldPos.x, TownLifeManager._worldPos.y + 4.0, TownLifeManager._worldPos.z);
-        TownLifeManager._cullSphere.radius = item.radius + 4.5;
+        TownLifeManager._cullSphere.radius = item.radius + 7.5;
         item.obj.visible = frustum.intersectsSphere(TownLifeManager._cullSphere);
       }
     }
@@ -1287,13 +1287,13 @@ export class TownLifeManager {
       const dx = TownLifeManager._worldPos.x - camPos.x;
       const dz = TownLifeManager._worldPos.z - camPos.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq < 20 * 20) {
+      if (distSq < 24 * 24) {
         car.visible = true;
-      } else if (distSq > 220 * 220) {
+      } else if (distSq > 235 * 235) {
         car.visible = false;
       } else {
         TownLifeManager._cullSphere.center.copy(TownLifeManager._worldPos);
-        TownLifeManager._cullSphere.radius = 3.5;
+        TownLifeManager._cullSphere.radius = 4.8;
         car.visible = frustum.intersectsSphere(TownLifeManager._cullSphere);
       }
     }
@@ -1303,13 +1303,13 @@ export class TownLifeManager {
       const dx = TownLifeManager._worldPos.x - camPos.x;
       const dz = TownLifeManager._worldPos.z - camPos.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq < 14 * 14) {
+      if (distSq < 18 * 18) {
         mesh.visible = true;
-      } else if (distSq > 165 * 165) {
+      } else if (distSq > 180 * 180) {
         mesh.visible = false;
       } else {
         TownLifeManager._cullSphere.center.set(TownLifeManager._worldPos.x, TownLifeManager._worldPos.y + 1.0, TownLifeManager._worldPos.z);
-        TownLifeManager._cullSphere.radius = 1.6;
+        TownLifeManager._cullSphere.radius = 2.2;
         mesh.visible = frustum.intersectsSphere(TownLifeManager._cullSphere);
       }
     });

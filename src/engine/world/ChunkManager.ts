@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { ChunkCoord, GraphicsQuality, HarvestableResource } from '../../types/game';
-import { WorldCoordinates } from './WorldCoordinates';
+import { CHUNK_SIZE, WorldCoordinates } from './WorldCoordinates';
 import { ChunkGenerator, GeneratedChunk } from './ChunkGenerator';
 import { LODManager } from './LODManager';
 import { WorldPersistence } from './WorldPersistence';
@@ -149,7 +149,8 @@ export class ChunkManager {
     ChunkManager._projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     ChunkManager._frustum.setFromProjectionMatrix(ChunkManager._projScreenMatrix);
     camera.getWorldPosition(ChunkManager._camPos);
-    const propCullDistSq = this.quality === 'low' ? 190 * 190 : 360 * 360;
+    const propShowDistSq = this.quality === 'low' ? 200 * 200 : 370 * 370;
+    const propHideDistSq = this.quality === 'low' ? 238 * 238 : 420 * 420;
 
     this.activeChunks.forEach((chunk) => {
       const [minX, minZ] = WorldCoordinates.chunkToWorldOrigin(chunk.data.coord.cx, chunk.data.coord.cz);
@@ -158,23 +159,24 @@ export class ChunkManager {
       const refDistSq = (centerX - playerPos.x) ** 2 + (centerZ - playerPos.z) ** 2;
       const distSq = Math.min(camDistSq, refDistSq);
 
-      // 195m covers the entire half-diagonal (181m) of a 256x256m chunk so active chunks never pop out
-      if (distSq < 195 * 195) {
+      // 220m bubble guarantees active and adjacent chunks never pop out during rapid camera swings
+      if (distSq < 220 * 220) {
         chunk.group.visible = true;
       } else {
-        ChunkManager._chunkMin.set(minX - 32, chunk.data.minElevation - 40, minZ - 32);
-        ChunkManager._chunkMax.set(minX + 288, Math.max(chunk.data.maxElevation + 140, 180), minZ + 288);
+        ChunkManager._chunkMin.set(minX - 48, chunk.data.minElevation - 50, minZ - 48);
+        ChunkManager._chunkMax.set(minX + 304, Math.max(chunk.data.maxElevation + 160, 220), minZ + 304);
         ChunkManager._chunkBox.set(ChunkManager._chunkMin, ChunkManager._chunkMax);
         chunk.group.visible = ChunkManager._frustum.intersectsBox(ChunkManager._chunkBox);
       }
 
       if (chunk.group.visible) {
-        const showDetailedProps = distSq <= propCullDistSq;
         const cAny = chunk as any;
-        if (cAny.__lastPropsVisible !== showDetailedProps) {
-          cAny.__lastPropsVisible = showDetailedProps;
+        const currentlyVisible = cAny.__lastPropsVisible !== false;
+        const nextVisible = currentlyVisible ? distSq <= propHideDistSq : distSq <= propShowDistSq;
+        if (cAny.__lastPropsVisible !== nextVisible) {
+          cAny.__lastPropsVisible = nextVisible;
           chunk.resourceMeshes.forEach((m) => {
-            m.visible = showDetailedProps;
+            m.visible = nextVisible;
           });
         }
       }
@@ -234,9 +236,10 @@ export class ChunkManager {
       }
     }
 
-    // Hysteresis unload (+1 chunk buffer) and never unload while chunk building is throttled
+    // Dual-stage hysteresis unload (+1 chunk grid + ~90m world-space margin) prevents chunk border thrashing
     if (allowChunkBuild || force) {
       const keepRadius = radius + 1;
+      const unloadWorldBuffer = (keepRadius + 0.85) * CHUNK_SIZE;
       const toUnload: string[] = [];
       this.activeChunks.forEach((chunk, key) => {
         const dist = Math.max(
@@ -244,7 +247,13 @@ export class ChunkManager {
           Math.abs(chunk.data.coord.cz - playerCoord.cz)
         );
         if (dist > keepRadius) {
-          toUnload.push(key);
+          const [centerX, centerZ] = WorldCoordinates.chunkToWorldCenter(chunk.data.coord.cx, chunk.data.coord.cz);
+          if (
+            Math.abs(centerX - playerPos.x) > unloadWorldBuffer ||
+            Math.abs(centerZ - playerPos.z) > unloadWorldBuffer
+          ) {
+            toUnload.push(key);
+          }
         }
       });
 

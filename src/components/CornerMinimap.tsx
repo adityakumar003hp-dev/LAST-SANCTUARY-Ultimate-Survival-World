@@ -102,6 +102,17 @@ export const CornerMinimap: React.FC<CornerMinimapProps> = ({
         }
       }
 
+      // Explorable World Landmarks
+      if (engine.landmarkManager) {
+        for (const lm of engine.getLandmarkMapSummaries()) {
+          const dx = (lm.worldX - px) * scale;
+          const dz = (lm.worldZ - pz) * scale;
+          if (Math.hypot(dx, dz) > center - 3) continue;
+          ctx.fillStyle = lm.powerRestored ? '#10b981' : lm.discovered ? '#f59e0b' : '#cbd5e1';
+          ctx.fillRect(center + dx - 3, center + dz - 3, 6, 6);
+        }
+      }
+
       // Zombie blips (crimson)
       if (engine.zombieMgr?.zombies) {
         ctx.fillStyle = '#fb7185';

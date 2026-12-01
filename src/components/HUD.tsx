@@ -740,7 +740,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
       )}
 
       {extraction && (extraction.active || extraction.completed) && (
-        <div className="pointer-events-auto absolute top-36 left-1/2 -translate-x-1/2 z-25 flex items-center gap-3 rounded-xl border border-amber-500/60 bg-neutral-950/92 px-4 py-2 text-xs shadow-2xl">
+        <div className="pointer-events-none absolute top-36 left-1/2 -translate-x-1/2 z-25 flex items-center gap-3 rounded-xl border border-amber-500/60 bg-neutral-950/92 px-4 py-2 text-xs shadow-2xl">
           {extraction.completed ? (
             <>
               <span className="font-bold text-emerald-300 whitespace-nowrap">
@@ -750,7 +750,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
                 <button
                   type="button"
                   onClick={onTriggerRebirth}
-                  className="rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1 text-[11px] font-bold text-neutral-950 cursor-pointer whitespace-nowrap"
+                  className="pointer-events-auto rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1 text-[11px] font-bold text-neutral-950 cursor-pointer whitespace-nowrap"
                 >
                   Trigger Rebirth NG+
                 </button>

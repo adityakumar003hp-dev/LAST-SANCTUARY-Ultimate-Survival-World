@@ -132,6 +132,20 @@ export function registerAurelionStructure1Colliders(
   physMgr.registerBoxCollider('apt_bath_toilet', 'prop', [ox - 4.4, f1Y + 0.42, oz - 6.0], 0.65, 0.88, 0.75);
   physMgr.registerBoxCollider('apt_bath_tub', 'prop', [ox - 6.5, f1Y + 0.32, oz - 5.7], 1.2, 0.65, 1.8);
 
+  // Architectural F1 partition walls & F1-F4 Atrium piers (matches AurelionLowerFloors & AurelionArchitecture)
+  physMgr.registerBoxCollider('aur_f1_part_bed', 'wall', [ox - 3.8, f1Y + 1.65, oz + 3.2], 0.22, 3.3, 6.4);
+  physMgr.registerBoxCollider('aur_f1_part_west', 'wall', [ox - 9.2, f1Y + 1.65, oz - 3.5], 0.22, 3.3, 12.0);
+  physMgr.registerBoxCollider('aur_f1_part_east', 'wall', [ox + 8.2, f1Y + 1.65, oz - 5.5], 0.22, 3.3, 9.0);
+  const atriumCols: ReadonlyArray<readonly [number, number]> = [
+    [AURELION_ATRIUM_VOID.minX - 0.2, AURELION_ATRIUM_VOID.minZ - 0.2],
+    [AURELION_ATRIUM_VOID.maxX + 0.2, AURELION_ATRIUM_VOID.minZ - 0.2],
+    [AURELION_ATRIUM_VOID.minX - 0.2, AURELION_ATRIUM_VOID.maxZ + 0.2],
+    [AURELION_ATRIUM_VOID.maxX + 0.2, AURELION_ATRIUM_VOID.maxZ + 0.2],
+  ];
+  atriumCols.forEach(([colX, colZ], idx) => {
+    physMgr.registerCylinderCollider(`aur_atrium_col_${idx}`, 'wall', [ox + colX, f1Y, oz + colZ], 0.34, 14.3);
+  });
+
   // 6. B2 Infrastructure Equipment Colliders
   const b2Y = AURELION_LEVELS.B2.floorY;
   physMgr.registerBoxCollider('aur_b2_genset_w', 'prop', [ox - 12.6, b2Y + 0.9, oz - 7.2], 1.9, 1.85, 3.7);

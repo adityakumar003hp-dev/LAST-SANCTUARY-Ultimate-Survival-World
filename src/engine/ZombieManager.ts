@@ -32,6 +32,7 @@ export class ZombieManager {
   private bruteMat: THREE.MeshStandardMaterial;
 
   public isOutbreakActive: boolean = false;
+  public floorElevationResolver?: (x: number, y: number, z: number) => number | null;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -72,11 +73,12 @@ export class ZombieManager {
     type: ZombieType,
     position: [number, number, number],
     bypassSafeZone: boolean = false,
-    victimMeta?: { name?: string; role?: string; clothHex?: number; pantsHex?: number; victimScale?: number }
+    victimMeta?: { name?: string; role?: string; clothHex?: number; pantsHex?: number; victimScale?: number },
+    options?: { bypassOutbreakCheck?: boolean; landmarkId?: string; landmarkSpecId?: string }
   ): ZombieEntity | null {
-    // Strict requirement: No zombies should appear before the meteorite impact.
-    // Zombies begin spawning only after the impact and outbreak storyline.
-    if (!this.isOutbreakActive) {
+    // Strict requirement: No zombies should appear before the meteorite impact,
+    // except quarantined/contained infected inside explorable bio-breach landmarks.
+    if (!this.isOutbreakActive && !options?.bypassOutbreakCheck) {
       return null;
     }
 
@@ -175,11 +177,16 @@ export class ZombieManager {
       bossTitle = 'APEX BIO-MUTANT ALPHA';
     }
 
-    const groundY = getTerrainHeight(position[0], position[2]);
+    const resolvedY = this.floorElevationResolver
+      ? this.floorElevationResolver(position[0], position[1], position[2])
+      : null;
+    const spawnY = options?.landmarkId
+      ? (resolvedY ?? position[1])
+      : getTerrainHeight(position[0], position[2]);
     const entity: ZombieEntity = {
       id,
       type,
-      position: [position[0], groundY, position[2]],
+      position: [position[0], spawnY, position[2]],
       rotationY: Math.random() * Math.PI * 2,
       health: maxHealth,
       maxHealth,
@@ -240,6 +247,24 @@ export class ZombieManager {
     }
   }
 
+  public removeZombieById(zombieId: string) {
+    const idx = this.zombies.findIndex((item) => item.id === zombieId);
+    if (idx >= 0) {
+      this.zombies.splice(idx, 1);
+    }
+    const mesh = this.zombieMeshes.get(zombieId);
+    if (mesh) {
+      this.scene.remove(mesh);
+      this.zombieMeshes.delete(zombieId);
+    }
+    this.animPhaseMap.delete(zombieId);
+    this.staggerMap.delete(zombieId);
+    this.flashTimers.delete(zombieId);
+    this.deathBaseRotMap.delete(zombieId);
+    const physMgr = UnifiedPhysicsManager.getInstance();
+    if (physMgr) physMgr.unregisterCollider(zombieId);
+  }
+
   public clearAllZombies() {
     this.zombies.forEach((z) => {
       const mesh = this.zombieMeshes.get(z.id);
@@ -279,7 +304,10 @@ export class ZombieManager {
     }
     z.position[0] = current.x;
     z.position[2] = current.z;
-    z.position[1] = getTerrainHeight(current.x, current.z);
+    const floorY = this.floorElevationResolver
+      ? this.floorElevationResolver(current.x, current.y, current.z)
+      : null;
+    z.position[1] = floorY !== null ? floorY : getTerrainHeight(current.x, current.z);
   }
 
   public update(

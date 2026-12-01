@@ -849,6 +849,7 @@ export interface FullGameSave {
   aurelionState?: AurelionSaveState;
   nexusState?: import('../engine/nexus/NexusSystems').NexusSaveState;
   mediaState?: MediaSaveData;
+  landmarkState?: import('../engine/landmarks/LandmarkTypes').LandmarkSaveState;
 }
 
 export type RailwayPassengerClass =

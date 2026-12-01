@@ -143,10 +143,10 @@ export class NexusCoordinator {
     const nearNexus = isInside || camDistSq < 34 * 34;
 
     if (isInside) {
-      this.arch.southExteriorGroup.visible = !(cameraRelToNexus.z < playerRelToNexus.z - 0.5);
-      this.arch.northExteriorGroup.visible = !(cameraRelToNexus.z > playerRelToNexus.z + 0.5);
-      this.arch.westExteriorGroup.visible = !(cameraRelToNexus.x < playerRelToNexus.x - 0.5);
-      this.arch.eastExteriorGroup.visible = !(cameraRelToNexus.x > playerRelToNexus.x + 0.5);
+      this.arch.southExteriorGroup.visible = !(cameraRelToNexus.z < -9.15);
+      this.arch.northExteriorGroup.visible = !(cameraRelToNexus.z > 9.15);
+      this.arch.westExteriorGroup.visible = !(cameraRelToNexus.x < -11.15);
+      this.arch.eastExteriorGroup.visible = !(cameraRelToNexus.x > 11.15);
 
       const currentFloor = getNexusFloorForLocalY(playerRelToNexus.y).floor;
       const floorGroups: Record<NexusFloorNumber, THREE.Group> = {
@@ -181,7 +181,7 @@ export class NexusCoordinator {
       this.arch.westExteriorGroup.visible = true;
       this.arch.eastExteriorGroup.visible = true;
       this.arch.crownGroup.visible = camDistSq < 190 * 190;
-      const showAtriumF1 = camDistSq < 26 * 26 && cameraRelToNexus.z < 5.0;
+      const showAtriumF1 = camDistSq < 36 * 36 && cameraRelToNexus.z < 12.0;
       this.lower.f1Group.visible = showAtriumF1;
       this.lower.f2Group.visible = false;
       this.lower.f3Group.visible = false;

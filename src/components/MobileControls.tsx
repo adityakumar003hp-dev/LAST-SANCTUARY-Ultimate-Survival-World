@@ -444,9 +444,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
   return (
     <div className="fixed inset-0 pointer-events-none layer-mobile-controls select-none overflow-hidden touch-none">
-      {/* 0. Full-screen Camera Look Touchpad (Captures dragging across screen without being blocked by pointer-events-none) */}
+      {/* 0. Full-screen Camera Look Touchpad (Captures touch dragging across screen without blocking mouse gameplay clicks) */}
       <div
-        className="absolute inset-0 pointer-events-auto z-10 touch-none"
+        data-gameplay-surface="true"
+        className={`absolute inset-0 z-10 touch-none ${isTouchDevice || isMobileUA ? 'pointer-events-auto' : 'pointer-events-none'}`}
         onTouchStart={handleLookTouchStart}
         onTouchMove={handleLookTouchMove}
         onTouchEnd={handleLookTouchEnd}

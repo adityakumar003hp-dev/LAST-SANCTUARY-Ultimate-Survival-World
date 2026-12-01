@@ -226,7 +226,8 @@ export class CinematicCameraManager {
   public update(delta: number): boolean {
     if (!this.isCinematicActive || this.mode === 'none') return false;
 
-    this.trackTimer += delta;
+    const dt = THREE.MathUtils.clamp(delta, 1 / 240, 0.05);
+    this.trackTimer += dt;
 
     if (this.trackTimer >= this.duration) {
       this.camera.position.copy(this.targetPos);
@@ -252,7 +253,7 @@ export class CinematicCameraManager {
       this._tmpPos.x += Math.cos(this.trackTimer * 1.05) * (breathAmp * 0.6);
 
       // Frame-rate-independent damping that converges cleanly to targetPos at end of sequence
-      const baseAlpha = 1 - Math.exp(-16 * delta);
+      const baseAlpha = 1 - Math.exp(-16 * dt);
       const followAlpha = rawT > 0.85
         ? THREE.MathUtils.lerp(baseAlpha, 1.0, (rawT - 0.85) / 0.15)
         : baseAlpha;

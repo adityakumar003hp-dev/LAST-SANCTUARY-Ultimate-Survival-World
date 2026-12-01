@@ -80,6 +80,8 @@ import { NexusDepartmentModal } from './components/nexus/NexusDepartmentModal';
 import type { NexusElevatorId, NexusFloorNumber } from './engine/nexus/NexusConfig';
 import type { NexusDashboardSnapshot } from './engine/nexus/NexusSystems';
 import { SecurityCommandCenterModal } from './components/SecurityCommandCenterModal';
+import { LandmarkTerminalModal } from './components/LandmarkTerminalModal';
+import type { LandmarkTerminalSnapshot } from './engine/landmarks/LandmarkTypes';
 import { CornerMinimap } from './components/CornerMinimap';
 import { ArmoryCatalogItem } from './data/armoryCatalog';
 import { saveGameToSlot, loadGameFromSlot, getAllSaveSlots } from './utils/storage';
@@ -263,6 +265,7 @@ export default function App() {
   } | null>(null);
   const [nexusSnapshot, setNexusSnapshot] = useState<NexusDashboardSnapshot | null>(null);
   const [isSecurityCommandCenterOpen, setIsSecurityCommandCenterOpen] = useState(false);
+  const [landmarkTerminalSnapshot, setLandmarkTerminalSnapshot] = useState<LandmarkTerminalSnapshot | null>(null);
   const [isRailwayNetworkMapOpen, setIsRailwayNetworkMapOpen] = useState(false);
   const [isBaseDashboardOpen, setIsBaseDashboardOpen] = useState(false);
   const [liveBaseState, setLiveBaseState] = useState<BaseState | null>(null);
@@ -806,6 +809,12 @@ export default function App() {
           }
         },
         onOpenSecurityCommandCenter: () => setIsSecurityCommandCenterOpen(true),
+        onOpenLandmarkTerminal: (snapshot: LandmarkTerminalSnapshot) => setLandmarkTerminalSnapshot(snapshot),
+        onLandmarkUpdate: () => {
+          setLandmarkTerminalSnapshot((prev) =>
+            prev && engineRef.current ? engineRef.current.getLandmarkTerminalSnapshot(prev.landmarkId) : prev
+          );
+        },
         onTrainChange: (data: any | null) => setTrainHUDData(data),
         onOpenFriendModal: (friend: StoryCompanion) => setActiveFriendModal(friend),
         onGetInventory: () => inventoryRef.current,
@@ -1220,6 +1229,7 @@ export default function App() {
     !!nexusFloor1Tab ||
     !!nexusDepartmentState ||
     isSecurityCommandCenterOpen ||
+    !!landmarkTerminalSnapshot ||
     isRailwayNetworkMapOpen ||
     isBaseDashboardOpen ||
     isMediaDashboardOpen ||
@@ -1293,9 +1303,45 @@ export default function App() {
   useEffect(() => {
     if (gameState !== 'playing') return;
 
+    const isModalActive = isAnyModalBlockingInput;
+
+    const clearAllMovementInputs = () => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      engine.inputState.forward = false;
+      engine.inputState.backward = false;
+      engine.inputState.left = false;
+      engine.inputState.right = false;
+      engine.inputState.jump = false;
+      engine.inputState.sprint = false;
+      engine.inputState.crouch = false;
+      engine.inputState.aim = false;
+      engine.inputState.analogX = 0;
+      engine.inputState.analogZ = 0;
+      engine.inputState.isAnalog = false;
+      setIsCrouching(false);
+    };
+
+    if (isModalActive) {
+      clearAllMovementInputs();
+    }
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if typing in an input
-      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl &&
+        (targetEl.tagName === 'INPUT' ||
+          targetEl.tagName === 'TEXTAREA' ||
+          targetEl.tagName === 'SELECT' ||
+          targetEl.isContentEditable)
+      ) {
+        return;
+      }
+
+      // Prevent a previously clicked HUD button from swallowing Spacebar (Jump)
+      if (!isModalActive && e.code === 'Space' && document.activeElement instanceof HTMLButtonElement) {
+        document.activeElement.blur();
+      }
 
       const engine = engineRef.current;
       if (!engine) return;
@@ -1503,6 +1549,7 @@ export default function App() {
           !!nexusFloor1Tab ||
           !!nexusDepartmentState ||
           isSecurityCommandCenterOpen ||
+          !!landmarkTerminalSnapshot ||
           isRailwayNetworkMapOpen ||
           isBaseDashboardOpen ||
           isMediaDashboardOpen ||
@@ -1538,6 +1585,7 @@ export default function App() {
           setNexusFloor1Tab(null);
           setNexusDepartmentState(null);
           setIsSecurityCommandCenterOpen(false);
+          setLandmarkTerminalSnapshot(null);
           setIsRailwayNetworkMapOpen(false);
           setIsBaseDashboardOpen(false);
           setIsMediaDashboardOpen(false);
@@ -1581,8 +1629,6 @@ export default function App() {
     };
 
     // Mouse Look / Pointer Lock
-    const isModalActive = isAnyModalBlockingInput;
-
     const handleMouseMove = (e: MouseEvent) => {
       const engine = engineRef.current;
       if (!engine || isModalActive) return;
@@ -1608,12 +1654,24 @@ export default function App() {
       engine.tryOpenFriendInteraction(touch.clientX, touch.clientY);
     };
 
+    const isInteractiveUiTarget = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const hit = el.closest('.pointer-events-auto, button, a, input, select, textarea, [role="button"]') as HTMLElement | null;
+      if (!hit) return false;
+      return hit.dataset.gameplaySurface !== 'true';
+    };
+
     const handleMouseDown = (e: MouseEvent) => {
       const engine = engineRef.current;
       if (!engine || isModalActive) return;
 
-      // Check if cursor clicked on a UI button/overlay
-      if ((e.target as HTMLElement).closest('.pointer-events-auto')) return;
+      // Check if cursor clicked on an interactive UI button/panel (ignore gameplay look touchpad)
+      if (isInteractiveUiTarget(e.target)) return;
+
+      if (document.activeElement instanceof HTMLButtonElement) {
+        document.activeElement.blur();
+      }
 
       if (e.button === 2) {
         engine.inputState.aim = true;
@@ -1657,15 +1715,13 @@ export default function App() {
     };
 
     const handleContextMenu = (e: MouseEvent) => {
-      if (!isModalActive && !(e.target as HTMLElement).closest('.pointer-events-auto')) {
+      if (!isModalActive && !isInteractiveUiTarget(e.target)) {
         e.preventDefault();
       }
     };
 
     const handleWindowBlur = () => {
-      if (engineRef.current) {
-        engineRef.current.inputState.aim = false;
-      }
+      clearAllMovementInputs();
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -2654,6 +2710,7 @@ export default function App() {
               onTravelToGeoCoordinate={(lat, lon, label) => {
                 engineRef.current?.teleportToGeoCoordinate(lat, lon, label);
               }}
+              landmarks={isMapOpen && engineRef.current ? engineRef.current.getLandmarkMapSummaries() : []}
             />
           </Suspense>
 
@@ -3602,6 +3659,24 @@ export default function App() {
               return list;
             })()}
             playerPosition={isSecurityCommandCenterOpen && engineRef.current ? [engineRef.current.player.position.x, engineRef.current.player.position.y, engineRef.current.player.position.z] : undefined}
+          />
+
+          {/* 38 Explorable Landmarks Multi-Floor Blueprint, Elevator & Security Terminal */}
+          <LandmarkTerminalModal
+            snapshot={landmarkTerminalSnapshot}
+            onSelectElevatorFloor={(landmarkId, floorIndex) => {
+              engineRef.current?.selectLandmarkElevatorFloor(landmarkId, floorIndex);
+              if (engineRef.current) {
+                setLandmarkTerminalSnapshot(engineRef.current.getLandmarkTerminalSnapshot(landmarkId));
+              }
+            }}
+            onDisarmSecurity={(landmarkId) => {
+              engineRef.current?.disarmLandmarkSecurity(landmarkId);
+              if (engineRef.current) {
+                setLandmarkTerminalSnapshot(engineRef.current.getLandmarkTerminalSnapshot(landmarkId));
+              }
+            }}
+            onClose={() => setLandmarkTerminalSnapshot(null)}
           />
 
           {/* Apex Sanctuary Central Terminal Dashboard [O] */}

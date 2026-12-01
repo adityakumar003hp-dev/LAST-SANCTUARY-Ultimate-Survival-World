@@ -107,11 +107,11 @@ export class AurelionCoordinator {
       cameraRelPos.y >= -8.0 &&
       cameraRelPos.y <= 26.5;
     const camApproachingGroundPortal =
-      cameraRelPos.y >= -1.5 &&
-      cameraRelPos.y <= 8.0 &&
-      Math.abs(cameraRelPos.x) < 28.0 &&
-      cameraRelPos.z > -34.0 &&
-      cameraRelPos.z < 20.0;
+      cameraRelPos.y >= -2.0 &&
+      cameraRelPos.y <= 9.5 &&
+      Math.abs(cameraRelPos.x) < 34.0 &&
+      cameraRelPos.z > -42.0 &&
+      cameraRelPos.z < 26.0;
 
     this.systems.update(delta, gameTimeMinutes, weatherType, extraUsage);
 
@@ -119,20 +119,17 @@ export class AurelionCoordinator {
     let preEnableFloor: string | null = null;
 
     if (isInside) {
-      if (camInsideOrNearShell) {
-        this.arch.southWallMesh.visible = !(cameraRelPos.z < playerRelPos.z - 0.5);
-        this.arch.northWallMesh.visible = !(cameraRelPos.z > playerRelPos.z + 0.5);
-        this.arch.westWallMesh.visible = !(cameraRelPos.x < playerRelPos.x - 0.5);
-        this.arch.eastWallMesh.visible = !(cameraRelPos.x > playerRelPos.x + 0.5);
-      } else {
-        // Camera is panning outside over the compound: keep entire exterior facade solid
-        this.arch.southWallMesh.visible = true;
-        this.arch.northWallMesh.visible = true;
-        this.arch.westWallMesh.visible = true;
-        this.arch.eastWallMesh.visible = true;
-      }
+      const levelSpec = getLevelForLocalY(playerRelPos.y);
+      const lvl = levelSpec.id;
+      const shellHalfW = levelSpec.halfWidth + 0.15;
+      const shellHalfD = levelSpec.halfDepth + 0.15;
 
-      const lvl = getLevelForLocalY(playerRelPos.y).id;
+      // Keep all interior-facing exterior walls visible during room camera rotation;
+      // only cutaway a facade if the camera sits outside that wall plane looking inward.
+      this.arch.southWallMesh.visible = !(cameraRelPos.z < -shellHalfD);
+      this.arch.northWallMesh.visible = !(cameraRelPos.z > shellHalfD);
+      this.arch.westWallMesh.visible = !(cameraRelPos.x < -shellHalfW);
+      this.arch.eastWallMesh.visible = !(cameraRelPos.x > shellHalfW);
 
       // Identify active elevator shaft (riding inside or standing next to it on this floor)
       let closestDist = 4.2;
@@ -158,18 +155,20 @@ export class AurelionCoordinator {
         }
       }
 
-      const showF1ForCam = lvl === 'F1' || preEnableFloor === 'F1' || camApproachingGroundPortal;
-      this.basements.b2Group.visible = lvl === 'B2' || preEnableFloor === 'B2';
-      this.basements.b1RingGroup.visible = lvl === 'B1' || preEnableFloor === 'B1';
+      // Keep adjacent floor visible near stairwell transitions so stairs never open into void
+      const nearStairwell = playerRelPos.x >= 3.2 && playerRelPos.x <= 8.5 && playerRelPos.z >= -4.8 && playerRelPos.z <= 2.4;
+      const showF1ForCam = lvl === 'F1' || preEnableFloor === 'F1' || camApproachingGroundPortal || (nearStairwell && (lvl === 'B1' || lvl === 'F2'));
+      this.basements.b2Group.visible = lvl === 'B2' || preEnableFloor === 'B2' || (nearStairwell && lvl === 'B1');
+      this.basements.b1RingGroup.visible = lvl === 'B1' || preEnableFloor === 'B1' || (nearStairwell && (lvl === 'B2' || lvl === 'F1'));
       this.lower.f1Group.visible = showF1ForCam;
-      this.lower.f2Group.visible = lvl === 'F2' || preEnableFloor === 'F2';
-      this.upper.f3Group.visible = lvl === 'F3' || preEnableFloor === 'F3';
-      this.upper.f4Group.visible = lvl === 'F4' || preEnableFloor === 'F4';
-      this.upper.f5Group.visible = lvl === 'F5' || preEnableFloor === 'F5';
-      this.crown.f6Group.visible = lvl === 'F6' || preEnableFloor === 'F6';
-      this.crown.f7Group.visible = lvl === 'F7' || preEnableFloor === 'F7' || !camInsideOrNearShell;
+      this.lower.f2Group.visible = lvl === 'F2' || preEnableFloor === 'F2' || (nearStairwell && (lvl === 'F1' || lvl === 'F3'));
+      this.upper.f3Group.visible = lvl === 'F3' || preEnableFloor === 'F3' || (nearStairwell && (lvl === 'F2' || lvl === 'F4'));
+      this.upper.f4Group.visible = lvl === 'F4' || preEnableFloor === 'F4' || (nearStairwell && (lvl === 'F3' || lvl === 'F5'));
+      this.upper.f5Group.visible = lvl === 'F5' || preEnableFloor === 'F5' || (nearStairwell && (lvl === 'F4' || lvl === 'F6'));
+      this.crown.f6Group.visible = lvl === 'F6' || preEnableFloor === 'F6' || (nearStairwell && (lvl === 'F5' || lvl === 'F7'));
+      this.crown.f7Group.visible = lvl === 'F7' || preEnableFloor === 'F7' || !camInsideOrNearShell || (nearStairwell && lvl === 'F6');
 
-      this.arch.chandelierGroup.visible = showF1ForCam || lvl === 'F2' || lvl === 'F3' || lvl === 'F4';
+      this.arch.chandelierGroup.visible = showF1ForCam || lvl === 'B1' || lvl === 'F2' || lvl === 'F3' || lvl === 'F4';
       this.arch.elevRoot.visible = activeElevId !== null;
       (['main', 'service', 'private'] as ElevatorId[]).forEach((eid) => {
         this.arch.elevatorVisuals[eid].shaftGroup.visible = eid === activeElevId;
@@ -182,13 +181,13 @@ export class AurelionCoordinator {
 
       const nearGroundPortal =
         camApproachingGroundPortal ||
-        (Math.abs(playerRelPos.x) < 18.5 &&
-          Math.abs(playerRelPos.z) < 17.5 &&
+        (Math.abs(playerRelPos.x) < 22.0 &&
+          Math.abs(playerRelPos.z) < 20.0 &&
           playerRelPos.y >= -1.5 &&
-          playerRelPos.y <= 5.5);
+          playerRelPos.y <= 6.5);
       const nearRooftopCam =
-        Math.abs(cameraRelPos.x) < 95 &&
-        Math.abs(cameraRelPos.z) < 95;
+        Math.abs(cameraRelPos.x) < 120 &&
+        Math.abs(cameraRelPos.z) < 120;
       this.basements.b2Group.visible = false;
       this.basements.b1RingGroup.visible = false;
       this.lower.f1Group.visible = nearGroundPortal;

@@ -32,10 +32,17 @@ export const PROTECTED_SPAWN_ZONES: readonly ProtectedSpawnZone[] = [
   { id: 'legacy-sanctuary', minX: -40, maxX: 40, minZ: -40, maxZ: 40 },
 ];
 
+import { isProtectedLandmarkZone } from '../landmarks/LandmarkCatalog';
+
 export function isProtectedSpawnZone(x: number, z: number): boolean {
-  return PROTECTED_SPAWN_ZONES.some(zone =>
-    x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ
-  );
+  if (
+    PROTECTED_SPAWN_ZONES.some(zone =>
+      x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ
+    )
+  ) {
+    return true;
+  }
+  return isProtectedLandmarkZone(x, z);
 }
 
 // Shared explicit name for systems that need to enforce the no-spawn rule.

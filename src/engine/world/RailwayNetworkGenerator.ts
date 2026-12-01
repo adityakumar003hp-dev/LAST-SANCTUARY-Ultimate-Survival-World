@@ -132,6 +132,7 @@ export class RailwayNetworkGenerator {
         sleepers.setMatrixAt(i, matrix);
       }
       sleepers.instanceMatrix.needsUpdate = true;
+      sleepers.computeBoundingSphere();
       group.add(sleepers);
       group.userData[track.id] = { direction: track.direction, playerDrivable: track.playerDrivable, z };
     }

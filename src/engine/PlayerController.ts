@@ -10,6 +10,7 @@ import { extractHumanRigBones, HumanRigBones, updateHumanGaitPose } from './rend
 import { getWoodPBR, getMetalPBR, getFabricPBR, getSkinPBR } from '../utils/proceduralTextures';
 import type { InteriorStreamingManager } from './world/InteriorStreamingManager';
 import type { MediaTowerBuilder } from './media/MediaTowerBuilder';
+import type { LandmarkManager } from './landmarks/LandmarkManager';
 import {
   AURELION_ATRIUM_VOID,
   AURELION_ELEVATOR_CONFIGS,
@@ -31,6 +32,8 @@ import {
 
 export class PlayerController {
   private static readonly _tmpDesiredPos = new THREE.Vector3();
+  private static readonly _camProbePivot = new THREE.Vector3();
+  private static readonly _camProbeTarget = new THREE.Vector3();
 
   private static normalizeAngle(a: number): number {
     let r = a;
@@ -116,6 +119,7 @@ export class PlayerController {
   public aiTrainManager?: any;
   public interiorStreamingManager?: InteriorStreamingManager;
   public mediaTower?: MediaTowerBuilder | null = null;
+  public landmarkManager?: LandmarkManager | null = null;
   public aurelionElevatorsSnapshot?: Record<'main' | 'service' | 'private', { currentY: number; stops: readonly string[] }>;
   public nexusElevatorsSnapshot?: Record<NexusElevatorId, { currentY: number }>;
 
@@ -526,6 +530,7 @@ export class PlayerController {
     buildingMgr: BuildingManager,
     isCinematicActive: boolean = false
   ): { staminaDelta: number; isMoving: boolean; isSwimming: boolean; isSubmerged: boolean } {
+    delta = THREE.MathUtils.clamp(delta, 1 / 240, 0.05);
     let staminaDelta = 0;
     if (this.isSleeping) {
       this.sleepTimer -= delta;
@@ -1094,9 +1099,19 @@ export class PlayerController {
       }
     }
 
+    // 38 Explorable World Landmarks (multi-floor slabs, basements, stairs & elevators)
+    let inLandmarkInterior = false;
+    if (!inStreamedInterior && this.landmarkManager) {
+      const lmFloor = this.landmarkManager.getFloorElevationAt(this.position.x, this.position.y, this.position.z);
+      if (lmFloor !== null) {
+        effectiveGroundY = lmFloor;
+        inLandmarkInterior = true;
+      }
+    }
+
     // Water level check: natural water and the bounded rooftop swimming pool.
     const naturalWaterDepth = 0.0 - terrainY;
-    const inNaturalWater = !inStreamedInterior && naturalWaterDepth > 1.6 && this.position.y < 0.2 && effectiveGroundY >= terrainY;
+    const inNaturalWater = !inStreamedInterior && !inLandmarkInterior && naturalWaterDepth > 1.6 && this.position.y < 0.2 && effectiveGroundY >= terrainY;
     const inWaterZone = inApartmentPool || inNaturalWater;
     if (!inApartmentPool) waterSurfaceY = 0.0;
 
@@ -1155,8 +1170,8 @@ export class PlayerController {
       this.smoothVelZ = 0;
     } else {
       const velLambda = isMoving
-        ? (this.isSwimming ? 7.5 : !this.isGrounded ? 6.0 : this.isSprinting ? 11.5 : 15.0)
-        : (this.isSwimming ? 4.5 : !this.isGrounded ? 2.5 : 13.5);
+        ? (this.isSwimming ? 8.5 : !this.isGrounded ? 6.5 : this.isSprinting ? 14.5 : 18.0)
+        : (this.isSwimming ? 5.5 : !this.isGrounded ? 3.0 : 16.0);
       this.smoothVelX = THREE.MathUtils.damp(this.smoothVelX, targetVelX, velLambda, delta);
       this.smoothVelZ = THREE.MathUtils.damp(this.smoothVelZ, targetVelZ, velLambda, delta);
       if (!isMoving && Math.hypot(this.smoothVelX, this.smoothVelZ) < 0.04) {
@@ -1335,7 +1350,7 @@ export class PlayerController {
         this.avatarYaw = targetAvatarYaw;
         this.avatarYawSynced = true;
       } else {
-        const yawLambda = combatOrient ? 22 : 12.5;
+        const yawLambda = combatOrient ? 24 : 15.5;
         this.avatarYaw = PlayerController.dampAngle(this.avatarYaw, targetAvatarYaw, yawLambda, delta);
       }
       this.avatarGroup.rotation.y = this.avatarYaw;
@@ -1570,7 +1585,8 @@ export class PlayerController {
       const targetY = this.position.y + 1.15;
       const targetZ = this.position.z;
       const camX = this.position.x + forwardX * this.observerDistance;
-      const camY = this.position.y + 1.9 + Math.max(-0.5, Math.min(1.2, this.camPitch * 0.35));
+      const minObserverY = getTerrainHeight(camX, this.position.z + forwardZ * this.observerDistance, this.worldSeed) + 0.45;
+      const camY = Math.max(minObserverY, this.position.y + 1.9 + Math.max(-0.5, Math.min(1.2, this.camPitch * 0.35)));
       const camZ = this.position.z + forwardZ * this.observerDistance;
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, 14, delta);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camY, 14, delta);
@@ -1578,7 +1594,12 @@ export class PlayerController {
       this.camera.lookAt(targetX, targetY, targetZ);
       this.shakeIntensity = Math.max(0, this.shakeIntensity - delta * 3.5);
     } else {
-      // GTA 6-style Third-Person Over-the-Shoulder (OTS) follow camera
+      // GTA-style Third-Person Over-the-Shoulder (OTS) follow camera with obstruction probing
+      if (this.camera.near > 0.1) {
+        this.camera.near = 0.1;
+        this.camera.updateProjectionMatrix();
+      }
+
       const cosP = Math.cos(this.camPitch);
       const sinP = Math.sin(this.camPitch);
       const sinY = Math.sin(this.camYaw);
@@ -1595,7 +1616,6 @@ export class PlayerController {
       const dirY = sinP + (this.isAiming ? 0.08 : 0.14);
       const dirZ = cosY * cosP;
 
-      let safeDistance = this.thirdPersonDistance;
       const insideAurelionEnvelope =
         isInsideAurelionCore && this.position.y >= -8.0 && this.position.y <= 26.2;
       let activeElevatorCfg: (typeof AURELION_ELEVATOR_CONFIGS)[keyof typeof AURELION_ELEVATOR_CONFIGS] | null = null;
@@ -1634,113 +1654,163 @@ export class PlayerController {
       const isNexusRoof = insideNexusEnvelope && this.position.y >= 30.6;
       const nexusCeilingY = nexusFloor ? nexusFloor.floorY + nexusFloor.ceilingHeight : 31.05;
 
-      const inAnyLift = Boolean(activeElevatorCfg || activeNexusLiftCfg);
+      const lmEnv = !inStreamedInterior && this.landmarkManager
+        ? this.landmarkManager.getInteriorEnvelopeAt(this.position.x, this.position.y, this.position.z)
+        : null;
+      const inAnyLift = Boolean(activeElevatorCfg || activeNexusLiftCfg || lmEnv?.inElevator);
       const isTightInterior =
         inAnyLift ||
         (insideAurelionEnvelope && Boolean(aurelionLvl && !aurelionLvl.isOutdoorCrown)) ||
         (insideNexusEnvelope && !isNexusRoof) ||
-        inStreamedInterior;
+        inStreamedInterior ||
+        Boolean(lmEnv);
 
-      // Right-shoulder framing outdoors (smoothly centered in elevators/tight interiors so camera stays centered cleanly)
+      // Right-shoulder framing outdoors (smoothly centered in elevators/tight interiors)
       const targetShoulder = isTightInterior ? 0.0 : (this.isAiming ? 0.56 : 0.46);
-      this.currentShoulderOffset = THREE.MathUtils.damp(this.currentShoulderOffset, targetShoulder, 12, delta);
+      this.currentShoulderOffset = THREE.MathUtils.damp(this.currentShoulderOffset, targetShoulder, 14, delta);
 
-      const aimDistLimit = this.isAiming && !inAnyLift ? 2.25 : safeDistance;
-      safeDistance = Math.min(safeDistance, aimDistLimit);
+      let desiredDistance = this.thirdPersonDistance;
+      if (this.isAiming && !inAnyLift) {
+        desiredDistance = Math.min(desiredDistance, 2.25);
+      }
+      if (activeElevatorCfg || activeNexusLiftCfg || lmEnv?.inElevator) {
+        desiredDistance = Math.min(desiredDistance, 1.32);
+      } else if (insideAurelionEnvelope) {
+        desiredDistance = Math.min(desiredDistance, aurelionLvl?.isOutdoorCrown ? 3.6 : 2.65);
+      } else if (insideNexusEnvelope) {
+        desiredDistance = Math.min(desiredDistance, isNexusRoof ? 3.6 : 2.65);
+      } else if (inStreamedInterior) {
+        desiredDistance = Math.min(desiredDistance, 2.85);
+      } else if (lmEnv) {
+        desiredDistance = Math.min(desiredDistance, 2.75);
+      }
 
-      // Sample along line of sight to detect wall/roof/ground clipping
-      const stepCount = 5;
+      const minCamDist = inAnyLift ? 0.30 : 0.40;
+      let safeDistance = desiredDistance;
+
+      // 1. UnifiedPhysicsManager analytic segment probe against all walls, pillars, furniture, doorframes & compound barriers
+      PlayerController._camProbePivot.set(headX, headY, headZ);
+      PlayerController._camProbeTarget.set(
+        headX + rightX * this.currentShoulderOffset + dirX * desiredDistance,
+        headY + dirY * desiredDistance,
+        headZ + rightZ * this.currentShoulderOffset + dirZ * desiredDistance
+      );
+
+      const physMgr = UnifiedPhysicsManager.getInstance();
+      if (physMgr) {
+        const physProbe = physMgr.probeCameraSegment(
+          PlayerController._camProbePivot,
+          PlayerController._camProbeTarget,
+          0.26
+        );
+        if (physProbe.obstructed) {
+          safeDistance = Math.min(safeDistance, Math.max(minCamDist, desiredDistance * physProbe.fraction));
+        }
+      }
+
+      // 2. Dense ray march for interior slabs, outer shells, terrain elevation, and player-built structures
+      const stepCount = 12;
       const hasStructures = buildingMgr.structures.length > 0;
-      const checkCap = safeDistance;
       for (let i = 1; i <= stepCount; i++) {
-        const testDist = (i / stepCount) * checkCap;
-        const shoulderAtTest = this.currentShoulderOffset * (i / stepCount);
+        const frac = i / stepCount;
+        const testDist = frac * safeDistance;
+        const shoulderAtTest = this.currentShoulderOffset * frac;
         const testX = headX + rightX * shoulderAtTest + dirX * testDist;
         const testY = headY + dirY * testDist;
         const testZ = headZ + rightZ * shoulderAtTest + dirZ * testDist;
 
-        // Ground terrain check (skipped inside streamed building interiors, Aurelion & Nexus sub-levels)
         if (insideAurelionEnvelope && aurelionLvl) {
           const relTestX = testX - (-26);
           const relTestZ = testZ - 38;
           const hitOuterWall =
-            Math.abs(relTestX) >= aurelionLvl.halfWidth - 0.35 ||
-            Math.abs(relTestZ) >= aurelionLvl.halfDepth - 0.35;
+            Math.abs(relTestX) >= aurelionLvl.halfWidth - 0.32 ||
+            Math.abs(relTestZ) >= aurelionLvl.halfDepth - 0.32;
           const hitSlab =
             !aurelionLvl.isOutdoorCrown &&
             !inAtriumVoid &&
-            (testY >= aurelionLvl.ceilingY - 0.28 || testY <= aurelionLvl.floorY + 0.25);
+            (testY >= aurelionLvl.ceilingY - 0.25 || testY <= aurelionLvl.floorY + 0.25);
           if (hitOuterWall || hitSlab) {
-            safeDistance = Math.max(0.85, testDist - 0.35);
+            safeDistance = Math.max(minCamDist, testDist - 0.28);
             break;
           }
         } else if (insideNexusEnvelope && nexusFloor && !isNexusRoof) {
           const relTestX = testX - (-74);
           const relTestZ = testZ - 62;
           const hitOuterWall =
-            Math.abs(relTestX) >= 11.2 - 0.35 ||
-            Math.abs(relTestZ) >= 9.2 - 0.35;
+            Math.abs(relTestX) >= 11.2 - 0.32 ||
+            Math.abs(relTestZ) >= 9.2 - 0.32;
           const hitSlab =
-            testY >= nexusCeilingY - 0.28 || testY <= nexusFloor.floorY + 0.25;
+            testY >= nexusCeilingY - 0.25 || testY <= nexusFloor.floorY + 0.25;
           if (hitOuterWall || hitSlab) {
-            safeDistance = Math.max(0.85, testDist - 0.35);
+            safeDistance = Math.max(minCamDist, testDist - 0.28);
+            break;
+          }
+        } else if (lmEnv) {
+          if (testY >= lmEnv.ceilingY - 0.25 || testY <= lmEnv.floorY + 0.24) {
+            safeDistance = Math.max(minCamDist, testDist - 0.26);
             break;
           }
         } else if (!inStreamedInterior && !insideNexusEnvelope) {
-          const groundHeight = getTerrainHeight(testX, testZ) + 0.4;
+          const groundHeight = getTerrainHeight(testX, testZ, this.worldSeed) + 0.38;
           if (testY <= groundHeight) {
-            safeDistance = Math.max(1.2, testDist - 0.3);
+            safeDistance = Math.max(minCamDist, testDist - 0.25);
             break;
           }
         } else if (inStreamedInterior && this.interiorStreamingManager) {
           const ceilY = this.interiorStreamingManager.getInteriorCeilingY();
-          if (testY >= ceilY - 0.35 || testY <= effectiveGroundY + 0.3) {
-            safeDistance = Math.max(1.2, testDist - 0.3);
+          if (testY >= ceilY - 0.30 || testY <= effectiveGroundY + 0.28) {
+            safeDistance = Math.max(minCamDist, testDist - 0.25);
             break;
           }
         }
 
-        // Placed structure collision check
+        // Player-built structures collision check (OBB-aware + skips open doors)
         if (hasStructures && !inStreamedInterior && !insideAurelionEnvelope && !insideNexusEnvelope) {
           let hitStructure = false;
           for (const s of buildingMgr.structures) {
-            const sdx = Math.abs(s.position[0] - testX);
-            const sdz = Math.abs(s.position[2] - testZ);
+            if (s.isOpen) continue;
+            const def = STRUCTURES[s.typeId];
+            if (!def) continue;
+            const height = def.height || (s.typeId === 'starter_cabin' ? 4.0 : 3.0);
+            if (height < 0.65) continue;
             const sdy = testY - s.position[1];
-            const halfWidth = s.typeId === 'starter_cabin' ? 3.4 : 1.8;
-            const halfDepth = s.typeId === 'starter_cabin' ? 3.0 : 1.8;
-            const height = s.typeId === 'starter_cabin' ? 4.0 : 3.0;
+            if (sdy <= 0.05 || sdy >= height + 0.1) continue;
 
-            if (sdx < halfWidth && sdz < halfDepth && sdy > 0 && sdy < height) {
+            const halfWidth = (def.width || (s.typeId === 'starter_cabin' ? 6.4 : 3.2)) * 0.5 + 0.22;
+            const halfDepth = (def.depth || (s.typeId === 'starter_cabin' ? 5.6 : 3.2)) * 0.5 + 0.22;
+            const cosS = s.rotationY ? Math.cos(-s.rotationY) : 1;
+            const sinS = s.rotationY ? Math.sin(-s.rotationY) : 0;
+            const wdx = testX - s.position[0];
+            const wdz = testZ - s.position[2];
+            const ldx = wdx * cosS - wdz * sinS;
+            const ldz = wdx * sinS + wdz * cosS;
+
+            if (Math.abs(ldx) < halfWidth && Math.abs(ldz) < halfDepth) {
               hitStructure = true;
               break;
             }
           }
 
           if (hitStructure) {
-            safeDistance = Math.max(0.9, testDist - 0.35);
+            safeDistance = Math.max(minCamDist, testDist - 0.28);
             break;
           }
         }
       }
 
-      if (activeElevatorCfg || activeNexusLiftCfg) {
-        safeDistance = Math.min(safeDistance, 1.32);
-      } else if (insideAurelionEnvelope) {
-        safeDistance = Math.min(safeDistance, aurelionLvl?.isOutdoorCrown ? 3.6 : 2.65);
-      } else if (insideNexusEnvelope) {
-        safeDistance = Math.min(safeDistance, isNexusRoof ? 3.6 : 2.65);
-      } else if (inStreamedInterior) {
-        safeDistance = Math.min(safeDistance, 2.85);
+      // Asymmetric collision pull-in vs smooth restore:
+      // pull in immediately when obstructed, restore smoothly when line of sight clears.
+      const isPullingIn = safeDistance < this.currentCamDistance;
+      if (isPullingIn) {
+        const pullLambda = inAnyLift ? 64 : 52;
+        this.currentCamDistance = THREE.MathUtils.damp(this.currentCamDistance, safeDistance, pullLambda, delta);
+        if (safeDistance < desiredDistance - 0.05) {
+          this.currentCamDistance = Math.min(this.currentCamDistance, safeDistance + 0.05);
+        }
+      } else {
+        const restoreLambda = inAnyLift ? 14 : 6.8;
+        this.currentCamDistance = THREE.MathUtils.damp(this.currentCamDistance, safeDistance, restoreLambda, delta);
       }
-
-      // Smooth camera distance pull-in
-      this.currentCamDistance = THREE.MathUtils.damp(
-        this.currentCamDistance,
-        safeDistance,
-        inAnyLift ? 28 : this.isAiming ? 16 : 18,
-        delta
-      );
 
       let targetX = headX + rightX * this.currentShoulderOffset + dirX * this.currentCamDistance;
       let targetY = headY + dirY * this.currentCamDistance;
@@ -1785,9 +1855,17 @@ export class PlayerController {
         targetX = THREE.MathUtils.clamp(targetX, -74 - (11.2 - 0.35), -74 + (11.2 - 0.35));
         targetZ = THREE.MathUtils.clamp(targetZ, 62 - (9.2 - 0.35), 62 + (9.2 - 0.35));
         targetY = THREE.MathUtils.clamp(targetY, nexusFloor.floorY + 0.28, nexusCeilingY - 0.28);
+      } else if (lmEnv?.elevBounds) {
+        targetX = THREE.MathUtils.clamp(targetX, lmEnv.elevBounds.minX, lmEnv.elevBounds.maxX);
+        targetZ = THREE.MathUtils.clamp(targetZ, lmEnv.elevBounds.minZ, lmEnv.elevBounds.maxZ);
+        targetY = THREE.MathUtils.clamp(targetY, this.position.y + 0.4, this.position.y + 2.25);
+      } else if (lmEnv) {
+        targetY = THREE.MathUtils.clamp(targetY, lmEnv.floorY + 0.28, lmEnv.ceilingY - 0.28);
       } else if (inStreamedInterior && this.interiorStreamingManager) {
         const ceilY = this.interiorStreamingManager.getInteriorCeilingY();
         targetY = Math.min(targetY, ceilY - 0.35);
+      } else {
+        targetY = Math.max(targetY, getTerrainHeight(targetX, targetZ, this.worldSeed) + 0.35);
       }
 
       // Camera Shake decay and offset
@@ -1800,7 +1878,7 @@ export class PlayerController {
         this.shakeIntensity = Math.max(0, this.shakeIntensity - delta * 3.5);
       }
 
-      // Smooth Steadicam look-at anchor + damped camera follow
+      // Smooth Steadicam look-at anchor + responsive camera follow
       const lookAnchorX = headX + rightX * (this.currentShoulderOffset * 0.65);
       const lookAnchorY = headY - (this.isAiming ? 0.04 : 0.09);
       const lookAnchorZ = headZ + rightZ * (this.currentShoulderOffset * 0.65);
@@ -1808,15 +1886,15 @@ export class PlayerController {
         this._camLookTarget.set(lookAnchorX, lookAnchorY, lookAnchorZ);
         this.camLookSynced = true;
       } else {
-        const lookDampXZ = inAnyLift ? 36 : 30;
-        const lookDampY = inAnyLift ? 44 : 22;
+        const lookDampXZ = inAnyLift ? 40 : 32;
+        const lookDampY = inAnyLift ? 48 : 26;
         this._camLookTarget.x = THREE.MathUtils.damp(this._camLookTarget.x, lookAnchorX, lookDampXZ, delta);
         this._camLookTarget.y = THREE.MathUtils.damp(this._camLookTarget.y, lookAnchorY, lookDampY, delta);
         this._camLookTarget.z = THREE.MathUtils.damp(this._camLookTarget.z, lookAnchorZ, lookDampXZ, delta);
       }
 
-      const camDampXZ = inAnyLift ? 34 : 24;
-      const camDampY = inAnyLift ? 46 : 20;
+      const camDampXZ = inAnyLift || isPullingIn ? 54 : 26;
+      const camDampY = inAnyLift || isPullingIn ? 54 : 22;
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetX, camDampXZ, delta);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetY, camDampY, delta);
       this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetZ, camDampXZ, delta);

@@ -249,6 +249,183 @@ export class UnifiedPhysicsManager {
     return this._resolveResult;
   }
 
+  private readonly _camSegResult = {
+    obstructed: false,
+    distance: 0,
+    fraction: 1,
+  };
+
+  /**
+   * Analytic segment probe from camera pivot (head/target) to desired camera position
+   * against solid walls, buildings, doors, and tall props (pillars, furniture, cabinets).
+   */
+  public probeCameraSegment(
+    origin: THREE.Vector3,
+    target: THREE.Vector3,
+    collisionMargin: number = 0.24,
+    ignoreId?: string
+  ): { obstructed: boolean; distance: number; fraction: number } {
+    const dx = target.x - origin.x;
+    const dy = target.y - origin.y;
+    const dz = target.z - origin.z;
+    const segLen = Math.hypot(dx, dy, dz);
+
+    if (segLen < 0.05) {
+      this._camSegResult.obstructed = false;
+      this._camSegResult.distance = segLen;
+      this._camSegResult.fraction = 1;
+      return this._camSegResult;
+    }
+
+    const invLen = 1 / segLen;
+    const dirX = dx * invLen;
+    const dirY = dy * invLen;
+    const dirZ = dz * invLen;
+
+    const midX = (origin.x + target.x) * 0.5;
+    const midY = (origin.y + target.y) * 0.5;
+    const midZ = (origin.z + target.z) * 0.5;
+    const halfSeg = segLen * 0.5 + 0.5;
+
+    let bestT = segLen;
+    let hit = false;
+    const probePad = 0.14;
+
+    for (const c of this.colliders.values()) {
+      if (c.id === ignoreId || !c.isSolid || c.isOpen) continue;
+      if (c.category !== 'wall' && c.category !== 'building' && c.category !== 'prop' && c.category !== 'door') {
+        continue;
+      }
+
+      if (c.shape === 'box' && c.halfExtents) {
+        const hx = c.halfExtents.x + probePad;
+        const hy = c.halfExtents.y + 0.06;
+        const hz = c.halfExtents.z + probePad;
+        const maxExtent = Math.max(hx, hy, hz) + halfSeg;
+        if (
+          Math.abs(c.position.x - midX) > maxExtent ||
+          Math.abs(c.position.y - midY) > maxExtent ||
+          Math.abs(c.position.z - midZ) > maxExtent
+        ) {
+          continue;
+        }
+
+        const cosR = c.rotationY ? Math.cos(-c.rotationY) : 1;
+        const sinR = c.rotationY ? Math.sin(-c.rotationY) : 0;
+
+        const relOx = origin.x - c.position.x;
+        const relOy = origin.y - c.position.y;
+        const relOz = origin.z - c.position.z;
+
+        const localOx = relOx * cosR - relOz * sinR;
+        const localOz = relOx * sinR + relOz * cosR;
+        const localDx = dirX * cosR - dirZ * sinR;
+        const localDz = dirX * sinR + dirZ * cosR;
+
+        // 3D Slab ray-AABB intersection in collider-local space
+        let tMin = 0.01;
+        let tMax = bestT;
+
+        // X slab
+        if (Math.abs(localDx) < 1e-6) {
+          if (localOx < -hx || localOx > hx) continue;
+        } else {
+          const invD = 1 / localDx;
+          let t1 = (-hx - localOx) * invD;
+          let t2 = (hx - localOx) * invD;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tMin) tMin = t1;
+          if (t2 < tMax) tMax = t2;
+          if (tMin > tMax) continue;
+        }
+
+        // Y slab
+        if (Math.abs(dirY) < 1e-6) {
+          if (relOy < -hy || relOy > hy) continue;
+        } else {
+          const invD = 1 / dirY;
+          let t1 = (-hy - relOy) * invD;
+          let t2 = (hy - relOy) * invD;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tMin) tMin = t1;
+          if (t2 < tMax) tMax = t2;
+          if (tMin > tMax) continue;
+        }
+
+        // Z slab
+        if (Math.abs(localDz) < 1e-6) {
+          if (localOz < -hz || localOz > hz) continue;
+        } else {
+          const invD = 1 / localDz;
+          let t1 = (-hz - localOz) * invD;
+          let t2 = (hz - localOz) * invD;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tMin) tMin = t1;
+          if (t2 < tMax) tMax = t2;
+          if (tMin > tMax) continue;
+        }
+
+        // Only clamp on entry face (ignore if camera pivot originates inside collider volume)
+        const enteredInside =
+          Math.abs(localOx) < hx - 0.02 &&
+          Math.abs(relOy) < hy - 0.02 &&
+          Math.abs(localOz) < hz - 0.02;
+        if (!enteredInside && tMin > 0.01 && tMin < bestT) {
+          bestT = tMin;
+          hit = true;
+        }
+      } else if (c.shape === 'cylinder' && c.radius) {
+        const r = c.radius + probePad;
+        const cBottom = c.position.y - 0.04;
+        const cTop = c.position.y + (c.height || 2.0) + 0.08;
+        const maxExtent = r + (c.height || 2.0) + halfSeg;
+        if (
+          Math.abs(c.position.x - midX) > maxExtent ||
+          Math.abs(c.position.z - midZ) > maxExtent
+        ) {
+          continue;
+        }
+
+        const ocX = origin.x - c.position.x;
+        const ocZ = origin.z - c.position.z;
+        // Skip if origin is already inside cylinder radius & height
+        if (ocX * ocX + ocZ * ocZ < (r - 0.02) * (r - 0.02) && origin.y >= cBottom && origin.y <= cTop) {
+          continue;
+        }
+
+        const a = dirX * dirX + dirZ * dirZ;
+        if (a < 1e-6) continue;
+        const b = 2 * (ocX * dirX + ocZ * dirZ);
+        const c0 = ocX * ocX + ocZ * ocZ - r * r;
+        const disc = b * b - 4 * a * c0;
+        if (disc < 0) continue;
+
+        const sqrtDisc = Math.sqrt(disc);
+        const tHit = (-b - sqrtDisc) / (2 * a);
+        if (tHit > 0.01 && tHit < bestT) {
+          const hitY = origin.y + dirY * tHit;
+          if (hitY >= cBottom && hitY <= cTop) {
+            bestT = tHit;
+            hit = true;
+          }
+        }
+      }
+    }
+
+    if (hit && bestT < segLen) {
+      const safeDist = Math.max(0.28, Math.min(segLen, bestT - collisionMargin));
+      this._camSegResult.obstructed = true;
+      this._camSegResult.distance = safeDist;
+      this._camSegResult.fraction = safeDist * invLen;
+      return this._camSegResult;
+    }
+
+    this._camSegResult.obstructed = false;
+    this._camSegResult.distance = segLen;
+    this._camSegResult.fraction = 1;
+    return this._camSegResult;
+  }
+
   // --- Step-Up Calculation for Curbs, Steps & Door Thresholds ---
   public calculateStepUpHeight(
     currentPos: THREE.Vector3,
