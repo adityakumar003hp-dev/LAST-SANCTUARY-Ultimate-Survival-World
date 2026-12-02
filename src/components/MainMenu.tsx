@@ -7,6 +7,7 @@ import { getLeaderboardRuns, LeaderboardEntry } from '../utils/blueprintShare';
 import { soundEngine } from '../utils/audio';
 import { seedAllVerificationTestSaves } from '../utils/checkpointTestSaves';
 import { PWAInstallButton } from './PWAInstallButton';
+import { MoreLikeThisSection } from './MoreLikeThisSection';
 
 interface MainMenuProps {
   onStartNewGame: (config: {
@@ -255,6 +256,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
           <PWAInstallButton />
         </div>
+
+        {/* More Like This Section */}
+        <MoreLikeThisSection />
 
         {/* Footer Details (In flow so short viewports never overlap buttons) */}
         <div className="mt-5 sm:mt-8 pb-2 flex flex-col items-center gap-1.5 text-xs font-mono text-neutral-500 px-4 text-center">
