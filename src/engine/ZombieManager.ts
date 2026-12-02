@@ -22,6 +22,7 @@ export class ZombieManager {
   private flashTimers: Map<string, number> = new Map();
   private deathBaseRotMap: Map<string, number> = new Map();
   private animClock: number = 0;
+  private updateTick: number = 0;
   private nextId: number = 1;
   private _lastSpawnRejectLogMs: number = 0;
 
@@ -181,7 +182,7 @@ export class ZombieManager {
       ? this.floorElevationResolver(position[0], position[1], position[2])
       : null;
     const spawnY = options?.landmarkId
-      ? (resolvedY ?? position[1])
+      ? (resolvedY ?? getTerrainHeight(position[0], position[2]))
       : getTerrainHeight(position[0], position[2]);
     const entity: ZombieEntity = {
       id,
@@ -321,6 +322,7 @@ export class ZombieManager {
     onLivingTargetAttacked?: (targetId: string, kind: 'citizen' | 'survivor' | 'settlement' | 'wildlife', zombieId: string) => void
   ) {
     this.animClock += delta;
+    this.updateTick++;
     const physMgr = UnifiedPhysicsManager.getInstance();
     const toRemove: string[] = [];
 
@@ -455,32 +457,45 @@ export class ZombieManager {
       const detectSq = effectiveDetect * effectiveDetect;
       const shouldChase = distSqToPlayer < detectSq || z.state === 'chase';
 
+      // Far idle zombies > 95m tick movement every 3rd frame cleanly with scaled dt
+      if (!shouldChase && distSqToPlayer > 95 * 95 && ((this.updateTick + i) % 3 !== 0)) {
+        const floorY = this.floorElevationResolver
+          ? this.floorElevationResolver(z.position[0], z.position[1], z.position[2])
+          : null;
+        z.position[1] = floorY !== null ? floorY : getTerrainHeight(z.position[0], z.position[2]);
+        mesh.position.set(z.position[0], z.position[1], z.position[2]);
+        continue;
+      }
+
       // Single pass over player-built structures for defense spikes & blocking obstacles
       let nearestStructure: string | null = null;
       const minStructDistSq = 5.76;
       const structs = buildingMgr.structures;
-      for (let sIdx = 0; sIdx < structs.length; sIdx++) {
-        const s = structs[sIdx];
-        const sdx = s.position[0] - z.position[0];
-        const sdz = s.position[2] - z.position[2];
-        const sDistSq = sdx * sdx + sdz * sdz;
-        if (s.typeId === 'defense_spikes' && sDistSq < 3.24) {
-          this.damageZombie(z.id, 25 * delta, 0);
-        }
-        if (
-          shouldChase &&
-          !nearestStructure &&
-          !s.isOpen &&
-          s.typeId !== 'wooden_foundation' &&
-          s.typeId !== 'perimeter_torch' &&
-          s.typeId !== 'modern_lamp' &&
-          s.typeId !== 'landmine_trap' &&
-          sDistSq < minStructDistSq
-        ) {
-          nearestStructure = s.uid;
+      if (shouldChase || distSqToPlayer < 60 * 60) {
+        for (let sIdx = 0; sIdx < structs.length; sIdx++) {
+          const s = structs[sIdx];
+          const sdx = s.position[0] - z.position[0];
+          const sdz = s.position[2] - z.position[2];
+          const sDistSq = sdx * sdx + sdz * sdz;
+          if (s.typeId === 'defense_spikes' && sDistSq < 3.24) {
+            this.damageZombie(z.id, 25 * delta, 0);
+          }
+          if (
+            shouldChase &&
+            !nearestStructure &&
+            !s.isOpen &&
+            s.typeId !== 'wooden_foundation' &&
+            s.typeId !== 'perimeter_torch' &&
+            s.typeId !== 'modern_lamp' &&
+            s.typeId !== 'landmine_trap' &&
+            sDistSq < minStructDistSq
+          ) {
+            nearestStructure = s.uid;
+          }
         }
       }
 
+      let movedThisTick = false;
       if (shouldChase) {
         z.state = 'chase';
 
@@ -519,16 +534,26 @@ export class ZombieManager {
           const dirZ = dz / distToPlayer;
 
           this.moveZombieWithCollision(z, z.position[0] + dirX * z.speed * delta, z.position[2] + dirZ * z.speed * delta, physMgr);
+          movedThisTick = true;
 
           z.rotationY = Math.atan2(dirX, dirZ);
         }
       } else {
         // Idle wander
         z.state = 'idle';
-        this.moveZombieWithCollision(z, z.position[0] + Math.sin(z.rotationY) * 0.4 * delta, z.position[2] + Math.cos(z.rotationY) * 0.4 * delta, physMgr);
+        const stepDt = distSqToPlayer > 95 * 95 ? Math.min(delta * 3, 0.12) : delta;
+        this.moveZombieWithCollision(z, z.position[0] + Math.sin(z.rotationY) * 0.4 * stepDt, z.position[2] + Math.cos(z.rotationY) * 0.4 * stepDt, physMgr);
+        movedThisTick = true;
         if (Math.random() < 0.01) {
           z.rotationY += (Math.random() - 0.5) * 1.5;
         }
+      }
+
+      if (!movedThisTick) {
+        const floorY = this.floorElevationResolver
+          ? this.floorElevationResolver(z.position[0], z.position[1], z.position[2])
+          : null;
+        z.position[1] = floorY !== null ? floorY : getTerrainHeight(z.position[0], z.position[2]);
       }
 
       // Sync mesh & physics collider
@@ -568,13 +593,13 @@ export class ZombieManager {
       const dx = z.position[0] - camPos.x;
       const dz = z.position[2] - camPos.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq < 16 * 16) {
+      if (distSq < 20 * 20) {
         mesh.visible = true;
-      } else if (distSq > 165 * 165) {
+      } else if (distSq > 235 * 235) {
         mesh.visible = false;
       } else {
-        ZombieManager._cullSphere.center.set(z.position[0], z.position[1] + 1.0, z.position[2]);
-        ZombieManager._cullSphere.radius = z.type === 'alpha_boss' ? 2.6 : 1.8;
+        ZombieManager._cullSphere.center.set(z.position[0], z.position[1] + 1.1, z.position[2]);
+        ZombieManager._cullSphere.radius = z.type === 'alpha_boss' ? 3.2 : 2.4;
         mesh.visible = frustum.intersectsSphere(ZombieManager._cullSphere);
       }
     }

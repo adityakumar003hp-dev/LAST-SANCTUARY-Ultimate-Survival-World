@@ -315,9 +315,14 @@ export function getDeviceHardwareHints(): {
   return { isMobile, hasTouch, deviceMemoryGb };
 }
 
+let cachedHardwareCaps: GraphicsHardwareCapabilities | null = null;
+
 export function probeGraphicsHardware(
   existingGl?: WebGLRenderingContext | WebGL2RenderingContext | null
 ): GraphicsHardwareCapabilities {
+  if (cachedHardwareCaps && !existingGl) {
+    return { ...cachedHardwareCaps };
+  }
   const { isMobile, hasTouch, deviceMemoryGb } = getDeviceHardwareHints();
 
   if (typeof document === 'undefined') {
@@ -336,7 +341,6 @@ export function probeGraphicsHardware(
 
   try {
     let gl: WebGLRenderingContext | WebGL2RenderingContext | null = existingGl ?? null;
-    let ownsProbeContext = false;
     let isWebGL2 = false;
 
     if (gl) {
@@ -346,7 +350,6 @@ export function probeGraphicsHardware(
       const gl2 = probeCanvas.getContext('webgl2');
       gl = gl2 || probeCanvas.getContext('webgl');
       isWebGL2 = Boolean(gl2);
-      ownsProbeContext = true;
     }
 
     if (!gl) {
@@ -377,11 +380,7 @@ export function probeGraphicsHardware(
       ? Math.max(1, Number(gl.getParameter((anisoExt as any).MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || 4)
       : 1;
 
-    if (ownsProbeContext) {
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-    }
-
-    return {
+    const caps: GraphicsHardwareCapabilities = {
       isMobile,
       hasTouch,
       isSoftwareGl,
@@ -392,6 +391,8 @@ export function probeGraphicsHardware(
       isWebGL2,
       deviceMemoryGb,
     };
+    cachedHardwareCaps = caps;
+    return { ...caps };
   } catch {
     return {
       isMobile,

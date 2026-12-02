@@ -7,8 +7,28 @@ import { NPCSocialAI } from './NPCSocialAI';
 import { buildRealisticHumanoid, HumanoidHairStyle } from '../rendering/RealisticHumanoidBuilder';
 import { extractHumanRigBones, HumanRigBones, updateHumanGaitPose } from '../rendering/HumanGaitAnimator';
 import { getBrushedMetalPBR, getFabricPBR } from '../../utils/proceduralTextures';
+import { RAILWAY_GRADE_Y, RAILWAY_RAIL_TOP_OFFSET } from './RailwayGrade';
 
 const NPC_WHEEL_GEOMETRY = new THREE.TorusGeometry(0.34, 0.045, 8, 18);
+
+function resolveStationNpcFloorY(x: number, z: number, worldSeed: number): number {
+  const nearestStationX = Math.round(x / 1200) * 1200;
+  const localX = x - nearestStationX;
+  if (Math.abs(localX) <= 90) {
+    // 6 island platforms centered at trackZ + 6.0 (trackZ = 150 + i * 12)
+    for (let i = 0; i < 6; i++) {
+      const platformZ = 150 + i * 12 + 6.0;
+      if (Math.abs(z - platformZ) <= 4.0) {
+        return RAILWAY_GRADE_Y + RAILWAY_RAIL_TOP_OFFSET + 0.95;
+      }
+    }
+    // Station ground concourse & ticket kiosk floor (Level 0)
+    if (z >= 220 && z <= 315) {
+      return RAILWAY_GRADE_Y + 0.27;
+    }
+  }
+  return getTerrainHeight(x, z, worldSeed);
+}
 
 export type RailwayNPCState =
   | 'station_roaming'
@@ -712,6 +732,7 @@ export class RailwayNPC {
       this.state = 'boarding_queue';
       const platformSide = serviceForPassenger.direction === 1 ? 1 : -1;
       const doorWorld = serviceForPassenger.group.localToWorld(new THREE.Vector3(-10.0, 0.38, platformSide * 2.65));
+      doorWorld.y = resolveStationNpcFloorY(doorWorld.x, doorWorld.z, worldSeed);
       this.targetPos.copy(doorWorld);
       const doorDistance = Math.hypot(this.worldPos.x - doorWorld.x, this.worldPos.z - doorWorld.z);
       if (serviceForPassenger.doorsOpen && serviceForPassenger.dwellRemaining > 4 && doorDistance < 2.0) {
@@ -747,10 +768,11 @@ export class RailwayNPC {
       this.worldPos.z += Math.cos(moveAngle) * moveStep;
 
       // Platform floor height
-      const ground = getTerrainHeight(this.worldPos.x, this.worldPos.z, worldSeed);
-      this.worldPos.y = ground + 0.38;
+      this.worldPos.y = resolveStationNpcFloorY(this.worldPos.x, this.worldPos.z, worldSeed);
       this.group.position.copy(this.worldPos);
     } else {
+      this.worldPos.y = resolveStationNpcFloorY(this.worldPos.x, this.worldPos.z, worldSeed);
+      this.group.position.y = this.worldPos.y;
       this.speed = 0;
       if (this.state === 'station_seating') {
         this.state = 'station_sitting';
@@ -833,7 +855,7 @@ export class RailwayNPC {
         this.localTrainPos.z += Math.sign(exitTarget.z - this.localTrainPos.z) * Math.min(step, Math.abs(exitTarget.z - this.localTrainPos.z));
       } else {
         this.localTrainPos.copy(exitTarget);
-        this.exitTrain(train);
+        this.exitTrain(train, 42);
         return;
       }
       this.speed = this.profile.walkSpeed;
@@ -948,7 +970,7 @@ export class RailwayNPC {
     this.group.position.copy(worldPos);
   }
 
-  public exitTrain(train: AITrain): void {
+  public exitTrain(train: AITrain, worldSeed = 42): void {
     if (this.assignedSeatId) {
       const seat = train.seats.find((s) => s.seatId === this.assignedSeatId);
       if (seat) seat.isOccupied = false;
@@ -969,8 +991,11 @@ export class RailwayNPC {
     // Step just outside the same open carriage door; no platform teleport across the station.
     const platformSide = train.direction === 1 ? 1 : -1;
     const platformExit = train.group.localToWorld(new THREE.Vector3(-10.0, 0.38, platformSide * 4.2));
+    platformExit.y = resolveStationNpcFloorY(platformExit.x, platformExit.z, worldSeed);
     this.worldPos.copy(platformExit);
-    this.targetPos.set(this.worldPos.x + train.direction * 5.0, this.worldPos.y, train.z + 7.5);
+    const targetZ = train.z + 7.5;
+    const targetX = this.worldPos.x + train.direction * 5.0;
+    this.targetPos.set(targetX, resolveStationNpcFloorY(targetX, targetZ, worldSeed), targetZ);
     this.group.position.copy(this.worldPos);
     this.targetTrainExitPos = null;
   }
@@ -1147,14 +1172,16 @@ export class RailwayNPCManager {
       // The hall, waiting rooms and footbridge remain explorable by the player.
       const spawnX = stationX - 42 + column * 18;
       const spawnZ = trackZ + 7.5 + row * 0.9;
-      const groundY = getTerrainHeight(spawnX, spawnZ, this.worldSeed) + 0.42;
+      const groundY = resolveStationNpcFloorY(spawnX, spawnZ, this.worldSeed);
       const npc = new RailwayNPC(profile, new THREE.Vector3(spawnX, groundY, spawnZ), stationIndex);
       npc.assignedTrackZ = trackZ;
       npc.state = idx % 4 === 0 ? 'station_seating' : 'station_roaming';
       npc.stateTimer = 8 + (idx % 9) * 2;
       // Stagger initial destinations as well as spawn coordinates so nearby NPCs
       // do not all attempt the same bench/doorway on the first simulation tick.
-      npc.targetPos.set(spawnX + ((slot % 3) - 1) * 2.2, groundY, spawnZ + 2.0 + (slot % 2) * 1.6);
+      const tgtX = spawnX + ((slot % 3) - 1) * 2.2;
+      const tgtZ = spawnZ + 2.0 + (slot % 2) * 1.6;
+      npc.targetPos.set(tgtX, resolveStationNpcFloorY(tgtX, tgtZ, this.worldSeed), tgtZ);
       this.scene.add(npc.group);
       this.npcs.push(npc);
     });
@@ -1173,7 +1200,7 @@ export class RailwayNPCManager {
         const z = trackZ + 9.5;
         seats!.push({
           id: `ST-${stationIndex}-${trackZ}-BENCH-${benchIndex + 1}-SEAT-${side + 1}`,
-          position: new THREE.Vector3(x, getTerrainHeight(x, z, this.worldSeed) + 0.38, z),
+          position: new THREE.Vector3(x, resolveStationNpcFloorY(x, z, this.worldSeed), z),
           occupantId: null,
         });
       }
@@ -1336,7 +1363,14 @@ export class RailwayNPCManager {
     for (const record of records) {
       const npc = byId.get(record.id);
       if (!npc) continue;
-      npc.worldPos.set(...record.position);
+      const rx = Number.isFinite(record.position?.[0]) ? record.position[0] : 0;
+      const rz = Number.isFinite(record.position?.[2]) ? record.position[2] : 156;
+      const expectedFloorY = resolveStationNpcFloorY(rx, rz, this.worldSeed);
+      const ry =
+        Number.isFinite(record.position?.[1]) && Math.abs(record.position[1] - expectedFloorY) <= 1.25
+          ? record.position[1]
+          : expectedFloorY;
+      npc.worldPos.set(rx, ry, rz);
       npc.group.position.copy(npc.worldPos);
       npc.currentStationIndex = record.currentStationIndex;
       npc.assignedTrackZ = record.assignedTrackZ;

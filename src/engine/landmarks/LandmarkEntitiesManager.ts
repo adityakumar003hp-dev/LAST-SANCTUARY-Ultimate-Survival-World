@@ -81,8 +81,10 @@ export class LandmarkEntitiesManager {
 
         const wx = lm.worldX + inf.localX;
         const wz = lm.worldZ + inf.localZ;
+        const distFromCenter = Math.hypot(inf.localX, inf.localZ);
+        const terrainY = getTerrainHeight(wx, wz);
         const wy = inf.isOutdoor
-          ? Math.max(lm.padElevation, getTerrainHeight(wx, wz))
+          ? (distFromCenter <= lm.padRadius + 1.5 ? Math.max(lm.padElevation, terrainY) : terrainY)
           : lm.padElevation + (floorYMap.get(inf.floor) ?? 0.24);
 
         const entity = zombieMgr.spawnZombie(

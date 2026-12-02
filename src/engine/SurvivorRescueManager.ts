@@ -234,6 +234,9 @@ export class SurvivorRescueManager {
       s.mesh.rotation.z = THREE.MathUtils.damp(s.mesh.rotation.z, 0, 8, delta);
 
       if (!s.following) {
+        const terrainY = getTerrainHeight(s.position.x, s.position.z, this.seed);
+        s.position.y = terrainY;
+        s.mesh.position.y = terrainY;
         updateHumanGaitPose(
           bones,
           {

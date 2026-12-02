@@ -215,6 +215,28 @@ export class InteriorStreamingManager {
     return INTERIOR_BASE_Y + this.activeSession.floors * this.activeSession.floorHeight;
   }
 
+  public getInteriorBounds(): {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    minY: number;
+    maxY: number;
+  } | null {
+    const sess = this.activeSession;
+    if (!sess) return null;
+    const insetX = Math.max(0.5, sess.width * 0.5 - 0.48);
+    const insetZ = Math.max(0.5, sess.depth * 0.5 - 0.48);
+    return {
+      minX: sess.def.worldX - insetX,
+      maxX: sess.def.worldX + insetX,
+      minZ: sess.def.worldZ - insetZ,
+      maxZ: sess.def.worldZ + insetZ,
+      minY: INTERIOR_BASE_Y + 0.32,
+      maxY: INTERIOR_BASE_Y + sess.floors * sess.floorHeight - 0.32,
+    };
+  }
+
   /**
    * Returns nearest interactive prompt for exterior doorways OR inside an active interior.
    */
@@ -359,28 +381,28 @@ export class InteriorStreamingManager {
     );
     const floorColor = def.archetype === 'hospital' ? 0xdbe4ea : def.archetype === 'warehouse' ? 0x64686d : 0x7c5c44;
     const floorMat = getIntMat(`int_floor_${floorColor.toString(16)}`, () =>
-      new THREE.MeshStandardMaterial({ color: floorColor, roughness: 0.72 })
+      new THREE.MeshStandardMaterial({ color: floorColor, roughness: 0.72, side: THREE.DoubleSide })
     );
     const trimMat = getIntMat(`int_trim_${pal.trimHex.toString(16)}`, () =>
-      new THREE.MeshStandardMaterial({ color: pal.trimHex, roughness: 0.55 })
+      new THREE.MeshStandardMaterial({ color: pal.trimHex, roughness: 0.55, side: THREE.DoubleSide })
     );
     const woodMat = getIntMat('int_wood', () =>
-      new THREE.MeshStandardMaterial({ color: 0x6f4a31, roughness: 0.78 })
+      new THREE.MeshStandardMaterial({ color: 0x6f4a31, roughness: 0.78, side: THREE.DoubleSide })
     );
     const metalMat = getIntMat('int_metal', () =>
-      new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.42, metalness: 0.65 })
+      new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.42, metalness: 0.65, side: THREE.DoubleSide })
     );
     const fabricMat = getIntMat(`int_fabric_${pal.accentHex.toString(16)}`, () =>
-      new THREE.MeshStandardMaterial({ color: pal.accentHex, roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ color: pal.accentHex, roughness: 0.9, side: THREE.DoubleSide })
     );
     const exitMat = getIntMat('int_exit_door', () =>
-      new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.65, roughness: 0.4 })
+      new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.65, roughness: 0.4, side: THREE.DoubleSide })
     );
     const crateMat = getIntMat('int_crate', () =>
       new THREE.MeshStandardMaterial({ color: 0xc28e3c, roughness: 0.68 })
     );
     const windowMat = getIntMat('int_glow_window', () =>
-      new THREE.MeshStandardMaterial({ color: 0x8cc8e8, emissive: 0x264b61, emissiveIntensity: 0.45, roughness: 0.15 })
+      new THREE.MeshStandardMaterial({ color: 0x8cc8e8, emissive: 0x264b61, emissiveIntensity: 0.45, roughness: 0.15, side: THREE.DoubleSide })
     );
 
     const hw = width * 0.5;

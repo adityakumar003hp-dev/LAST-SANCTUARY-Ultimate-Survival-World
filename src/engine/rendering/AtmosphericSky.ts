@@ -24,7 +24,7 @@ export class AtmosphericSky {
     this.group.name = 'atmospheric_sky';
 
     // 1. Procedural Atmospheric Skydome (Rayleigh-Mie scatter, silver-lined multi-octave clouds, twilight belt & lunar mare)
-    const domeGeo = new THREE.SphereGeometry(450, 40, 28);
+    const domeGeo = new THREE.SphereGeometry(1150, 40, 28);
 
     this.skyMaterial = new THREE.ShaderMaterial({
       uniforms: {
@@ -40,6 +40,7 @@ export class AtmosphericSky {
         weatherOvercast: { value: 0.0 },
         lightningFlash: { value: 0.0 },
         time: { value: 0.0 },
+        uApplyOutputTransform: { value: 1.0 },
       },
       vertexShader: `
         varying vec3 vWorldPosition;
@@ -64,6 +65,7 @@ export class AtmosphericSky {
         uniform float weatherOvercast;
         uniform float lightningFlash;
         uniform float time;
+        uniform float uApplyOutputTransform;
 
         varying vec3 vWorldPosition;
         varying vec3 vLocalDir;
@@ -186,20 +188,22 @@ export class AtmosphericSky {
             // Internal sheet lightning illuminating thick storm cloud ridges
             if (lightningFlash > 0.01) {
               float boltCell = pow(max(0.0, density1 - 0.35), 1.4);
-              cloudColor += vec3(0.75, 0.86, 1.0) * lightningFlash * boltCell * 1.85;
+              cloudColor += vec3(0.68, 0.80, 0.98) * min(lightningFlash, 2.2) * boltCell * 0.92;
             }
 
             sky = mix(sky, cloudColor, cloudMask * horizonFade * mix(0.84, 0.96, weatherOvercast));
           }
 
-          gl_FragColor = vec4(clamp(sky, vec3(0.0), vec3(6.0)), 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
+          gl_FragColor = vec4(clamp(sky, vec3(0.0), vec3(2.4)), 1.0);
+          if (uApplyOutputTransform > 0.5) {
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
         }
       `,
       side: THREE.BackSide,
       depthWrite: false,
-      toneMapped: true,
+      toneMapped: false,
     });
 
     this.skyMesh = new THREE.Mesh(domeGeo, this.skyMaterial);
@@ -215,7 +219,7 @@ export class AtmosphericSky {
     for (let i = 0; i < starCount; i++) {
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(0.06 + Math.random() * 0.94);
-      const r = 438;
+      const r = 1120;
 
       starPositions[i * 3 + 0] = r * Math.sin(phi) * Math.cos(theta);
       starPositions[i * 3 + 1] = r * Math.cos(phi);
@@ -257,7 +261,14 @@ export class AtmosphericSky {
    */
   public setWeatherState(overcast: number, lightningFlash: number) {
     this.skyMaterial.uniforms.weatherOvercast.value = THREE.MathUtils.clamp(overcast, 0, 1);
-    this.skyMaterial.uniforms.lightningFlash.value = Math.max(0, lightningFlash);
+    this.skyMaterial.uniforms.lightningFlash.value = Math.max(0, Math.min(2.2, lightningFlash));
+  }
+
+  /**
+   * Coordinates shader output encoding with EffectComposer OutputPass to avoid double tone-mapping/sRGB washout.
+   */
+  public setPostProcessingActive(active: boolean) {
+    this.skyMaterial.uniforms.uApplyOutputTransform.value = active ? 0.0 : 1.0;
   }
 
   /**
@@ -288,29 +299,29 @@ export class AtmosphericSky {
       const t = raw * raw * (3 - 2 * raw);
       uniforms.topColor.value.setRGB(
         THREE.MathUtils.lerp(0.10, 0.12, t),
-        THREE.MathUtils.lerp(0.24, 0.44, t),
-        THREE.MathUtils.lerp(0.56, 0.88, t)
+        THREE.MathUtils.lerp(0.24, 0.42, t),
+        THREE.MathUtils.lerp(0.56, 0.82, t)
       );
       uniforms.bottomColor.value.setRGB(
-        THREE.MathUtils.lerp(0.86, 0.72, t),
-        THREE.MathUtils.lerp(0.56, 0.84, t),
-        THREE.MathUtils.lerp(0.42, 0.94, t)
+        THREE.MathUtils.lerp(0.32, 0.28, t),
+        THREE.MathUtils.lerp(0.25, 0.33, t),
+        THREE.MathUtils.lerp(0.22, 0.36, t)
       );
       uniforms.horizonColor.value.setRGB(
-        THREE.MathUtils.lerp(0.98, 0.82, t),
-        THREE.MathUtils.lerp(0.72, 0.91, t),
-        THREE.MathUtils.lerp(0.54, 0.98, t)
+        THREE.MathUtils.lerp(0.82, 0.64, t),
+        THREE.MathUtils.lerp(0.58, 0.76, t),
+        THREE.MathUtils.lerp(0.42, 0.86, t)
       );
-      uniforms.sunColor.value.setRGB(1.0, THREE.MathUtils.lerp(0.86, 0.98, t), THREE.MathUtils.lerp(0.62, 0.92, t));
+      uniforms.sunColor.value.setRGB(1.0, THREE.MathUtils.lerp(0.86, 0.96, t), THREE.MathUtils.lerp(0.62, 0.90, t));
       uniforms.isNight.value = 0.0;
       uniforms.isBloodMoon.value = 0.0;
       (this.starsPoints.material as THREE.PointsMaterial).opacity = Math.max(0, 1.0 - raw * 2.2) * overcastVis;
     } else if (hour >= 8.5 && hour < 17.0) {
-      // Crisp Daylight: Rich cobalt blue zenith, soft pale horizon
-      uniforms.topColor.value.setRGB(0.12, 0.44, 0.88);
-      uniforms.bottomColor.value.setRGB(0.72, 0.84, 0.94);
-      uniforms.horizonColor.value.setRGB(0.82, 0.91, 0.98);
-      uniforms.sunColor.value.setRGB(1.0, 0.98, 0.92);
+      // Crisp Daylight: Rich cobalt blue zenith, natural atmospheric horizon, grounded earth-haze nadir
+      uniforms.topColor.value.setRGB(0.12, 0.42, 0.82);
+      uniforms.bottomColor.value.setRGB(0.28, 0.33, 0.36);
+      uniforms.horizonColor.value.setRGB(0.64, 0.76, 0.86);
+      uniforms.sunColor.value.setRGB(1.0, 0.96, 0.90);
       uniforms.isNight.value = 0.0;
       uniforms.isBloodMoon.value = 0.0;
       (this.starsPoints.material as THREE.PointsMaterial).opacity = 0.0;

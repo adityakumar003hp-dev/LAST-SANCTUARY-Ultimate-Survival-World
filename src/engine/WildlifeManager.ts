@@ -874,8 +874,11 @@ export class WildlifeManager {
         this.evaluateAutonomousBrain(a, delta, player, distToPlayer, isNight);
       }
 
-      // 4. Locomotion & Physics Integration
-      this.applyAgentLocomotion(a, delta);
+      // 4. Locomotion & Physics Integration (throttle offscreen distant non-sprinting wildlife)
+      const isOffscreenFar = !a.group.visible && distSqToPlayer > 75 * 75 && !isSprinting;
+      if (!isOffscreenFar || (Math.floor(this.particleTimer * 30 + predators + herbivores) % 2 === 0)) {
+        this.applyAgentLocomotion(a, isOffscreenFar ? Math.min(delta * 2, 0.1) : delta);
+      }
     }
 
     this.metrics.totalOrganisms = this.agents.size;
@@ -2437,17 +2440,18 @@ export class WildlifeManager {
       const dx = a.group.position.x - camPos.x;
       const dz = a.group.position.z - camPos.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq < 18 * 18) {
+      const maxCullDistSq = a.species.scale >= 1.4 ? 320 * 320 : 240 * 240;
+      if (distSq < 22 * 22) {
         a.group.visible = true;
-      } else if (distSq > 165 * 165) {
+      } else if (distSq > maxCullDistSq) {
         a.group.visible = false;
       } else {
         _cullSphere.center.set(
           a.group.position.x,
-          a.group.position.y + a.species.scale * 0.8,
+          a.group.position.y + a.species.scale * 0.9,
           a.group.position.z
         );
-        _cullSphere.radius = Math.max(2.0, a.species.scale * 2.2);
+        _cullSphere.radius = Math.max(2.6, a.species.scale * 2.6);
         a.group.visible = frustum.intersectsSphere(_cullSphere);
       }
     }

@@ -74,7 +74,13 @@ export class ReporterNPCManager {
       });
 
       this.attachEquipmentProp(rig.group, style.prop);
-      const y = rep.position[1] > 0.5 ? rep.position[1] : getTerrainHeight(rep.position[0], rep.position[2]);
+      const inMediaTower =
+        rep.position[0] >= 52 &&
+        rep.position[0] <= 80 &&
+        rep.position[2] >= -42 &&
+        rep.position[2] <= -14;
+      const terrainY = getTerrainHeight(rep.position[0], rep.position[2]);
+      const y = inMediaTower && rep.position[1] > 0.5 ? rep.position[1] : terrainY;
       rig.group.position.set(rep.position[0], y, rep.position[2]);
       this.group.add(rig.group);
 
@@ -258,6 +264,15 @@ export class ReporterNPCManager {
           rep.locationLabel = 'Crater Sector Live Perimeter';
           inst.mesh.rotation.y = Math.atan2(110 - inst.mesh.position.x, 80 - inst.mesh.position.z);
         }
+      }
+
+      const inMediaTowerNow =
+        inst.mesh.position.x >= 52 &&
+        inst.mesh.position.x <= 80 &&
+        inst.mesh.position.z >= -42 &&
+        inst.mesh.position.z <= -14;
+      if (!inMediaTowerNow) {
+        inst.mesh.position.y = getTerrainHeight(inst.mesh.position.x, inst.mesh.position.z);
       }
 
       const bones = extractHumanRigBones(inst.mesh, '+Z');

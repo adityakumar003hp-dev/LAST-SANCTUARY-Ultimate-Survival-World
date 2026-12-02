@@ -1648,7 +1648,7 @@ export class ApartmentBuilding {
           prompt: `Press [E] to ${this.bedsideLampOn ? 'Turn OFF' : 'Turn ON'} Night Lamp`,
         };
       }
-      if (Math.hypot(relX - (-7.2), relZ - 1.4) < 2.2) {
+      if (Math.hypot(relX - (-8.66), relZ - 0.2) < 2.2) {
         return {
           id: 'wardrobe',
           label: 'Bedroom Wardrobe',
@@ -1671,7 +1671,7 @@ export class ApartmentBuilding {
       if (Math.hypot(relX - 0.3, relZ - (-1.2)) < 1.8) {
         return { id: 'phone', label: 'Smartphone', prompt: 'Press [E] to Check In-Game Phone Messages' };
       }
-      if (Math.hypot(relX - (-1.2), relZ - (-1.8)) < 2.2) {
+      if (Math.hypot(relX - (-3.65), relZ - 2.2) < 2.2) {
         return { id: 'wallClock', label: 'Living Room Wall Clock', prompt: 'Press [E] to Check Wall Clock Time' };
       }
       if (Math.hypot(relX - 2.2, relZ - 1.2) < 2.4) {

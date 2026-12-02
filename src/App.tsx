@@ -133,6 +133,17 @@ export default function App() {
   // Three.js Mount Container Ref
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
+  const isLaunchingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    return () => {
+      isLaunchingRef.current = false;
+      if (engineRef.current) {
+        engineRef.current.dispose();
+        engineRef.current = null;
+      }
+    };
+  }, []);
 
   // Vehicle & Companion States
   const [activeVehicle, setActiveVehicle] = useState<VehicleState | null>(null);
@@ -603,7 +614,8 @@ export default function App() {
       diff: Difficulty = 'standard',
       startingOrigin?: EarthOriginConfig
     ) => {
-      if (!canvasMountRef.current) return;
+      if (!canvasMountRef.current || isLaunchingRef.current) return;
+      isLaunchingRef.current = true;
 
       // Clean up any existing engine
       if (engineRef.current) {
@@ -954,12 +966,18 @@ export default function App() {
             engineRef.current = engine;
             setIsPauseOpen(false);
             setIsLaunching(false);
+            isLaunchingRef.current = false;
             setGameState('playing');
           } catch (err: any) {
             console.error('Failed to initialize 3D GameEngine:', err);
-            const message = err?.message || 'Unable to start 3D WebGL simulation on this device.';
+            const rawMsg = String(err?.message || '');
+            const isContextBlocked = /context|WebGL/i.test(rawMsg);
+            const message = isContextBlocked
+              ? 'WebGL 3D graphics context was blocked or unavailable in this browser tab. Click Reload Tab below (or enable hardware acceleration) and try again.'
+              : rawMsg || 'Unable to start 3D WebGL simulation on this device.';
             setLaunchError(message);
             setIsLaunching(false);
+            isLaunchingRef.current = false;
           }
         });
       });

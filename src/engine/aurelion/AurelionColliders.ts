@@ -114,7 +114,7 @@ export function registerAurelionStructure1Colliders(
   const f1Y = AURELION_LEVELS.F1.floorY;
   physMgr.registerBoxCollider('apt_bed', 'prop', [ox - 5.5, f1Y + 0.35, oz + 3.8], 2.3, 0.75, 2.6);
   physMgr.registerBoxCollider('apt_nightstand', 'prop', [ox - 7.2, f1Y + 0.28, oz + 4.8], 0.68, 0.6, 0.68);
-  physMgr.registerBoxCollider('apt_wardrobe', 'prop', [ox - 7.2, f1Y + 1.12, oz + 1.4], 0.85, 2.25, 1.55);
+  physMgr.registerBoxCollider('apt_wardrobe', 'prop', [ox - 8.66, f1Y + 1.12, oz + 0.2], 0.85, 2.25, 1.55);
   physMgr.registerBoxCollider('apt_computer_desk', 'prop', [ox - 3.5, f1Y + 0.38, oz + 0.6], 1.55, 0.8, 0.82);
   physMgr.registerBoxCollider('apt_sofa', 'prop', [ox, f1Y + 0.36, oz + 0.5], 2.75, 0.75, 1.08);
   physMgr.registerBoxCollider('apt_coffee_table', 'prop', [ox, f1Y + 0.2, oz - 1.2], 1.8, 0.42, 0.92);

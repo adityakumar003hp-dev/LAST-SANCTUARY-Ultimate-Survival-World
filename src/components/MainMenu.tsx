@@ -130,6 +130,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <div className="flex-1">
               <div className="font-bold text-rose-300">Unable to Start 3D World</div>
               <p className="mt-0.5 text-rose-200/90 leading-relaxed">{launchError}</p>
+              {/webgl|context/i.test(launchError) && (
+                <button
+                  onClick={() => window.location.reload()}
+                  className="mt-2 inline-flex items-center rounded-lg border border-rose-400/50 bg-rose-900/70 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-rose-100 hover:bg-rose-800 cursor-pointer"
+                >
+                  Reload Tab
+                </button>
+              )}
             </div>
             {onDismissError && (
               <button

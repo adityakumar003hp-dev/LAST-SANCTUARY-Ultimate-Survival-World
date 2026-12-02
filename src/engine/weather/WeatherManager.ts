@@ -273,8 +273,8 @@ export class WeatherManager {
       this.nextLightningTimer -= delta;
       if (this.nextLightningTimer <= 0) {
         this.nextLightningTimer = 6 + Math.random() * 13;
-        this.lightningIntensity = 4.0;
-        this.lightningLight.intensity = 4.0;
+        this.lightningIntensity = 2.2;
+        this.lightningLight.intensity = 2.2;
         this.spawnLightningBolt(playerPos);
         if (!isSubmerged) {
           soundEngine.playThunder();

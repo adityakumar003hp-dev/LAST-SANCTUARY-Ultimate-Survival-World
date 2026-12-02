@@ -10,6 +10,8 @@ import { WorldCoordinates } from './WorldCoordinates';
 import { RealWorldCities } from '../geo/RealWorldCities';
 import { isProtectedSpawnZone } from './ProtectedSpawnZones';
 import { RailwayNetworkGenerator } from './RailwayNetworkGenerator';
+import { RoadGenerator } from './RoadGenerator';
+import { LANDMARK_DEFINITIONS } from '../landmarks/LandmarkCatalog';
 import {
   getWoodPBR,
   getStonePBR,
@@ -36,19 +38,69 @@ export class POIGenerator {
       return n - Math.floor(n);
     };
 
-    const offsetX = 34 + hash(cx, cz, 4) * 188;
-    const offsetZ = 34 + hash(cx, cz, 5) * 188;
-    const worldX = cx * 256 + offsetX;
-    const worldZ = cz * 256 + offsetZ;
+    const isPoiPlacementClear = (wx: number, wz: number, radius: number): boolean => {
+      const innerR = radius * 0.65;
+      const sampleOffsets: Array<[number, number]> = [
+        [0, 0],
+        [radius, 0],
+        [-radius, 0],
+        [0, radius],
+        [0, -radius],
+        [innerR, innerR],
+        [-innerR, innerR],
+        [innerR, -innerR],
+        [-innerR, -innerR],
+      ];
 
-    // Story-authored apartment, military base, and railway station premises never receive random POIs.
-    if (
-      isProtectedSpawnZone(worldX, worldZ) ||
-      RailwayNetworkGenerator.isProtectedRailwayZone(worldX, worldZ) ||
-      RailwayNetworkGenerator.isProtectedRailwayZone(worldX - 32, worldZ - 32) ||
-      RailwayNetworkGenerator.isProtectedRailwayZone(worldX + 32, worldZ + 32)
-    ) {
-      return [];
+      for (let i = 0; i < sampleOffsets.length; i++) {
+        const sx = wx + sampleOffsets[i][0];
+        const sz = wz + sampleOffsets[i][1];
+        if (isProtectedSpawnZone(sx, sz) || RailwayNetworkGenerator.isProtectedRailwayZone(sx, sz)) {
+          return false;
+        }
+        const road = RoadGenerator.isRoad(sx, sz);
+        if (road.isRoad && (road.roadType === 'highway' || road.roadType === 'rural_road')) {
+          return false;
+        }
+      }
+
+      for (let i = 0; i < LANDMARK_DEFINITIONS.length; i++) {
+        const lm = LANDMARK_DEFINITIONS[i];
+        const clearW = lm.footprintHalfW + radius + 12;
+        const clearD = lm.footprintHalfD + radius + 12;
+        if (Math.abs(wx - lm.worldX) < clearW && Math.abs(wz - lm.worldZ) < clearD) {
+          return false;
+        }
+      }
+
+      return true;
+    };
+
+    const rawOffsetX = 34 + hash(cx, cz, 4) * 188;
+    const rawOffsetZ = 34 + hash(cx, cz, 5) * 188;
+    let worldX = cx * 256 + rawOffsetX;
+    let worldZ = cz * 256 + rawOffsetZ;
+
+    // Story-authored apartment, military base, railway station, road, and landmark premises never receive overlapping POIs.
+    if (!isPoiPlacementClear(worldX, worldZ, 34)) {
+      let foundClear = false;
+      const candidateOffsets: Array<[number, number]> = [
+        [64, 64],
+        [192, 64],
+        [64, 192],
+        [192, 192],
+      ];
+      for (let c = 0; c < candidateOffsets.length; c++) {
+        const altX = cx * 256 + candidateOffsets[c][0];
+        const altZ = cz * 256 + candidateOffsets[c][1];
+        if (isPoiPlacementClear(altX, altZ, 34)) {
+          worldX = altX;
+          worldZ = altZ;
+          foundClear = true;
+          break;
+        }
+      }
+      if (!foundClear) return [];
     }
 
     const { lat, lon } = WorldCoordinates.worldToLatLon(worldX, worldZ);
@@ -127,6 +179,23 @@ export class POIGenerator {
       else if (roll < 0.95) { type = 'satellite_uplink'; name = 'Highland Satellite News Uplink'; }
       else if (roll < 0.98) { type = 'broadcast_center'; name = 'Continental Broadcast Center'; }
       else { type = 'radio_bunker'; name = 'Civil Defense Communications Bunker'; }
+    }
+
+    const poiRadius =
+      type === 'airport'
+        ? 72
+        : type === 'city_district' ||
+            type === 'freight_terminal' ||
+            type === 'university' ||
+            type === 'hospital' ||
+            type === 'industrial_complex' ||
+            type === 'shopping_centre' ||
+            type === 'broadcast_center'
+          ? 44
+          : 32;
+
+    if (!isPoiPlacementClear(worldX, worldZ, poiRadius)) {
+      return [];
     }
 
     return [{
@@ -609,6 +678,7 @@ export class POIGenerator {
 
     group.position.set(poi.position[0], poi.position[1], poi.position[2]);
     group.rotation.y = poi.rotationY;
+    group.updateMatrixWorld(true);
 
     return group;
   }

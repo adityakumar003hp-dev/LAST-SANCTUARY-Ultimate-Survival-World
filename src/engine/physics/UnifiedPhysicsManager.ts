@@ -9,6 +9,12 @@ export class UnifiedPhysicsManager {
   public isDebugActive: boolean = false;
   private scene: THREE.Scene;
   private _nearbyColliders: SolidCollider[] = [];
+  private _camQueryColliders: SolidCollider[] = [];
+  private static readonly GRID_CELL_SIZE = 16;
+  private spatialGrid: Map<string, SolidCollider[]> = new Map();
+  private largeColliders: SolidCollider[] = [];
+  private colliderGridKeys: Map<string, string[]> = new Map();
+  private _queryStamp = 1;
 
   // Surface physics profiles
   public surfaceProfiles: Record<SurfaceMaterialType, SurfacePhysicsProfile> = {
@@ -36,6 +42,113 @@ export class UnifiedPhysicsManager {
     return UnifiedPhysicsManager.instance;
   }
 
+  private getColliderHalfExtentXZ(c: SolidCollider): [number, number] {
+    if (c.shape === 'box' && c.halfExtents) {
+      if (c.rotationY) {
+        const cos = Math.abs(Math.cos(c.rotationY));
+        const sin = Math.abs(Math.sin(c.rotationY));
+        return [
+          c.halfExtents.x * cos + c.halfExtents.z * sin,
+          c.halfExtents.x * sin + c.halfExtents.z * cos,
+        ];
+      }
+      return [c.halfExtents.x, c.halfExtents.z];
+    }
+    const r = c.radius || 1.0;
+    return [r, r];
+  }
+
+  private removeFromSpatialGrid(id: string) {
+    const prevKeys = this.colliderGridKeys.get(id);
+    if (prevKeys) {
+      for (let i = 0; i < prevKeys.length; i++) {
+        const bucket = this.spatialGrid.get(prevKeys[i]);
+        if (!bucket) continue;
+        for (let j = bucket.length - 1; j >= 0; j--) {
+          if (bucket[j].id === id) {
+            bucket.splice(j, 1);
+            break;
+          }
+        }
+        if (bucket.length === 0) {
+          this.spatialGrid.delete(prevKeys[i]);
+        }
+      }
+      this.colliderGridKeys.delete(id);
+    }
+    for (let i = this.largeColliders.length - 1; i >= 0; i--) {
+      if (this.largeColliders[i].id === id) {
+        this.largeColliders.splice(i, 1);
+        break;
+      }
+    }
+  }
+
+  private indexColliderInGrid(c: SolidCollider) {
+    this.removeFromSpatialGrid(c.id);
+    const [hx, hz] = this.getColliderHalfExtentXZ(c);
+    if (hx > 36 || hz > 36) {
+      this.largeColliders.push(c);
+      return;
+    }
+
+    const cs = UnifiedPhysicsManager.GRID_CELL_SIZE;
+    const minCx = Math.floor((c.position.x - hx) / cs);
+    const maxCx = Math.floor((c.position.x + hx) / cs);
+    const minCz = Math.floor((c.position.z - hz) / cs);
+    const maxCz = Math.floor((c.position.z + hz) / cs);
+    const keys: string[] = [];
+
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const key = `${cx},${cz}`;
+        keys.push(key);
+        let bucket = this.spatialGrid.get(key);
+        if (!bucket) {
+          bucket = [];
+          this.spatialGrid.set(key, bucket);
+        }
+        bucket.push(c);
+      }
+    }
+    this.colliderGridKeys.set(c.id, keys);
+    (c as any).__cellSpanKey = `${minCx},${maxCx},${minCz},${maxCz}`;
+  }
+
+  private queryGridRegion(minX: number, maxX: number, minZ: number, maxZ: number, out: SolidCollider[]) {
+    out.length = 0;
+    const stamp = ++this._queryStamp;
+    const cs = UnifiedPhysicsManager.GRID_CELL_SIZE;
+    const minCx = Math.floor(minX / cs);
+    const maxCx = Math.floor(maxX / cs);
+    const minCz = Math.floor(minZ / cs);
+    const maxCz = Math.floor(maxZ / cs);
+
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const bucket = this.spatialGrid.get(`${cx},${cz}`);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const c = bucket[i];
+          const ca = c as any;
+          if (ca.__qStamp !== stamp) {
+            ca.__qStamp = stamp;
+            out.push(c);
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < this.largeColliders.length; i++) {
+      const c = this.largeColliders[i];
+      const ca = c as any;
+      if (ca.__qStamp !== stamp) {
+        ca.__qStamp = stamp;
+        out.push(c);
+      }
+    }
+  }
+
   // --- Register Colliders ---
   public registerBoxCollider(
     id: string,
@@ -59,6 +172,7 @@ export class UnifiedPhysicsManager {
       isOpen,
     };
     this.colliders.set(id, collider);
+    this.indexColliderInGrid(collider);
     return collider;
   }
 
@@ -80,11 +194,13 @@ export class UnifiedPhysicsManager {
       isSolid: true,
     };
     this.colliders.set(id, collider);
+    this.indexColliderInGrid(collider);
     return collider;
   }
 
   public unregisterCollider(id: string) {
     this.colliders.delete(id);
+    this.removeFromSpatialGrid(id);
   }
 
   public updateColliderPosition(id: string, pos: THREE.Vector3 | [number, number, number], rotY?: number) {
@@ -96,6 +212,14 @@ export class UnifiedPhysicsManager {
       c.position.set(pos[0], pos[1], pos[2]);
     }
     if (rotY !== undefined) c.rotationY = rotY;
+    const [hx, hz] = this.getColliderHalfExtentXZ(c);
+    if (hx <= 36 && hz <= 36) {
+      const cs = UnifiedPhysicsManager.GRID_CELL_SIZE;
+      const spanKey = `${Math.floor((c.position.x - hx) / cs)},${Math.floor((c.position.x + hx) / cs)},${Math.floor((c.position.z - hz) / cs)},${Math.floor((c.position.z + hz) / cs)}`;
+      if ((c as any).__cellSpanKey !== spanKey) {
+        this.indexColliderInGrid(c);
+      }
+    }
   }
 
   public setDoorOpenState(id: string, isOpen: boolean) {
@@ -135,19 +259,13 @@ export class UnifiedPhysicsManager {
     let collidedWith: SolidCollider | null = null;
     let anyCollision = false;
 
-    // Fast distance query filter taking collider extents into account (reusing pooled array)
+    // Fast spatial-grid lookup covering movement span + margin (zero per-frame heap allocations)
+    const minQx = Math.min(currentPos.x, desiredPos.x) - (playerRadius + 4.0);
+    const maxQx = Math.max(currentPos.x, desiredPos.x) + (playerRadius + 4.0);
+    const minQz = Math.min(currentPos.z, desiredPos.z) - (playerRadius + 4.0);
+    const maxQz = Math.max(currentPos.z, desiredPos.z) + (playerRadius + 4.0);
     const nearbyColliders = this._nearbyColliders;
-    nearbyColliders.length = 0;
-    for (const c of this.colliders.values()) {
-      if (c.id === ignoreId || !c.isSolid || c.isOpen) continue;
-      const reachX = (c.halfExtents ? c.halfExtents.x : c.radius || 2) + playerRadius + 4.0;
-      const reachZ = (c.halfExtents ? c.halfExtents.z : c.radius || 2) + playerRadius + 4.0;
-      const dx = Math.abs(c.position.x - currentPos.x);
-      const dz = Math.abs(c.position.z - currentPos.z);
-      if (dx <= reachX && dz <= reachZ) {
-        nearbyColliders.push(c);
-      }
-    }
+    this.queryGridRegion(minQx, maxQx, minQz, maxQz, nearbyColliders);
 
     // Step 1: Test position with 2-pass solver to prevent corner-tunneling
     let testX = result.x;
@@ -157,6 +275,7 @@ export class UnifiedPhysicsManager {
       let passCollided = false;
       for (let ci = 0; ci < nearbyColliders.length; ci++) {
         const c = nearbyColliders[ci];
+        if (c.id === ignoreId || !c.isSolid || c.isOpen) continue;
         // Check vertical overlap
         const cBottom = c.position.y - (c.halfExtents ? c.halfExtents.y : 0);
         const cTop = c.position.y + (c.halfExtents ? c.halfExtents.y : c.height || 2.0);
@@ -291,7 +410,15 @@ export class UnifiedPhysicsManager {
     let hit = false;
     const probePad = 0.14;
 
-    for (const c of this.colliders.values()) {
+    const minCamX = Math.min(origin.x, target.x) - 2.0;
+    const maxCamX = Math.max(origin.x, target.x) + 2.0;
+    const minCamZ = Math.min(origin.z, target.z) - 2.0;
+    const maxCamZ = Math.max(origin.z, target.z) + 2.0;
+    const probeCandidates = this._camQueryColliders;
+    this.queryGridRegion(minCamX, maxCamX, minCamZ, maxCamZ, probeCandidates);
+
+    for (let ci = 0; ci < probeCandidates.length; ci++) {
+      const c = probeCandidates[ci];
       if (c.id === ignoreId || !c.isSolid || c.isOpen) continue;
       if (c.category !== 'wall' && c.category !== 'building' && c.category !== 'prop' && c.category !== 'door') {
         continue;

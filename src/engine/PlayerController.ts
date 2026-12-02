@@ -1595,10 +1595,7 @@ export class PlayerController {
       this.shakeIntensity = Math.max(0, this.shakeIntensity - delta * 3.5);
     } else {
       // GTA-style Third-Person Over-the-Shoulder (OTS) follow camera with obstruction probing
-      if (this.camera.near > 0.1) {
-        this.camera.near = 0.1;
-        this.camera.updateProjectionMatrix();
-      }
+      // Camera near-plane is adjusted below once we know whether player is inside a tight interior.
 
       const cosP = Math.cos(this.camPitch);
       const sinP = Math.sin(this.camPitch);
@@ -1654,6 +1651,9 @@ export class PlayerController {
       const isNexusRoof = insideNexusEnvelope && this.position.y >= 30.6;
       const nexusCeilingY = nexusFloor ? nexusFloor.floorY + nexusFloor.ceilingHeight : 31.05;
 
+      const streamedBounds = inStreamedInterior && this.interiorStreamingManager
+        ? this.interiorStreamingManager.getInteriorBounds()
+        : null;
       const lmEnv = !inStreamedInterior && this.landmarkManager
         ? this.landmarkManager.getInteriorEnvelopeAt(this.position.x, this.position.y, this.position.z)
         : null;
@@ -1664,6 +1664,12 @@ export class PlayerController {
         (insideNexusEnvelope && !isNexusRoof) ||
         inStreamedInterior ||
         Boolean(lmEnv);
+
+      const targetNear = isTightInterior ? 0.06 : 0.1;
+      if (Math.abs(this.camera.near - targetNear) > 0.005) {
+        this.camera.near = targetNear;
+        this.camera.updateProjectionMatrix();
+      }
 
       // Right-shoulder framing outdoors (smoothly centered in elevators/tight interiors)
       const targetShoulder = isTightInterior ? 0.0 : (this.isAiming ? 0.56 : 0.46);
@@ -1709,7 +1715,7 @@ export class PlayerController {
       }
 
       // 2. Dense ray march for interior slabs, outer shells, terrain elevation, and player-built structures
-      const stepCount = 12;
+      const stepCount = isTightInterior ? 16 : 12;
       const hasStructures = buildingMgr.structures.length > 0;
       for (let i = 1; i <= stepCount; i++) {
         const frac = i / stepCount;
@@ -1723,31 +1729,36 @@ export class PlayerController {
           const relTestX = testX - (-26);
           const relTestZ = testZ - 38;
           const hitOuterWall =
-            Math.abs(relTestX) >= aurelionLvl.halfWidth - 0.32 ||
-            Math.abs(relTestZ) >= aurelionLvl.halfDepth - 0.32;
+            Math.abs(relTestX) >= aurelionLvl.halfWidth - 0.48 ||
+            Math.abs(relTestZ) >= aurelionLvl.halfDepth - 0.48;
           const hitSlab =
             !aurelionLvl.isOutdoorCrown &&
             !inAtriumVoid &&
-            (testY >= aurelionLvl.ceilingY - 0.25 || testY <= aurelionLvl.floorY + 0.25);
+            (testY >= aurelionLvl.ceilingY - 0.28 || testY <= aurelionLvl.floorY + 0.28);
           if (hitOuterWall || hitSlab) {
-            safeDistance = Math.max(minCamDist, testDist - 0.28);
+            safeDistance = Math.max(minCamDist, testDist - 0.30);
             break;
           }
         } else if (insideNexusEnvelope && nexusFloor && !isNexusRoof) {
           const relTestX = testX - (-74);
           const relTestZ = testZ - 62;
           const hitOuterWall =
-            Math.abs(relTestX) >= 11.2 - 0.32 ||
-            Math.abs(relTestZ) >= 9.2 - 0.32;
+            Math.abs(relTestX) >= 11.2 - 0.48 ||
+            Math.abs(relTestZ) >= 9.2 - 0.48;
           const hitSlab =
-            testY >= nexusCeilingY - 0.25 || testY <= nexusFloor.floorY + 0.25;
+            testY >= nexusCeilingY - 0.28 || testY <= nexusFloor.floorY + 0.28;
           if (hitOuterWall || hitSlab) {
-            safeDistance = Math.max(minCamDist, testDist - 0.28);
+            safeDistance = Math.max(minCamDist, testDist - 0.30);
             break;
           }
         } else if (lmEnv) {
-          if (testY >= lmEnv.ceilingY - 0.25 || testY <= lmEnv.floorY + 0.24) {
-            safeDistance = Math.max(minCamDist, testDist - 0.26);
+          const hitLmWall =
+            testX <= lmEnv.bounds.minX ||
+            testX >= lmEnv.bounds.maxX ||
+            testZ <= lmEnv.bounds.minZ ||
+            testZ >= lmEnv.bounds.maxZ;
+          if (hitLmWall || testY >= lmEnv.ceilingY - 0.28 || testY <= lmEnv.floorY + 0.26) {
+            safeDistance = Math.max(minCamDist, testDist - 0.28);
             break;
           }
         } else if (!inStreamedInterior && !insideNexusEnvelope) {
@@ -1758,8 +1769,14 @@ export class PlayerController {
           }
         } else if (inStreamedInterior && this.interiorStreamingManager) {
           const ceilY = this.interiorStreamingManager.getInteriorCeilingY();
-          if (testY >= ceilY - 0.30 || testY <= effectiveGroundY + 0.28) {
-            safeDistance = Math.max(minCamDist, testDist - 0.25);
+          const hitStreamedWall =
+            Boolean(streamedBounds) &&
+            (testX <= streamedBounds!.minX ||
+              testX >= streamedBounds!.maxX ||
+              testZ <= streamedBounds!.minZ ||
+              testZ >= streamedBounds!.maxZ);
+          if (hitStreamedWall || testY >= ceilY - 0.32 || testY <= effectiveGroundY + 0.28) {
+            safeDistance = Math.max(minCamDist, testDist - 0.28);
             break;
           }
         }
@@ -1834,36 +1851,44 @@ export class PlayerController {
       } else if (insideAurelionEnvelope && aurelionLvl && !aurelionLvl.isOutdoorCrown) {
         targetX = THREE.MathUtils.clamp(
           targetX,
-          -26 - (aurelionLvl.halfWidth - 0.35),
-          -26 + (aurelionLvl.halfWidth - 0.35)
+          -26 - (aurelionLvl.halfWidth - 0.48),
+          -26 + (aurelionLvl.halfWidth - 0.48)
         );
         targetZ = THREE.MathUtils.clamp(
           targetZ,
-          38 - (aurelionLvl.halfDepth - 0.35),
-          38 + (aurelionLvl.halfDepth - 0.35)
+          38 - (aurelionLvl.halfDepth - 0.48),
+          38 + (aurelionLvl.halfDepth - 0.48)
         );
         if (!inAtriumVoid) {
           targetY = THREE.MathUtils.clamp(
             targetY,
-            aurelionLvl.floorY + 0.28,
-            aurelionLvl.ceilingY - 0.28
+            aurelionLvl.floorY + 0.30,
+            aurelionLvl.ceilingY - 0.30
           );
         } else {
-          targetY = Math.max(targetY, aurelionLvl.floorY + 0.28);
+          targetY = Math.max(targetY, aurelionLvl.floorY + 0.30);
         }
       } else if (insideNexusEnvelope && nexusFloor && !isNexusRoof) {
-        targetX = THREE.MathUtils.clamp(targetX, -74 - (11.2 - 0.35), -74 + (11.2 - 0.35));
-        targetZ = THREE.MathUtils.clamp(targetZ, 62 - (9.2 - 0.35), 62 + (9.2 - 0.35));
-        targetY = THREE.MathUtils.clamp(targetY, nexusFloor.floorY + 0.28, nexusCeilingY - 0.28);
+        targetX = THREE.MathUtils.clamp(targetX, -74 - (11.2 - 0.48), -74 + (11.2 - 0.48));
+        targetZ = THREE.MathUtils.clamp(targetZ, 62 - (9.2 - 0.48), 62 + (9.2 - 0.48));
+        targetY = THREE.MathUtils.clamp(targetY, nexusFloor.floorY + 0.30, nexusCeilingY - 0.30);
       } else if (lmEnv?.elevBounds) {
         targetX = THREE.MathUtils.clamp(targetX, lmEnv.elevBounds.minX, lmEnv.elevBounds.maxX);
         targetZ = THREE.MathUtils.clamp(targetZ, lmEnv.elevBounds.minZ, lmEnv.elevBounds.maxZ);
         targetY = THREE.MathUtils.clamp(targetY, this.position.y + 0.4, this.position.y + 2.25);
       } else if (lmEnv) {
-        targetY = THREE.MathUtils.clamp(targetY, lmEnv.floorY + 0.28, lmEnv.ceilingY - 0.28);
+        targetX = THREE.MathUtils.clamp(targetX, lmEnv.bounds.minX, lmEnv.bounds.maxX);
+        targetZ = THREE.MathUtils.clamp(targetZ, lmEnv.bounds.minZ, lmEnv.bounds.maxZ);
+        targetY = THREE.MathUtils.clamp(targetY, lmEnv.floorY + 0.30, lmEnv.ceilingY - 0.30);
       } else if (inStreamedInterior && this.interiorStreamingManager) {
-        const ceilY = this.interiorStreamingManager.getInteriorCeilingY();
-        targetY = Math.min(targetY, ceilY - 0.35);
+        if (streamedBounds) {
+          targetX = THREE.MathUtils.clamp(targetX, streamedBounds.minX, streamedBounds.maxX);
+          targetZ = THREE.MathUtils.clamp(targetZ, streamedBounds.minZ, streamedBounds.maxZ);
+          targetY = THREE.MathUtils.clamp(targetY, streamedBounds.minY, streamedBounds.maxY);
+        } else {
+          const ceilY = this.interiorStreamingManager.getInteriorCeilingY();
+          targetY = Math.min(targetY, ceilY - 0.35);
+        }
       } else {
         targetY = Math.max(targetY, getTerrainHeight(targetX, targetZ, this.worldSeed) + 0.35);
       }
@@ -1898,6 +1923,41 @@ export class PlayerController {
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetX, camDampXZ, delta);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetY, camDampY, delta);
       this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetZ, camDampXZ, delta);
+
+      // Post-damp interior wall/ceiling clamp so camera velocity never lags outside an exterior wall
+      if (activeElevatorCfg) {
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -26 + activeElevatorCfg.localX - activeElevatorCfg.cabW * 0.42, -26 + activeElevatorCfg.localX + activeElevatorCfg.cabW * 0.42);
+        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, 38 + activeElevatorCfg.localZ - activeElevatorCfg.cabD * 0.42, 38 + activeElevatorCfg.localZ + activeElevatorCfg.cabD * 0.42);
+        this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, this.position.y + 0.4, this.position.y + 2.25);
+      } else if (activeNexusLiftCfg) {
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -74 + activeNexusLiftCfg.localX - activeNexusLiftCfg.cabW * 0.42, -74 + activeNexusLiftCfg.localX + activeNexusLiftCfg.cabW * 0.42);
+        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, 62 + activeNexusLiftCfg.localZ - activeNexusLiftCfg.cabD * 0.42, 62 + activeNexusLiftCfg.localZ + activeNexusLiftCfg.cabD * 0.42);
+        this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, this.position.y + 0.4, this.position.y + 2.25);
+      } else if (insideAurelionEnvelope && aurelionLvl && !aurelionLvl.isOutdoorCrown) {
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -26 - (aurelionLvl.halfWidth - 0.48), -26 + (aurelionLvl.halfWidth - 0.48));
+        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, 38 - (aurelionLvl.halfDepth - 0.48), 38 + (aurelionLvl.halfDepth - 0.48));
+        if (!inAtriumVoid) {
+          this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, aurelionLvl.floorY + 0.30, aurelionLvl.ceilingY - 0.30);
+        } else {
+          this.camera.position.y = Math.max(this.camera.position.y, aurelionLvl.floorY + 0.30);
+        }
+      } else if (insideNexusEnvelope && nexusFloor && !isNexusRoof) {
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -74 - (11.2 - 0.48), -74 + (11.2 - 0.48));
+        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, 62 - (9.2 - 0.48), 62 + (9.2 - 0.48));
+        this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, nexusFloor.floorY + 0.30, nexusCeilingY - 0.30);
+      } else if (lmEnv?.elevBounds) {
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, lmEnv.elevBounds.minX, lmEnv.elevBounds.maxX);
+        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, lmEnv.elevBounds.minZ, lmEnv.elevBounds.maxZ);
+        this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, this.position.y + 0.4, this.position.y + 2.25);
+      } else if (lmEnv) {
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, lmEnv.bounds.minX, lmEnv.bounds.maxX);
+        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, lmEnv.bounds.minZ, lmEnv.bounds.maxZ);
+        this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, lmEnv.floorY + 0.30, lmEnv.ceilingY - 0.30);
+      } else if (streamedBounds) {
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, streamedBounds.minX, streamedBounds.maxX);
+        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, streamedBounds.minZ, streamedBounds.maxZ);
+        this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, streamedBounds.minY, streamedBounds.maxY);
+      }
 
       this.camera.lookAt(this._camLookTarget);
     }

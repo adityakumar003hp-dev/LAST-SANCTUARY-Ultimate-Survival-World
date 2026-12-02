@@ -9,6 +9,7 @@ import { WorldCoordinates } from './WorldCoordinates';
 import { RealEarthDataset, EarthGeoSample } from '../geo/RealEarthDataset';
 import { isProtectedSpawnZone } from './ProtectedSpawnZones';
 import { getLandmarkTerrainSample } from '../landmarks/LandmarkCatalog';
+import { getRailwayTerrainTarget } from './RailwayGrade';
 
 export class TerrainGenerator {
   /**
@@ -120,6 +121,12 @@ export class TerrainGenerator {
     if (isProtectedSpawnZone(x, z)) {
       return 0;
     }
+
+    const railGrade = getRailwayTerrainTarget(x, z);
+    if (railGrade.blend > 0) {
+      return rawResult * (1 - railGrade.blend) + railGrade.targetY * railGrade.blend;
+    }
+
     return rawResult;
   }
 

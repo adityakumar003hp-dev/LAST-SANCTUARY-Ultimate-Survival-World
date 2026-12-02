@@ -12,7 +12,7 @@ import {
   StationNearbyFacilityAction,
 } from './MegaStationArchitecture';
 import { stationPlacementValidator } from './StationPlacementValidator';
-import { getRailwayGradeY } from './RailwayGrade';
+import { getRailwayGradeY, RAILWAY_RAIL_TOP_OFFSET } from './RailwayGrade';
 
 /**
  * Six-Track Civilian Railway Transportation System — Ultimate Railway Network.
@@ -516,9 +516,8 @@ export class AITrainManager {
   }
 
   public trackSurfaceY(x: number, z: number): number {
-    // The train origin sits at the surveyed rail crown. This exact shared
-    // grade function is also used by both procedural track mesh builders.
-    return getRailwayGradeY(x, z, this.worldSeed) + 0.37;
+    // Exact railhead top elevation shared with RailwayNetworkGenerator & MegaStation platforms.
+    return getRailwayGradeY(x, z, this.worldSeed) + RAILWAY_RAIL_TOP_OFFSET;
   }
 
   // --- 3D Mesh Construction for Full Consist (5 Compartments) ---
@@ -583,7 +582,8 @@ export class AITrainManager {
     let animatedDriverArm: THREE.Mesh | undefined;
 
     const addBogie = (parent: THREE.Group, bogieCenterX: number, carriageIdx: 1 | 2 | 3 | 4 | 5 | 6 | 7) => {
-      const wheelCenterY = WHEEL_RADIUS + 0.09;
+      // Wheel tread bottom sits at local Y = wheelCenterY - WHEEL_RADIUS = 0.00m -> flush on railhead top!
+      const wheelCenterY = WHEEL_RADIUS;
       const railGaugeZ = 0.88;
 
       const bolster = new THREE.Mesh(this.getSharedBoxGeo(4.2, 0.34, 1.48), this.wheelMaterial);
@@ -835,17 +835,17 @@ export class AITrainManager {
     nose.castShadow = true;
     cabGroup.add(nose);
 
-    const cowcatcherGeoKey = 'cowcatcher_cone';
+    const cowcatcherGeoKey = 'cowcatcher_cone_cleared';
     let cowcatcherGeo = this.trainGeoPool.get(cowcatcherGeoKey);
     if (!cowcatcherGeo) {
-      cowcatcherGeo = new THREE.ConeGeometry(2.1, 1.8, 4);
+      cowcatcherGeo = new THREE.ConeGeometry(1.48, 1.8, 4);
       cowcatcherGeo.userData.__sharedResource = true;
       this.trainGeoPool.set(cowcatcherGeoKey, cowcatcherGeo);
     }
     const cowcatcher = new THREE.Mesh(cowcatcherGeo, roofMat);
     cowcatcher.rotation.z = -Math.PI / 2;
     cowcatcher.rotation.y = Math.PI / 4;
-    cowcatcher.position.set(19.6, 1.1, 0);
+    cowcatcher.position.set(19.6, 1.24, 0);
     cowcatcher.castShadow = true;
     cabGroup.add(cowcatcher);
 
@@ -1302,52 +1302,14 @@ export class AITrainManager {
     this.scene.add(instance.group);
   }
 
-  private buildRailChunk(lineId: RailwayTrackLine, z: number, chunkX: number): void {
+  private buildRailChunk(lineId: RailwayTrackLine, _z: number, chunkX: number): void {
     const key = `${lineId}:${chunkX}`;
     if (this.railChunks.has(key)) return;
-
-    const group = new THREE.Group();
-    group.name = `RAIL_CHUNK_${key}`;
-    const minX = chunkX * CHUNK_LENGTH;
-    const maxX = minX + CHUNK_LENGTH;
-    const ballastMat = this.ballastMaterial;
-
-    for (let x = minX; x < maxX; x += 16) {
-      const segX = x + 8;
-      const startY = getRailwayGradeY(x, z, this.worldSeed);
-      const endY = getRailwayGradeY(x + 16, z, this.worldSeed);
-      const centerY = (startY + endY) * 0.5;
-      const gradeAngle = Math.atan2(endY - startY, 16);
-
-      const ballast = new THREE.Mesh(this.sharedBallastGeo, ballastMat);
-      ballast.position.set(segX, centerY + 0.02, z);
-      ballast.rotation.z = gradeAngle;
-      ballast.receiveShadow = true;
-      group.add(ballast);
-
-      for (const side of [-1, 1]) {
-        const rail = new THREE.Mesh(this.sharedRailGeo, this.railMaterial);
-        rail.position.set(segX, centerY + 0.36, z + side * 0.88);
-        rail.rotation.z = gradeAngle;
-        group.add(rail);
-      }
-    }
-
-    const sleeperCount = Math.floor(CHUNK_LENGTH / 2.8);
-    const sleepers = new THREE.InstancedMesh(this.sharedSleeperGeo, this.sleeperMaterial, sleeperCount);
-    const matrix = new THREE.Matrix4();
-    for (let i = 0; i < sleeperCount; i++) {
-      const sx = minX + i * 2.8 + 1.4;
-      const ground = getRailwayGradeY(sx, z, this.worldSeed);
-      matrix.makeTranslation(sx, ground + 0.12, z);
-      sleepers.setMatrixAt(i, matrix);
-    }
-    sleepers.instanceMatrix.needsUpdate = true;
-    sleepers.computeBoundingSphere();
-    group.add(sleepers);
-
-    this.scene.add(group);
-    this.railChunks.set(key, group);
+    // Continuous ballast, sleepers, and rails are rendered authoritatively by RailwayNetworkGenerator
+    // per streamed chunk so there are zero overlapping Z-fighting track boxes.
+    const markerGroup = new THREE.Group();
+    markerGroup.name = `RAIL_CHUNK_${key}`;
+    this.railChunks.set(key, markerGroup);
   }
 
   private ensureWorldGeometry(

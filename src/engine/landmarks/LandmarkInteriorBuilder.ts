@@ -49,7 +49,15 @@ export interface BuiltLandmarkInterior {
     worldX: number,
     worldY: number,
     worldZ: number
-  ) => { floorY: number; ceilingY: number; halfW: number; halfD: number; inElevator: boolean; elevBounds?: { minX: number; maxX: number; minZ: number; maxZ: number } } | null;
+  ) => {
+    floorY: number;
+    ceilingY: number;
+    halfW: number;
+    halfD: number;
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+    inElevator: boolean;
+    elevBounds?: { minX: number; maxX: number; minZ: number; maxZ: number };
+  } | null;
   snapElevatorToFloor: (floorY: number) => void;
   dispose: () => void;
 }
@@ -655,6 +663,12 @@ export function buildLandmarkInterior(
       ceilingY: lm.padElevation + activeFloor.floorY + activeFloor.ceilingH,
       halfW: activeFloor.halfW,
       halfD: activeFloor.halfD,
+      bounds: {
+        minX: lm.worldX - Math.max(0.6, activeFloor.halfW - 0.5),
+        maxX: lm.worldX + Math.max(0.6, activeFloor.halfW - 0.5),
+        minZ: lm.worldZ - Math.max(0.6, activeFloor.halfD - 0.5),
+        maxZ: lm.worldZ + Math.max(0.6, activeFloor.halfD - 0.5),
+      },
       inElevator,
       elevBounds: inElevator
         ? {

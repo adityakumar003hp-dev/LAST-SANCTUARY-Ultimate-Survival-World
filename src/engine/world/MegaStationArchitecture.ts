@@ -1677,14 +1677,30 @@ export class MegaStationArchitecture {
         addBox(`PLATFORM_BENCH_${i + 1}_${bx}`, 4.4, 0.5, 0.85, x + bx, platformSurfaceY + 0.25, platformZ, steelMat, `Platform ${i + 1}`, 0, 'furniture', true, true, 'platform');
       }
 
-      // Dual-Faced Platform Clock with Live Rotating Analog Hands
-      const pClock = new THREE.Mesh(new THREE.CircleGeometry(0.65, 24), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
-      pClock.position.set(x - 28, platformSurfaceY + 4.0, platformZ + 0.2); group.add(pClock);
-      const pRim = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.05, 8, 24), chromeMat);
-      pRim.position.copy(pClock.position); group.add(pRim);
+      // Column-Mounted Dual-Faced Platform Clock with Live Rotating Analog Hands (anchored onto colX = -36 pillar)
+      const clockMountCollar = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.62), steelMat);
+      clockMountCollar.position.set(x - 36, platformSurfaceY + 4.0, platformZ + 0.12);
+      group.add(clockMountCollar);
+
+      const clockDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.24, 24), steelMat);
+      clockDrum.rotation.x = Math.PI / 2;
+      clockDrum.position.set(x - 36, platformSurfaceY + 4.0, platformZ + 0.28);
+      group.add(clockDrum);
+
+      const pClock = new THREE.Mesh(new THREE.CircleGeometry(0.63, 24), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+      pClock.position.set(x - 36, platformSurfaceY + 4.0, platformZ + 0.405);
+      group.add(pClock);
+      const pRim = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.045, 8, 24), chromeMat);
+      pRim.position.copy(pClock.position);
+      group.add(pRim);
+
+      const pClockBack = new THREE.Mesh(new THREE.CircleGeometry(0.63, 24), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+      pClockBack.rotation.y = Math.PI;
+      pClockBack.position.set(x - 36, platformSurfaceY + 4.0, platformZ + 0.155);
+      group.add(pClockBack);
 
       const pHPivot = new THREE.Group();
-      pHPivot.position.set(x - 28, platformSurfaceY + 4.0, platformZ + 0.22);
+      pHPivot.position.set(x - 36, platformSurfaceY + 4.0, platformZ + 0.425);
       const pHBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.02), charcoalMat);
       pHBar.position.y = 0.15;
       pHPivot.add(pHBar);
@@ -1692,7 +1708,7 @@ export class MegaStationArchitecture {
       clockHourHands.push(pHPivot);
 
       const pMPivot = new THREE.Group();
-      pMPivot.position.set(x - 28, platformSurfaceY + 4.0, platformZ + 0.235);
+      pMPivot.position.set(x - 36, platformSurfaceY + 4.0, platformZ + 0.44);
       const pMBar = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.5, 0.02), redMat);
       pMBar.position.y = 0.22;
       pMPivot.add(pMBar);

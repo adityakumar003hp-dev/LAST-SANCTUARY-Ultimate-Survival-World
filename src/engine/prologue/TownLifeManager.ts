@@ -328,9 +328,9 @@ export class TownLifeManager {
     // Add residential cottages (apartment is handled by apartmentBuilding)
     this.group.add(cottage1, cottage2, cottage3);
 
-    // 8. Petrol / Gas Station ("APEX FUEL")
+    // 8. Petrol / Gas Station ("APEX FUEL") — set cleanly north of Cross Street sidewalk
     const gasStation = this.createGasStation();
-    gasStation.position.set(38, 0, 0);
+    gasStation.position.set(38, 0, -11);
     this.group.add(gasStation);
 
     // 9. Town Hall / Municipal Office
@@ -514,10 +514,10 @@ export class TownLifeManager {
     complex.name = 'player_apartment_complex';
 
     // 1. Exterior 5-Story Apartment Building (W: 16m, H: 12m, D: 14m)
-    const brickFacadeMat = new THREE.MeshStandardMaterial({ color: 0x7a3a2e, roughness: 0.88 });
-    const concreteTrimMat = new THREE.MeshStandardMaterial({ color: 0xd4d0c8, roughness: 0.85 });
-    const woodFloorMat = new THREE.MeshStandardMaterial({ color: 0x5c4228, roughness: 0.75 });
-    const wallInteriorMat = new THREE.MeshStandardMaterial({ color: 0xedebe6, roughness: 0.9 });
+    const brickFacadeMat = new THREE.MeshStandardMaterial({ color: 0x7a3a2e, roughness: 0.88, side: THREE.DoubleSide });
+    const concreteTrimMat = new THREE.MeshStandardMaterial({ color: 0xd4d0c8, roughness: 0.85, side: THREE.DoubleSide });
+    const woodFloorMat = new THREE.MeshStandardMaterial({ color: 0x5c4228, roughness: 0.75, side: THREE.DoubleSide });
+    const wallInteriorMat = new THREE.MeshStandardMaterial({ color: 0xedebe6, roughness: 0.9, side: THREE.DoubleSide });
 
     // Main multi-story shell
     const shell = new THREE.Mesh(new THREE.BoxGeometry(16, 12, 14), brickFacadeMat);
@@ -693,7 +693,7 @@ export class TownLifeManager {
       { x: -7.5, z: -54, rot: 0, color: this.carMat2 },
       { x: 7.5, z: -14, rot: -Math.PI / 2, color: this.carMat1 },
       { x: 7.5, z: -20, rot: -Math.PI / 2, color: this.carMat2 },
-      { x: 38, z: 4, rot: 0, color: this.carMat1 },
+      { x: 41, z: -10.5, rot: 0, color: this.carMat1 },
     ];
 
     carSpots.forEach((s) => {
@@ -955,7 +955,7 @@ export class TownLifeManager {
         role: 'Gas Station Mechanic',
         ageGroup: 'Middle-aged Adult',
         bType: 'gas',
-        pos: [35, 0, 2],
+        pos: [34.5, 0, -9],
         rot: -Math.PI / 2,
         shirt: 0x6e5b42,
         pants: 0x3d352b,
@@ -1108,6 +1108,11 @@ export class TownLifeManager {
     this.citizens.forEach((c, idx) => {
       const mesh = this.citizenMeshes.get(c.id);
       if (!mesh || !mesh.visible) return;
+      const groundY = getTerrainHeight(mesh.position.x, mesh.position.z);
+      if (Math.abs(mesh.position.y - groundY) > 0.02) {
+        mesh.position.y = groundY;
+        c.position[1] = groundY;
+      }
       const bones = extractHumanRigBones(mesh, '+Z');
       const lArm = bones.leftArm;
       const rArm = bones.rightArm;
@@ -1242,7 +1247,7 @@ export class TownLifeManager {
     physMgr.registerBoxCollider('bld_cottage1', 'building', [16, 1.75, 38], 8, 3.5, 7);
     physMgr.registerBoxCollider('bld_cottage2', 'building', [28, 1.75, 38], 8, 3.5, 7);
     physMgr.registerBoxCollider('bld_cottage3', 'building', [16, 1.75, 52], 8, 3.5, 7);
-    physMgr.registerBoxCollider('bld_gas_store', 'building', [38, 2.0, -5], 9, 4, 6);
+    physMgr.registerBoxCollider('bld_gas_store', 'building', [38, 2.0, -16], 9, 4, 6);
     physMgr.registerBoxCollider('bld_townhall', 'building', [38, 3.5, 18], 14, 7, 10);
     physMgr.registerCylinderCollider('bld_fountain', 'building', [20, 0.5, 18], 3.0, 2.0);
 
@@ -1270,13 +1275,13 @@ export class TownLifeManager {
       const dx = TownLifeManager._worldPos.x - camPos.x;
       const dz = TownLifeManager._worldPos.z - camPos.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq < (32 + item.radius) ** 2) {
+      if (distSq < (42 + item.radius) ** 2) {
         item.obj.visible = true;
-      } else if (distSq > 390 * 390) {
+      } else if (distSq > 560 * 560) {
         item.obj.visible = false;
       } else {
         TownLifeManager._cullSphere.center.set(TownLifeManager._worldPos.x, TownLifeManager._worldPos.y + 4.0, TownLifeManager._worldPos.z);
-        TownLifeManager._cullSphere.radius = item.radius + 7.5;
+        TownLifeManager._cullSphere.radius = item.radius + 9.0;
         item.obj.visible = frustum.intersectsSphere(TownLifeManager._cullSphere);
       }
     }
@@ -1287,13 +1292,13 @@ export class TownLifeManager {
       const dx = TownLifeManager._worldPos.x - camPos.x;
       const dz = TownLifeManager._worldPos.z - camPos.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq < 24 * 24) {
+      if (distSq < 28 * 28) {
         car.visible = true;
-      } else if (distSq > 235 * 235) {
+      } else if (distSq > 320 * 320) {
         car.visible = false;
       } else {
         TownLifeManager._cullSphere.center.copy(TownLifeManager._worldPos);
-        TownLifeManager._cullSphere.radius = 4.8;
+        TownLifeManager._cullSphere.radius = 5.5;
         car.visible = frustum.intersectsSphere(TownLifeManager._cullSphere);
       }
     }
@@ -1303,13 +1308,13 @@ export class TownLifeManager {
       const dx = TownLifeManager._worldPos.x - camPos.x;
       const dz = TownLifeManager._worldPos.z - camPos.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq < 18 * 18) {
+      if (distSq < 22 * 22) {
         mesh.visible = true;
-      } else if (distSq > 180 * 180) {
+      } else if (distSq > 240 * 240) {
         mesh.visible = false;
       } else {
         TownLifeManager._cullSphere.center.set(TownLifeManager._worldPos.x, TownLifeManager._worldPos.y + 1.0, TownLifeManager._worldPos.z);
-        TownLifeManager._cullSphere.radius = 2.2;
+        TownLifeManager._cullSphere.radius = 2.6;
         mesh.visible = frustum.intersectsSphere(TownLifeManager._cullSphere);
       }
     });

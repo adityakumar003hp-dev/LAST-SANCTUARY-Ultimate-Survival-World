@@ -77,6 +77,8 @@ export class WorldTerrain {
       colors[i * 3 + 2] = col.b;
     }
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
 
     const terrainPBR = getTerrainPBR();
     terrainPBR.albedo.repeat.set(24, 24);

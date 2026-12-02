@@ -110,9 +110,9 @@ export function buildAurelionLowerFloors(
   f1Lights.push(bedsideLampLight);
   f1Group.add(nightstand, lampShade, bedsideLampLight);
 
-  // Animated Double Wardrobe (-7.2, 1.4)
+  // Animated Double Wardrobe (-8.66, 0.2) flush against West Bedroom Partition (1.58m+ clear aisle from bed/TV & doorway)
   const wardrobeGroup = new THREE.Group();
-  wardrobeGroup.position.set(-7.2, f1Y, 1.4);
+  wardrobeGroup.position.set(-8.66, f1Y, 0.2);
   const wBody = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.25, 1.55), mats.walnutWood);
   wBody.position.y = 1.125;
   const wardrobeLeftDoor = new THREE.Group();
@@ -159,10 +159,17 @@ export function buildAurelionLowerFloors(
   tvScreenMesh.rotation.y = Math.PI;
   f1Group.add(tvCredenza, tvBezel, tvScreenMesh);
 
+  const wallClockCasing = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.45, 0.45, 0.08, 24),
+    mats.champagneGold
+  );
+  wallClockCasing.rotation.z = Math.PI / 2;
+  wallClockCasing.position.set(-3.66, f1Y + 2.15, 2.2);
   const wallClockMat = mats.trackCustomMaterial(new THREE.MeshBasicMaterial({ map: screenMaterials.wallClockTex }));
-  const wallClockMesh = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24), wallClockMat);
-  wallClockMesh.position.set(-1.2, f1Y + 2.1, -1.8);
-  f1Group.add(wallClockMesh);
+  const wallClockMesh = new THREE.Mesh(new THREE.CircleGeometry(0.41, 24), wallClockMat);
+  wallClockMesh.position.set(-3.615, f1Y + 2.15, 2.2);
+  wallClockMesh.rotation.y = Math.PI / 2;
+  f1Group.add(wallClockCasing, wallClockMesh);
 
   // Ceiling Fan + AC Unit
   const fanGroup = new THREE.Group();

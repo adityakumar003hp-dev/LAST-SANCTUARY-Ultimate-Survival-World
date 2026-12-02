@@ -396,8 +396,11 @@ export class GameEngine {
     if (this.passengerLookPointer === event.pointerId) this.passengerLookPointer = null;
   };
 
-  // Software WebGL flag
+  // Software WebGL & context-loss state
   public isSoftwareGl: boolean = false;
+  private isContextLost: boolean = false;
+  private onWebGLContextLost: ((e: Event) => void) | null = null;
+  private onWebGLContextRestored: (() => void) | null = null;
 
   constructor(
     container: HTMLDivElement,
@@ -422,31 +425,64 @@ export class GameEngine {
         : { ...DEFAULT_EARTH_ORIGIN };
     WorldCoordinates.setWorldOrigin(this.earthOrigin);
 
-    // 1. Initialize a single WebGLRenderer directly (avoids double WebGL context spin-up/loseContext on mobile/iframes)
+    // 1. Initialize a single WebGLRenderer directly with safe fallback attributes (never calls WEBGL_lose_context)
     const hints = getDeviceHardwareHints();
-    let glRenderer: THREE.WebGLRenderer;
-    try {
-      glRenderer = new THREE.WebGLRenderer({
+    const createSafeWebGLRenderer = (): THREE.WebGLRenderer => {
+      const primaryOpts: THREE.WebGLRendererParameters = {
         antialias: !hints.isMobile && hints.deviceMemoryGb > 2,
         powerPreference: 'high-performance',
         failIfMajorPerformanceCaveat: false,
         preserveDrawingBuffer: false,
         depth: true,
         stencil: false,
-      });
-    } catch {
-      const fallbackCanvas = document.createElement('canvas');
-      glRenderer = new THREE.WebGLRenderer({
-        canvas: fallbackCanvas,
-        antialias: false,
-        powerPreference: 'default',
-        failIfMajorPerformanceCaveat: false,
-        preserveDrawingBuffer: false,
-        depth: true,
-        stencil: false,
-      });
-    }
-    this.renderer = glRenderer;
+      };
+      try {
+        return new THREE.WebGLRenderer(primaryOpts);
+      } catch {
+        // Fallback 1: minimal attributes on a clean canvas
+        const safeCanvas = document.createElement('canvas');
+        try {
+          return new THREE.WebGLRenderer({
+            canvas: safeCanvas,
+            antialias: false,
+            powerPreference: 'default',
+            failIfMajorPerformanceCaveat: false,
+            preserveDrawingBuffer: false,
+            depth: true,
+            stencil: false,
+          });
+        } catch {
+          // Fallback 2: explicit WebGL2 -> WebGL1 context acquisition
+          const legacyCanvas = document.createElement('canvas');
+          const ctxAttrs: WebGLContextAttributes = {
+            alpha: false,
+            antialias: false,
+            depth: true,
+            stencil: false,
+            powerPreference: 'default',
+            failIfMajorPerformanceCaveat: false,
+            preserveDrawingBuffer: false,
+          };
+          const explicitGl =
+            (legacyCanvas.getContext('webgl2', ctxAttrs) as WebGL2RenderingContext | null) ||
+            (legacyCanvas.getContext('webgl', ctxAttrs) as WebGLRenderingContext | null) ||
+            (legacyCanvas.getContext('experimental-webgl', ctxAttrs) as WebGLRenderingContext | null);
+          if (explicitGl) {
+            return new THREE.WebGLRenderer({
+              canvas: legacyCanvas,
+              context: explicitGl,
+              antialias: false,
+              depth: true,
+              stencil: false,
+            });
+          }
+          throw new Error(
+            'WebGL 3D context could not be initialized or was blocked by this browser tab after a prior context loss. Reload the page or enable hardware acceleration and try again.'
+          );
+        }
+      }
+    };
+    this.renderer = createSafeWebGLRenderer();
 
     // 2. Inspect actual GPU hardware capabilities from the live context (no throwaway context)
     const hwCaps = probeGraphicsHardware(this.renderer.getContext());
@@ -466,15 +502,19 @@ export class GameEngine {
     this.renderer.domElement.addEventListener('pointercancel', this.onPassengerPointerUp);
 
     // Listen for WebGL context loss & auto-step down to Safe Mode on recovery
-    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
+    this.onWebGLContextLost = (e: Event) => {
       e.preventDefault();
+      this.isContextLost = true;
       console.warn('WebGL context lost — activating GraphicsManager Safe Recovery Mode');
+      this.graphicsManager.cancelScheduledFrame();
       this.graphicsManager.handleContextLost();
       this.usePostProcessing = false;
+      this.disposeComposer();
       this.renderer.shadowMap.enabled = false;
       if (this.dirLight) this.dirLight.castShadow = false;
-    }, false);
-    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+    };
+    this.onWebGLContextRestored = () => {
+      this.isContextLost = false;
       console.info('WebGL context restored — reinitializing safe render pipeline');
       this.graphicsManager.handleContextRestored();
       this.rebuildComposerSafely();
@@ -483,7 +523,9 @@ export class GameEngine {
       if (this.isRunning) {
         this.startLoop();
       }
-    }, false);
+    };
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onWebGLContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onWebGLContextRestored, false);
 
     const width = Math.max(container.clientWidth || window.innerWidth, 280);
     const height = Math.max(container.clientHeight || window.innerHeight, 240);
@@ -514,7 +556,7 @@ export class GameEngine {
       this.baseFov,
       width / height,
       0.1,
-      580
+      1250
     );
     this.updateCameraProjection(width, height);
 
@@ -742,16 +784,43 @@ export class GameEngine {
         this.deathBagData = initialSave.deathBag;
         this.combatEffects.setDeathBag(initialSave.deathBag.position);
       }
-      this.player.position.set(...initialSave.playerPosition);
+      const rawSavePos = initialSave.playerPosition;
+      const safeX = Number.isFinite(rawSavePos?.[0]) ? rawSavePos[0] : -31.5;
+      const safeY = Number.isFinite(rawSavePos?.[1]) ? rawSavePos[1] : 0.88;
+      const safeZ = Number.isFinite(rawSavePos?.[2]) ? rawSavePos[2] : 41.8;
+      this.player.position.set(safeX, safeY, safeZ);
       this.player.avatarGroup.position.copy(this.player.position);
       this.player.velocity.set(0, 0, 0);
       this.player.isSleeping = false;
-      this.player.yaw = initialSave.playerRotation;
-      this.chunkManager.updatePlayerPosition(this.player.position, true, true, 1);
+      this.player.yaw = Number.isFinite(initialSave.playerRotation) ? initialSave.playerRotation : Math.PI;
+      this.chunkManager.updatePlayerPosition(this.player.position, true, true, 9);
       if (initialSave.structures && initialSave.structures.length > 0) {
         this.buildingMgr.loadSavedStructures(initialSave.structures);
       } else {
         this.buildingMgr.initStarterBase(954, 22);
+      }
+      if (!initialSave.trainSaveState?.inTrain) {
+        const px = this.player.position.x;
+        const pz = this.player.position.z;
+        const py = this.player.position.y;
+        const inAurelion = px >= -41 && px <= -11 && pz >= 26 && pz <= 50;
+        const inNexus = px >= -85 && px <= -63 && pz >= 53 && pz <= 71;
+        const inMediaTower = px >= 52 && px <= 80 && pz >= -42 && pz <= -14;
+        const inBunker = px >= -54 && px <= -38 && pz >= 15 && pz <= 29 && py < -1.0;
+        const nearStationX = Math.abs(px - Math.round(px / 1200) * 1200) <= 95;
+        const inStation = nearStationX && pz >= 135 && pz <= 360;
+        const nearLandmark = (this.landmarkManager?.getFloorElevationAt(px, py, pz) ?? null) !== null;
+        const inStreamedInterior = (this.interiorStreamingManager?.getFloorElevationAt(px, py, pz) ?? null) !== null;
+        if (!inAurelion && !inNexus && !inMediaTower && !inBunker && !inStation && !nearLandmark && !inStreamedInterior && py > -35) {
+          const terrainY = getTerrainHeight(px, pz, this.terrain.seed);
+          const onStructure = this.buildingMgr.structures.some(
+            (s) => Math.abs(px - s.position[0]) <= 4.5 && Math.abs(pz - s.position[2]) <= 4.5 && Math.abs(py - s.position[1]) <= 6.5
+          );
+          if (!onStructure && (py < terrainY - 0.5 || py > terrainY + 4.5)) {
+            this.player.position.y = terrainY + 0.05;
+            this.player.avatarGroup.position.copy(this.player.position);
+          }
+        }
       }
       this.dynamicPropPhysics.initCompoundProps(954, 22);
       this.gameMode = initialSave.metadata.gameMode;
@@ -776,8 +845,8 @@ export class GameEngine {
       this.player.avatarGroup.position.set(-31.5, 0.88, 41.8);
       this.player.yaw = Math.PI;
       this.player.startSleeping(6.2, new THREE.Vector3(-31.5, 0.245, 39.8));
-      // Pre-seed the 3 core chunks along the opening sightline (Oakridge, Compound, Central Station); remainder stream asynchronously
-      this.chunkManager.updatePlayerPosition(new THREE.Vector3(0, 0, 10), true, true, 3);
+      // Pre-seed full 3x3 core chunks around Oakridge, Compound & Central Station so frame 1 has zero gaps
+      this.chunkManager.updatePlayerPosition(new THREE.Vector3(0, 0, 10), true, true, 9);
 
       this.playerStats = {
         health: 100,
@@ -953,7 +1022,7 @@ export class GameEngine {
   }
 
   private rebuildComposerSafely(explicitW?: number, explicitH?: number) {
-    if (this.isSoftwareGl) return;
+    if (this.isSoftwareGl || this.isContextLost) return;
     this.disposeComposer();
 
     // Verify HalfFloat render-target support before constructing EffectComposer (prevents black FBO screens)
@@ -1139,6 +1208,7 @@ export class GameEngine {
     // Post-processing (HDR Bloom & Sun Shafts only when enabled;
     // DRS downscaling without post-FX uses zero-cost hardware DPR scaling directly).
     this.usePostProcessing = effective.postProcessingEnabled && Boolean(this.composer);
+    this.atmosphericSky?.setPostProcessingActive(this.usePostProcessing);
     if (this.bloomPass) {
       this.bloomPass.enabled = this.usePostProcessing && effective.bloomEnabled;
       this.bloomPass.strength = effective.bloomStrength;
@@ -1270,7 +1340,12 @@ export class GameEngine {
     this.lastFramePerfTime = performance.now();
     this.lastRenderedFramePerfTime = 0;
     const tick = (timestamp?: number) => {
-      if (!this.isRunning || document.hidden || this.isPaused) {
+      if (!this.isRunning || document.hidden || this.isPaused || this.isContextLost) {
+        this.graphicsManager.cancelScheduledFrame();
+        return;
+      }
+      if (this.renderer.getContext()?.isContextLost?.()) {
+        this.isContextLost = true;
         this.graphicsManager.cancelScheduledFrame();
         return;
       }
@@ -1308,6 +1383,7 @@ export class GameEngine {
         } catch (err) {
           console.warn('Post-processing render failed — falling back to direct WebGL renderer:', err);
           this.usePostProcessing = false;
+          this.atmosphericSky?.setPostProcessingActive(false);
           this.renderer.render(this.scene, this.camera);
         }
       } else {
@@ -1328,7 +1404,7 @@ export class GameEngine {
         const trimAnchor = this.prologueManager?.cinematicCam?.isCinematicActive
           ? this.camera.position
           : this.player.position;
-        this.chunkManager?.trimDistantChunks(Math.max(1, eff.viewDistanceChunks), trimAnchor);
+        this.chunkManager?.trimDistantChunks(Math.max(2, eff.viewDistanceChunks), trimAnchor);
       }
       if (gov.changed) {
         this.applyGraphicsConfiguration(false);
@@ -1919,13 +1995,21 @@ export class GameEngine {
       ? this.camera.position
       : this.player.position;
     const distanceFromStarter = Math.hypot(chunkFocusPos.x, chunkFocusPos.z);
-    const showStarterTerrain = distanceFromStarter <= 165 || Math.hypot(this.player.position.x, this.player.position.z) <= 165;
+    const originChunksLoaded =
+      this.chunkManager.activeChunks.has('0_0') &&
+      this.chunkManager.activeChunks.has('-1_0') &&
+      this.chunkManager.activeChunks.has('0_-1') &&
+      this.chunkManager.activeChunks.has('-1_-1');
+    const showStarterTerrain =
+      !originChunksLoaded ||
+      distanceFromStarter <= 180 ||
+      Math.hypot(this.player.position.x, this.player.position.z) <= 180;
     this.terrain.mesh.visible = showStarterTerrain;
     this.terrain.waterMesh.visible = showStarterTerrain;
     if (this.terrain.grassMeadow) this.terrain.grassMeadow.visible = showStarterTerrain;
     const allowCinematicChunkBuild =
       this.graphicsManager.shouldAllowChunkBuild() &&
-      (!isCinematicCamActive || this.chunkManager.activeChunks.size < 3 || this.graphicsManager.lastFrameWorkMs < 14);
+      (!isCinematicCamActive || this.chunkManager.activeChunks.size < 5 || this.graphicsManager.lastFrameWorkMs < 22);
     this.chunkManager.updatePlayerPosition(chunkFocusPos, false, allowCinematicChunkBuild);
     this.wildlifeManager.update(
       delta,
@@ -4644,7 +4728,7 @@ export class GameEngine {
       this.emitInteractionPrompt('[Left-Click] Place Structure | [R] Rotate | [B / Esc] Cancel');
       const aim = this.getPlacementAimPoint();
       if (aim) {
-        this.buildingMgr.updatePreview(aim, true);
+        this.buildingMgr.updatePreview(aim, !this.buildingMgr.isPlacementBlocked(aim));
       }
       return;
     }
@@ -5639,6 +5723,9 @@ export class GameEngine {
   }
 
   public captureScreenshotDataUrl(): string | null {
+    if (this.isContextLost || this.renderer.getContext()?.isContextLost?.()) {
+      return null;
+    }
     try {
       this.updateLocalLightBudget(true);
       if (this.usePostProcessing && this.composer) {
@@ -5767,10 +5854,20 @@ export class GameEngine {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
     }
-    this.renderer.domElement.removeEventListener('pointerdown', this.onPassengerPointerDown);
-    this.renderer.domElement.removeEventListener('pointermove', this.onPassengerPointerMove);
-    this.renderer.domElement.removeEventListener('pointerup', this.onPassengerPointerUp);
-    this.renderer.domElement.removeEventListener('pointercancel', this.onPassengerPointerUp);
+    if (this.renderer?.domElement) {
+      this.renderer.domElement.removeEventListener('pointerdown', this.onPassengerPointerDown);
+      this.renderer.domElement.removeEventListener('pointermove', this.onPassengerPointerMove);
+      this.renderer.domElement.removeEventListener('pointerup', this.onPassengerPointerUp);
+      this.renderer.domElement.removeEventListener('pointercancel', this.onPassengerPointerUp);
+      if (this.onWebGLContextLost) {
+        this.renderer.domElement.removeEventListener('webglcontextlost', this.onWebGLContextLost);
+        this.onWebGLContextLost = null;
+      }
+      if (this.onWebGLContextRestored) {
+        this.renderer.domElement.removeEventListener('webglcontextrestored', this.onWebGLContextRestored);
+        this.onWebGLContextRestored = null;
+      }
+    }
     try {
       this.prologueManager?.dispose();
     } catch (e) {
@@ -5817,10 +5914,10 @@ export class GameEngine {
     } catch {}
     disposeProceduralTextures();
     if (this.renderer) {
+      // Never call WEBGL_lose_context.loseContext() here: doing so makes Chromium
+      // record a page-induced context loss and block future WebGL contexts on this tab.
       try {
-        const gl = this.renderer.getContext();
-        const loseExt = gl?.getExtension('WEBGL_lose_context');
-        if (loseExt) loseExt.loseContext();
+        this.renderer.renderLists?.dispose?.();
       } catch {}
       this.renderer.dispose();
       if (this.container && this.renderer.domElement && this.renderer.domElement.parentNode === this.container) {

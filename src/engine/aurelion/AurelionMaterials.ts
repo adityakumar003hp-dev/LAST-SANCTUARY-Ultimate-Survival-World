@@ -108,6 +108,7 @@ export class AurelionMaterials {
         roughnessMap: metalDark.roughness,
         metalness: 0.84,
         roughness: 0.32,
+        side: THREE.DoubleSide,
       })
     );
 
@@ -119,6 +120,7 @@ export class AurelionMaterials {
         roughnessMap: metalSilver.roughness,
         metalness: 0.88,
         roughness: 0.22,
+        side: THREE.DoubleSide,
       })
     );
 

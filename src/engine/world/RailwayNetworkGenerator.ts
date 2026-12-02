@@ -2,7 +2,15 @@
 import * as THREE from 'three';
 import { POIStructure } from '../../types/game';
 import { CHUNK_SIZE } from './WorldCoordinates';
-import { getRailwayGradeY } from './RailwayGrade';
+import {
+  getRailwayGradeY,
+  RAILWAY_BALLAST_CENTER_Y,
+  RAILWAY_BALLAST_HEIGHT,
+  RAILWAY_RAIL_CENTER_Y,
+  RAILWAY_RAIL_HEIGHT,
+  RAILWAY_SLEEPER_CENTER_Y,
+  RAILWAY_SLEEPER_HEIGHT,
+} from './RailwayGrade';
 
 export type RailwayTrackId = 'F1' | 'F2' | 'F3' | 'B1' | 'B2' | 'B3';
 export const RAILWAY_TRACKS: ReadonlyArray<{ id: RailwayTrackId; direction: 'forward' | 'backward'; playerDrivable: boolean; zOffset: number }> = [
@@ -14,7 +22,7 @@ export const RAILWAY_TRACKS: ReadonlyArray<{ id: RailwayTrackId; direction: 'for
   { id: 'B1', direction: 'backward', playerDrivable: false, zOffset: 210 },
 ];
 
-const railMat = new THREE.MeshStandardMaterial({ color: 0x68727a, metalness: 0.82, roughness: 0.32 });
+const railMat = new THREE.MeshStandardMaterial({ color: 0x76828c, metalness: 0.86, roughness: 0.28 });
 const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x493b2d, roughness: 0.92 });
 const ballastMat = new THREE.MeshStandardMaterial({ color: 0x55534f, roughness: 1 });
 const mastMat = new THREE.MeshStandardMaterial({ color: 0x59636b, metalness: 0.82, roughness: 0.34 });
@@ -25,9 +33,9 @@ const insulatorMat = new THREE.MeshStandardMaterial({ color: 0x8b7650, roughness
 });
 
 const gradeSegment = 16;
-const ballastChunkGeo = new THREE.BoxGeometry(gradeSegment + 0.04, 0.18, 5.6);
-const railChunkGeo = new THREE.BoxGeometry(gradeSegment + 0.04, 0.14, 0.14);
-const sleeperChunkGeo = new THREE.BoxGeometry(2.8, 0.16, 3.6);
+const ballastChunkGeo = new THREE.BoxGeometry(gradeSegment + 0.04, RAILWAY_BALLAST_HEIGHT, 5.6);
+const railChunkGeo = new THREE.BoxGeometry(gradeSegment + 0.04, RAILWAY_RAIL_HEIGHT, 0.14);
+const sleeperChunkGeo = new THREE.BoxGeometry(0.32, RAILWAY_SLEEPER_HEIGHT, 3.0);
 const mastGeo = new THREE.BoxGeometry(0.34, 9.5, 0.34);
 const crossArmGeo = new THREE.BoxGeometry(0.34, 0.22, 88);
 const insulatorGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.55, 8);
@@ -102,33 +110,27 @@ export class RailwayNetworkGenerator {
     for (const track of RAILWAY_TRACKS) {
       if (Math.floor(track.zOffset / CHUNK_SIZE) !== cz) continue;
       const z = track.zOffset;
-      // Match the train's 16m rail-grade sampling grid so rolling stock stays seated
-      // on the rail crown even when the procedural terrain rises or falls.
-      for (let offset = 0; offset < CHUNK_SIZE; offset += gradeSegment) {
-        const segmentStartX = minX + offset;
-        const segmentEndX = segmentStartX + gradeSegment;
-        const segmentX = segmentStartX + gradeSegment * 0.5;
-        const startY = railwayGrade(segmentStartX, z, seed);
-        const endY = railwayGrade(segmentEndX, z, seed);
-        const centerY = (startY + endY) * 0.5;
-        const gradeAngle = Math.atan2(endY - startY, gradeSegment);
-        const ballast = new THREE.Mesh(ballastChunkGeo, ballastMat);
-        ballast.position.set(segmentX, centerY + 0.02, z);
-        ballast.rotation.z = gradeAngle;
-        group.add(ballast);
-        for (const side of [-1, 1]) {
-          const rail = new THREE.Mesh(railChunkGeo, railMat);
-          rail.position.set(segmentX, centerY + 0.36, z + side * 0.88);
-          rail.rotation.z = gradeAngle;
-          group.add(rail);
-        }
+      const gradeY = railwayGrade(centerX, z, seed);
+      // Level continuous ballast bed & dual steel rails spanning full chunk cleanly
+      const fullBallast = new THREE.Mesh(ballastChunkGeo, ballastMat);
+      fullBallast.scale.x = CHUNK_SIZE / (gradeSegment + 0.04);
+      fullBallast.position.set(centerX, gradeY + RAILWAY_BALLAST_CENTER_Y, z);
+      fullBallast.receiveShadow = true;
+      group.add(fullBallast);
+      for (const side of [-1, 1]) {
+        const fullRail = new THREE.Mesh(railChunkGeo, railMat);
+        fullRail.scale.x = CHUNK_SIZE / (gradeSegment + 0.04);
+        fullRail.position.set(centerX, gradeY + RAILWAY_RAIL_CENTER_Y, z + side * 0.88);
+        fullRail.receiveShadow = true;
+        group.add(fullRail);
       }
-      const count = Math.floor(CHUNK_SIZE / 3.2);
+      const sleeperSpacing = 1.6;
+      const count = Math.floor(CHUNK_SIZE / sleeperSpacing);
       const sleepers = new THREE.InstancedMesh(sleeperChunkGeo, sleeperMat, count);
       const matrix = new THREE.Matrix4();
       for (let i = 0; i < count; i++) {
-        const x = minX + i * 3.2 + 1.6;
-        matrix.makeTranslation(x, railwayGrade(x, z, seed) + 0.12, z);
+        const x = minX + i * sleeperSpacing + sleeperSpacing * 0.5;
+        matrix.makeTranslation(x, railwayGrade(x, z, seed) + RAILWAY_SLEEPER_CENTER_Y, z);
         sleepers.setMatrixAt(i, matrix);
       }
       sleepers.instanceMatrix.needsUpdate = true;

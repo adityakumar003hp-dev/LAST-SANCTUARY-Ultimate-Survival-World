@@ -90,8 +90,62 @@ export class BuildingManager {
     });
   }
 
+  public isPlacementBlocked(targetPos: THREE.Vector3): boolean {
+    if (!this.activeDef) return false;
+    const snapX = Math.round(targetPos.x * 2) / 2;
+    const snapZ = Math.round(targetPos.z * 2) / 2;
+    const def = this.activeDef;
+
+    const isLinearWall =
+      def.id === 'wooden_wall' ||
+      def.id === 'wooden_gate' ||
+      def.id === 'metal_fence' ||
+      def.id === 'reinforced_barricade';
+    const isFloorOrRoof = def.id === 'wooden_foundation' || def.id === 'solar_panel';
+    const isCompactProp = Math.max(def.width, def.depth) <= 2.4;
+
+    for (let i = 0; i < this.structures.length; i++) {
+      const s = this.structures[i];
+      const sDef = STRUCTURES[s.typeId];
+      if (!sDef) continue;
+
+      const dx = snapX - s.position[0];
+      const dz = snapZ - s.position[2];
+      const distSq = dx * dx + dz * dz;
+
+      // Never stack two identical/co-located structures on the exact same snapped tile
+      if (distSq < 0.65 * 0.65) {
+        if (!(isFloorOrRoof && sDef.id === 'starter_cabin')) {
+          return true;
+        }
+      }
+
+      // Foundations allow walls and props on top; walls/props don't block against floor foundations
+      if (sDef.id === 'wooden_foundation' && !isFloorOrRoof) continue;
+      if (isFloorOrRoof && sDef.id !== 'wooden_foundation' && sDef.id !== 'starter_cabin') continue;
+
+      // Transform candidate center into existing structure's local oriented frame
+      const cosS = s.rotationY ? Math.cos(-s.rotationY) : 1;
+      const sinS = s.rotationY ? Math.sin(-s.rotationY) : 0;
+      const lx = dx * cosS - dz * sinS;
+      const lz = dx * sinS + dz * cosS;
+
+      const pad = isLinearWall
+        ? Math.min(def.width, def.depth) * 0.42
+        : isCompactProp
+          ? Math.min(def.width, def.depth) * 0.38
+          : Math.min(def.width, def.depth) * 0.44;
+
+      if (Math.abs(lx) < sDef.width * 0.5 + pad && Math.abs(lz) < sDef.depth * 0.5 + pad) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   public placeActiveStructure(targetPos: THREE.Vector3): PlacedStructure | null {
-    if (!this.activeDef) return null;
+    if (!this.activeDef || this.isPlacementBlocked(targetPos)) return null;
 
     const snapX = Math.round(targetPos.x * 2) / 2;
     const snapZ = Math.round(targetPos.z * 2) / 2;

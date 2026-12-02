@@ -6,6 +6,9 @@
 import * as THREE from 'three';
 import { TerrainGenerator } from './TerrainGenerator';
 import { getAsphaltPBR } from '../../utils/proceduralTextures';
+import { isProtectedSpawnZone } from './ProtectedSpawnZones';
+import { RailwayNetworkGenerator } from './RailwayNetworkGenerator';
+import { RAILWAY_GRADE_Y } from './RailwayGrade';
 
 export interface RoadSegment {
   points: THREE.Vector3[];
@@ -131,16 +134,33 @@ export class RoadGenerator {
       }
     };
 
+    const sampleRoadY = (x: number, z: number): number => {
+      if (z >= 134 && z <= 226) {
+        // Level railway grade crossing sits smoothly across sleepers, cleanly below railheads
+        return RAILWAY_GRADE_Y + 0.16;
+      }
+      const h = TerrainGenerator.getHeight(x, z, seed);
+      return Math.max(h + 0.06, -0.35);
+    };
+
     // 1. East-West Highways intersecting this chunk
     const ewStart = Math.floor((minZ - 32) / highwaySpacing);
     const ewEnd = Math.ceil((minZ + size + 32) / highwaySpacing);
     for (let g = ewStart; g <= ewEnd; g++) {
       const ewGrid = g * highwaySpacing;
-      const pts: Array<{ lx: number; ly: number; lz: number; rx: number; ry: number; rz: number }> = [];
-      let anyInside = false;
+      let pts: Array<{ lx: number; ly: number; lz: number; rx: number; ry: number; rz: number }> = [];
       for (let x = minX; x <= minX + size; x += step) {
         const cz = ewGrid + Math.sin(x * 0.003) * 22;
-        if (cz >= minZ - 8 && cz <= minZ + size + 8) anyInside = true;
+        const inView = cz >= minZ - 8 && cz <= minZ + size + 8;
+        const blocked =
+          !inView ||
+          isProtectedSpawnZone(x, cz) ||
+          RailwayNetworkGenerator.isProtectedRailwayStationArea(x, cz);
+        if (blocked) {
+          if (pts.length >= 2) emitStrip(pts);
+          pts = [];
+          continue;
+        }
         const slope = Math.cos(x * 0.003) * 22 * 0.003;
         const len = Math.hypot(1, slope);
         const nx = -slope / len;
@@ -149,11 +169,11 @@ export class RoadGenerator {
         const lz = cz - nz * halfWidth;
         const rx = x + nx * halfWidth;
         const rz = cz + nz * halfWidth;
-        const ly = Math.max(TerrainGenerator.getHeight(lx, lz, seed) + 0.07, 1.35);
-        const ry = Math.max(TerrainGenerator.getHeight(rx, rz, seed) + 0.07, 1.35);
+        const ly = sampleRoadY(lx, lz);
+        const ry = sampleRoadY(rx, rz);
         pts.push({ lx, ly, lz, rx, ry, rz });
       }
-      if (anyInside) emitStrip(pts);
+      if (pts.length >= 2) emitStrip(pts);
     }
 
     // 2. North-South Highways intersecting this chunk
@@ -161,11 +181,19 @@ export class RoadGenerator {
     const nsEnd = Math.ceil((minX + size + 32) / highwaySpacing);
     for (let g = nsStart; g <= nsEnd; g++) {
       const nsGrid = g * highwaySpacing;
-      const pts: Array<{ lx: number; ly: number; lz: number; rx: number; ry: number; rz: number }> = [];
-      let anyInside = false;
+      let pts: Array<{ lx: number; ly: number; lz: number; rx: number; ry: number; rz: number }> = [];
       for (let z = minZ; z <= minZ + size; z += step) {
         const cx = nsGrid + Math.cos(z * 0.003) * 22;
-        if (cx >= minX - 8 && cx <= minX + size + 8) anyInside = true;
+        const inView = cx >= minX - 8 && cx <= minX + size + 8;
+        const blocked =
+          !inView ||
+          isProtectedSpawnZone(cx, z) ||
+          RailwayNetworkGenerator.isProtectedRailwayStationArea(cx, z);
+        if (blocked) {
+          if (pts.length >= 2) emitStrip(pts);
+          pts = [];
+          continue;
+        }
         const slope = -Math.sin(z * 0.003) * 22 * 0.003;
         const len = Math.hypot(slope, 1);
         const nx = 1 / len;
@@ -174,11 +202,11 @@ export class RoadGenerator {
         const lz = z - nz * halfWidth;
         const rx = cx + nx * halfWidth;
         const rz = z + nz * halfWidth;
-        const ly = Math.max(TerrainGenerator.getHeight(lx, lz, seed) + 0.075, 1.35);
-        const ry = Math.max(TerrainGenerator.getHeight(rx, rz, seed) + 0.075, 1.35);
+        const ly = sampleRoadY(lx, lz);
+        const ry = sampleRoadY(rx, rz);
         pts.push({ lx, ly, lz, rx, ry, rz });
       }
-      if (anyInside) emitStrip(pts);
+      if (pts.length >= 2) emitStrip(pts);
     }
 
     if (positions.length === 0) return null;
@@ -187,6 +215,8 @@ export class RoadGenerator {
     geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geom.computeVertexNormals();
+    geom.computeBoundingBox();
+    geom.computeBoundingSphere();
 
     const asphaltPBR = getAsphaltPBR();
     const mat = new THREE.MeshStandardMaterial({

@@ -14,9 +14,9 @@ import { ZombieManager } from '../ZombieManager';
 import { PlayerStats } from '../../types/game';
 import { soundEngine } from '../../utils/audio';
 
-const EXTERIOR_LOAD_DIST = 360;
-const EXTERIOR_UNLOAD_DIST = 440;
-const EXTERIOR_DETAIL_DIST = 190;
+const EXTERIOR_LOAD_DIST = 460;
+const EXTERIOR_UNLOAD_DIST = 560;
+const EXTERIOR_DETAIL_DIST = 260;
 const INTERIOR_LOAD_DIST = 105;
 const INTERIOR_UNLOAD_DIST = 138;
 

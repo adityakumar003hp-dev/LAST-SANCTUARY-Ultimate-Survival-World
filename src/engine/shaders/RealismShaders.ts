@@ -72,7 +72,8 @@ export function enhanceTerrainMaterialWithRealism(mat: THREE.MeshStandardMateria
         `#include <project_vertex>
         vec4 rWorldPos = modelMatrix * vec4(transformed, 1.0);
         vRealWorldPos = rWorldPos.xyz;
-        vRealWorldNorm = normalize(mat3(modelMatrix) * objectNormal);`
+        vec3 rawWorldNorm = mat3(modelMatrix) * objectNormal;
+        vRealWorldNorm = length(rawWorldNorm) > 0.0001 ? normalize(rawWorldNorm) : vec3(0.0, 1.0, 0.0);`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -416,11 +417,11 @@ export const CinematicPostShader = {
           vec3 sCol = sanitizeHdr(texture2D(tDiffuse, clamp(sampleUv, 0.002, 0.998)).rgb);
           float lum = dot(sCol, vec3(0.299, 0.587, 0.114));
           // Only bright sky/sun pixels cast atmospheric shafts
-          float skyMask = smoothstep(0.72, 1.25, lum);
-          godRay += min(sCol, vec3(1.8)) * skyMask * decay;
+          float skyMask = smoothstep(0.78, 1.35, lum);
+          godRay += min(sCol, vec3(1.5)) * skyMask * decay;
           decay *= 0.84;
         }
-        col += clamp(godRay * uSunColor * (uSunShaftIntensity * 0.13), vec3(0.0), vec3(1.2));
+        col += clamp(godRay * uSunColor * (min(uSunShaftIntensity, 0.35) * 0.11), vec3(0.0), vec3(0.45));
       }
 
       // Linear-HDR micro-contrast around mid-grey (0.18) prevents black crush and hue distortion before OutputPass

@@ -17,6 +17,7 @@ import { isProtectedSpawnZone } from './ProtectedSpawnZones';
 import { RealWorldCities, RegionalArchPalette } from '../geo/RealWorldCities';
 import { OsmTileFetcher } from '../geo/OsmTileFetcher';
 import { getConcretePBR, getAsphaltPBR } from '../../utils/proceduralTextures';
+import { LANDMARK_DEFINITIONS } from '../landmarks/LandmarkCatalog';
 
 export type BuildingArchetype =
   | 'residential'
@@ -235,29 +236,85 @@ export class RealEarthBuildings {
     const maxX = minX + CHUNK_SIZE;
     const maxZ = minZ + CHUNK_SIZE;
 
-    const isAreaBlocked = (wx: number, wz: number, radiusM: number): boolean => {
-      if (
-        isProtectedSpawnZone(wx, wz) ||
-        isProtectedSpawnZone(wx - radiusM, wz - radiusM) ||
-        isProtectedSpawnZone(wx + radiusM, wz + radiusM) ||
-        RailwayNetworkGenerator.isProtectedRailwayZone(wx, wz) ||
-        RailwayNetworkGenerator.isProtectedRailwayZone(wx, wz - radiusM) ||
-        RailwayNetworkGenerator.isProtectedRailwayZone(wx, wz + radiusM)
-      ) {
+    let osmMatchedCount = 0;
+    const isUrbanSettlement = inRealCity || biomeId === 'abandoned_city';
+    const predictedAvenueOffsets = isSettlementBiome
+      ? (isUrbanSettlement ? [48, 128, 208] : [64, 192])
+      : [];
+
+    const overlapsLocalAvenue = (wx: number, wz: number, radiusM: number): boolean => {
+      if (predictedAvenueOffsets.length === 0 || osmMatchedCount >= 5) return false;
+      const clearance = 5.2 + radiusM;
+      for (let i = 0; i < predictedAvenueOffsets.length; i++) {
+        const offset = predictedAvenueOffsets[i];
+        if (Math.abs(wx - (minX + offset)) < clearance) return true;
+        if (Math.abs(wz - (minZ + offset)) < clearance) return true;
+      }
+      return false;
+    };
+
+    const isAreaBlocked = (wx: number, wz: number, radiusM: number, skipAvenueCheck = false): boolean => {
+      const diag = radiusM * 0.72;
+      const probes: Array<[number, number]> = [
+        [wx, wz],
+        [wx + radiusM, wz],
+        [wx - radiusM, wz],
+        [wx, wz + radiusM],
+        [wx, wz - radiusM],
+        [wx + diag, wz + diag],
+        [wx - diag, wz + diag],
+        [wx + diag, wz - diag],
+        [wx - diag, wz - diag],
+      ];
+
+      for (let i = 0; i < probes.length; i++) {
+        const px = probes[i][0];
+        const pz = probes[i][1];
+        if (
+          isProtectedSpawnZone(px, pz) ||
+          RailwayNetworkGenerator.isProtectedRailwayZone(px, pz) ||
+          RoadGenerator.isRoad(px, pz).isRoad
+        ) {
+          return true;
+        }
+      }
+
+      if (!skipAvenueCheck && overlapsLocalAvenue(wx, wz, radiusM)) {
         return true;
       }
-      if (RoadGenerator.isRoad(wx, wz).isRoad) return true;
+
+      for (let i = 0; i < LANDMARK_DEFINITIONS.length; i++) {
+        const lm = LANDMARK_DEFINITIONS[i];
+        if (
+          Math.abs(wx - lm.worldX) < lm.footprintHalfW + radiusM + 6 &&
+          Math.abs(wz - lm.worldZ) < lm.footprintHalfD + radiusM + 6
+        ) {
+          return true;
+        }
+      }
+
       for (let i = 0; i < existingPois.length; i++) {
         const p = existingPois[i];
+        const poiRadius =
+          p.type === 'airport'
+            ? 68
+            : p.type === 'city_district' ||
+                p.type === 'freight_terminal' ||
+                p.type === 'university' ||
+                p.type === 'hospital' ||
+                p.type === 'industrial_complex' ||
+                p.type === 'shopping_centre'
+              ? 42
+              : 24;
         const dx = p.position[0] - wx;
         const dz = p.position[2] - wz;
-        if (dx * dx + dz * dz < (radiusM + 18) * (radiusM + 18)) return true;
+        const minClear = radiusM + poiRadius;
+        if (dx * dx + dz * dz < minClear * minClear) return true;
       }
       return false;
     };
 
     const placedCenters: Array<{ x: number; z: number; r: number }> = [];
-    let osmMatchedCount = 0;
 
     // ------------------------------------------------------------------------
     // 1. REAL OPENSTREETMAP STREETS & BUILDINGS (if downloaded/cached)
@@ -319,7 +376,7 @@ export class RealEarthBuildings {
       const d = THREE.MathUtils.clamp(maxPz - minPz, 6.5, 26);
       const rRadius = Math.hypot(w * 0.5, d * 0.5);
       if (isAreaBlocked(wx, wz, rRadius)) continue;
-      if (placedCenters.some((pc) => Math.hypot(pc.x - wx, pc.z - wz) < pc.r + rRadius * 0.7)) continue;
+      if (placedCenters.some((pc) => Math.hypot(pc.x - wx, pc.z - wz) < pc.r + rRadius + 1.5)) continue;
 
       const floors = Math.max(1, Math.min(palette.maxStories, b.levels));
       const height = THREE.MathUtils.clamp(b.heightM, 3.8, palette.maxStories * 3.8);
@@ -415,12 +472,12 @@ export class RealEarthBuildings {
         }
       }
 
-      // Streetlights & parked vehicles along avenues
+      // Streetlights & parked vehicles along avenues (skip avenue center clearance since placed right along curbs)
       const maxStreetProps = quality === 'low' ? 4 : isUrbanCore ? 9 : 5;
       for (let i = 0; i < maxStreetProps; i++) {
         const px = minX + laneOffsets[i % laneOffsets.length] + (i % 2 === 0 ? 4.4 : -4.4);
         const pz = minZ + 22 + ((i * 29) % 210);
-        if (isAreaBlocked(px, pz, 3.0)) continue;
+        if (isAreaBlocked(px, pz, 2.2, true)) continue;
         const py = TerrainGenerator.getHeight(px, pz, worldSeed);
         if (py < 0.0) continue;
 
@@ -432,7 +489,7 @@ export class RealEarthBuildings {
         if (i % 2 === 0 && isUrbanCore) {
           const vx = px + (i % 4 === 0 ? -1.4 : 1.4);
           const vz = pz + 5.0;
-          if (!isAreaBlocked(vx, vz, 3.0)) {
+          if (!isAreaBlocked(vx, vz, 2.4, true)) {
             const vy = TerrainGenerator.getHeight(vx, vz, worldSeed);
             if (vy >= 0.05) {
               const yaw = rand() < 0.85 ? 0 : 0.25;
@@ -447,7 +504,7 @@ export class RealEarthBuildings {
         } else {
           const tx = px + (i % 2 === 0 ? 1.5 : -1.5);
           const tz = pz + 3.2;
-          if (!isAreaBlocked(tx, tz, 2.5)) {
+          if (!isAreaBlocked(tx, tz, 2.0, true)) {
             const ty = TerrainGenerator.getHeight(tx, tz, worldSeed);
             if (ty >= 0.05) {
               pushTransformedCylinder(trimGeos, 0.16, 0.22, 2.4, 6, tx, ty + 1.2, tz);
@@ -486,7 +543,7 @@ export class RealEarthBuildings {
           const rad = Math.hypot(w * 0.5, d * 0.5) + 1.5;
 
           if (isAreaBlocked(wx, wz, rad)) continue;
-          if (placedCenters.some((pc) => Math.hypot(pc.x - wx, pc.z - wz) < pc.r + rad * 0.85)) continue;
+          if (placedCenters.some((pc) => Math.hypot(pc.x - wx, pc.z - wz) < pc.r + rad + 1.5)) continue;
 
           const baseY = TerrainGenerator.getHeight(wx, wz, worldSeed);
           if (baseY < 0.05) continue;

@@ -243,6 +243,8 @@ export class ChunkGenerator {
     }
 
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
 
     // Realistic PBR Grass & Soil with Anti-Tiling & Rain Puddle Wetness (pooled per biome + LOD)
     const terrainMat = getSharedTerrainMat(biomeDef.id, biomeDef.groundColor, biomeDef.roughness, lodLevel === 2);

@@ -16,7 +16,7 @@ export class NPCSettlementManager {
       health: 100,
       maxHealth: 100,
       morale: 85,
-      position: [4.5, 0, -5.5],
+      position: [958.5, 0, 16.5],
       avatarColor: '#d97706',
     },
     {
@@ -28,7 +28,7 @@ export class NPCSettlementManager {
       health: 100,
       maxHealth: 100,
       morale: 90,
-      position: [-6.0, 0, 3.5],
+      position: [948.0, 0, 25.5],
       avatarColor: '#10b981',
     },
     {
@@ -40,7 +40,7 @@ export class NPCSettlementManager {
       health: 100,
       maxHealth: 100,
       morale: 80,
-      position: [9.5, 5.2, 8.0],
+      position: [963.5, 4.18, 30.0],
       avatarColor: '#3b82f6',
     },
   ];
@@ -74,7 +74,9 @@ export class NPCSettlementManager {
       });
 
       const group = rig.group;
-      const y = npc.role === 'scout' ? 5.2 : TerrainGenerator.getHeight(npc.position[0], npc.position[2]);
+      const baseY = TerrainGenerator.getHeight(npc.position[0], npc.position[2]);
+      const y = npc.role === 'scout' ? baseY + 4.18 : baseY;
+      npc.position[1] = y;
       group.position.set(npc.position[0], y, npc.position[2]);
 
       this.scene.add(group);
@@ -117,6 +119,10 @@ export class NPCSettlementManager {
         mesh.visible = false;
         return;
       }
+      const baseY = TerrainGenerator.getHeight(mesh.position.x, mesh.position.z);
+      const groundedY = npc.role === 'scout' ? baseY + 4.18 : baseY;
+      mesh.position.y = groundedY;
+      npc.position[1] = groundedY;
       const bones = extractHumanRigBones(mesh, '-Z');
       if (stage === 'stunned') {
         const shiver = Math.sin(time * 9 + idx) * 0.08;
