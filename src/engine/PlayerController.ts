@@ -335,13 +335,33 @@ export class PlayerController {
     this.triggerCameraShake(intensity);
   }
 
+  private disposeToolResources(root: THREE.Object3D) {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (obj.geometry && !obj.geometry.userData?.__sharedResource) {
+          obj.geometry.dispose();
+        }
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (mat && !mat.userData?.__sharedResource) {
+            mat.dispose();
+          }
+        }
+      }
+    });
+  }
+
   public setHeldItem(item: ItemDefinition | null) {
     this.activeHeldItem = item;
     while (this.heldToolGroup.children.length > 0) {
-      this.heldToolGroup.remove(this.heldToolGroup.children[0]);
+      const child = this.heldToolGroup.children[0];
+      this.heldToolGroup.remove(child);
+      this.disposeToolResources(child);
     }
     while (this.fpHeldToolGroup.children.length > 0) {
-      this.fpHeldToolGroup.remove(this.fpHeldToolGroup.children[0]);
+      const child = this.fpHeldToolGroup.children[0];
+      this.fpHeldToolGroup.remove(child);
+      this.disposeToolResources(child);
     }
 
     if (!item) return;
@@ -880,7 +900,9 @@ export class PlayerController {
     const railwayStationIndex = Math.round(this.position.x / 1200);
     const railwayStationX = railwayStationIndex * 1200;
     const railwayHallZ = 265;
-    if (Math.abs(this.position.x - railwayStationX) <= 90) {
+    const inRailwayStationZone = Math.abs(this.position.x - railwayStationX) <= 90;
+    let escalatorDeltaX = 0;
+    if (inRailwayStationZone) {
       const stationGroundAt = (z: number): number => {
         const sampleSpacing = 128;
         const x0 = Math.floor(railwayStationX / sampleSpacing) * sampleSpacing;
@@ -932,7 +954,7 @@ export class PlayerController {
         effectiveGroundY = stationBaseY + 9.80 + progress * 4.70;
         onStationSurface = true;
         if (!input.forward && !input.backward && !input.left && !input.right && localX >= -41.8 && localX <= -30.2) {
-          this.position.x += 1.6 * delta;
+          escalatorDeltaX = 1.6 * delta;
         }
       }
 
@@ -958,13 +980,13 @@ export class PlayerController {
             effectiveGroundY = stationBaseY + 0.27 + progress * 4.43;
             onStationSurface = true;
             if (isIdleOnTread && localX >= -23.8 && localX <= -14.2) {
-              this.position.x += 1.6 * delta;
+              escalatorDeltaX = 1.6 * delta;
             }
           } else if (Math.abs(localZ - (railwayHallZ + 17)) <= 1.5 && this.position.y >= stationBaseY + 2.5) {
             effectiveGroundY = stationBaseY + 4.70 + progress * 5.10;
             onStationSurface = true;
             if (isIdleOnTread && localX >= -23.8 && localX <= -14.2) {
-              this.position.x += 1.6 * delta;
+              escalatorDeltaX = 1.6 * delta;
             }
           }
         } else if (localX >= 13.5 && localX <= 25.0) {
@@ -973,13 +995,13 @@ export class PlayerController {
             effectiveGroundY = stationBaseY + 0.27 + progress * 4.43;
             onStationSurface = true;
             if (isIdleOnTread && localX >= 14.2 && localX <= 23.8) {
-              this.position.x -= 1.6 * delta;
+              escalatorDeltaX = -1.6 * delta;
             }
           } else if (Math.abs(localZ - (railwayHallZ + 17)) <= 1.5 && this.position.y >= stationBaseY + 2.5) {
             effectiveGroundY = stationBaseY + 4.70 + progress * 5.10;
             onStationSurface = true;
             if (isIdleOnTread && localX >= 14.2 && localX <= 23.8) {
-              this.position.x -= 1.6 * delta;
+              escalatorDeltaX = -1.6 * delta;
             }
           }
         }
@@ -1184,8 +1206,13 @@ export class PlayerController {
     this.velocity.z = this.smoothVelZ;
     const actualSpeed = Math.hypot(this.smoothVelX, this.smoothVelZ);
 
-    if (actualSpeed > 0.02) {
-      const newPosX = this.position.x + this.smoothVelX * delta;
+    // Moving cancels locked Dance animation cleanly so character doesn't glide with dance pose
+    if (actualSpeed > 0.45 && this.socialAction === 'Dance') {
+      this.triggerSocialAction('Stop Dance');
+    }
+
+    if (actualSpeed > 0.02 || Math.abs(escalatorDeltaX) > 0.0001) {
+      const newPosX = this.position.x + this.smoothVelX * delta + escalatorDeltaX;
       const newPosZ = this.position.z + this.smoothVelZ * delta;
 
       // Collision helper with placed structures
@@ -1243,11 +1270,19 @@ export class PlayerController {
         this.footstepTimer += delta * Math.max(0.5, actualSpeed / 4.5) * (surface?.dragFactor || 1.0);
         if (this.footstepTimer > 0.42) {
           this.footstepTimer = 0;
-          if (this.position.y < 0.25 && terrainY < 0.05) {
+          const inAurelionApt = Math.abs(this.position.x + 26) < 16 && Math.abs(this.position.z - 38) < 14;
+          const onTownRoad =
+            (Math.abs(this.position.x) < 4.2 && this.position.z >= -75 && this.position.z <= 45) ||
+            (Math.abs(this.position.z) < 3.6 && this.position.x >= -4 && this.position.x <= 50);
+          if (this.position.y < 0.25 && terrainY < 0.05 && !inStreamedInterior && !inLandmarkInterior) {
             soundEngine.playSurfaceFootstep('water');
-          } else if (this.position.y > effectiveGroundY + 0.1 || Math.abs(this.position.x + 26) < 16 && Math.abs(this.position.z - 38) < 14) {
+          } else if (inStreamedInterior || (inAurelionApt && this.position.y >= -0.5)) {
             soundEngine.playSurfaceFootstep('wood');
-          } else if (this.position.y > 26) {
+          } else if (inRailwayStationZone || inLandmarkInterior || (inAurelionApt && this.position.y < -0.5)) {
+            soundEngine.playSurfaceFootstep('metal');
+          } else if (onTownRoad) {
+            soundEngine.playSurfaceFootstep('asphalt');
+          } else if (this.position.y > 26 && !inAurelionApt) {
             soundEngine.playSurfaceFootstep('snow');
           } else {
             soundEngine.playSurfaceFootstep('dirt');
@@ -1256,12 +1291,23 @@ export class PlayerController {
       }
     }
 
-    // Smooth step-up assistance for curbs, stairs, road borders, and gentle slopes (up to 0.45m)
-    if (this.isGrounded && effectiveGroundY > this.position.y && effectiveGroundY - this.position.y <= 0.45) {
-      this.position.y = THREE.MathUtils.damp(this.position.y, effectiveGroundY, 26, delta);
+    // Smooth step-up AND downward stair-hugging (eliminates staircase bouncing & spurious landing thuds)
+    let handledStairStep = false;
+    if (!this.isSleeping && !this.isHouseInteracting && !this.isSwimming && this.isGrounded && !input.jump) {
+      const groundDiff = effectiveGroundY - this.position.y;
+      if (groundDiff > 0 && groundDiff <= 0.48) {
+        this.position.y = THREE.MathUtils.damp(this.position.y, effectiveGroundY, 26, delta);
+        this.velocity.y = 0;
+        handledStairStep = true;
+      } else if (groundDiff < 0 && groundDiff >= -0.48 && this.velocity.y <= 0) {
+        this.position.y = THREE.MathUtils.damp(this.position.y, effectiveGroundY, 26, delta);
+        this.velocity.y = 0;
+        handledStairStep = true;
+      }
     }
 
     // Vertical physics: sleeping or house interactions lock the survivor safely in pose.
+    let impactSpeedY = 0;
     if (this.isSleeping || this.isHouseInteracting) {
       this.velocity.set(0, 0, 0);
       this.isGrounded = true;
@@ -1292,7 +1338,7 @@ export class PlayerController {
         this.velocity.y = Math.max(0, this.velocity.y);
         this.isGrounded = true;
       }
-    } else {
+    } else if (!handledStairStep) {
       // Land gravity & jump
       if (input.jump && this.isGrounded && stamina > 12) {
         this.velocity.y = 6.2;
@@ -1304,9 +1350,12 @@ export class PlayerController {
       this.position.y += this.velocity.y * delta;
 
       if (this.position.y <= effectiveGroundY) {
+        impactSpeedY = Math.abs(this.velocity.y);
         this.position.y = effectiveGroundY;
         this.velocity.y = 0;
         this.isGrounded = true;
+      } else if (this.position.y - effectiveGroundY > 0.48 || this.velocity.y > 0.1) {
+        this.isGrounded = false;
       }
     }
 
@@ -1317,8 +1366,8 @@ export class PlayerController {
       this.isGrounded = true;
     }
 
-    // Track landing compression impulse for grounded weight & camera shock
-    const landedNow = this.isGrounded && !this.wasGrounded && !this.isSwimming;
+    // Track landing compression impulse only on real falls/jumps (not stair steps)
+    const landedNow = this.isGrounded && !this.wasGrounded && !this.isSwimming && impactSpeedY > 3.0;
     if (landedNow) {
       this.landCompression = 0.22;
     }
@@ -1728,12 +1777,22 @@ export class PlayerController {
         if (insideAurelionEnvelope && aurelionLvl) {
           const relTestX = testX - (-26);
           const relTestZ = testZ - 38;
+          const inAurelionStairWell =
+            (aurRelX >= AURELION_STAIR_VOID.minX - 0.2 &&
+              aurRelX <= AURELION_STAIR_VOID.maxX + 0.2 &&
+              aurRelZ >= AURELION_STAIR_VOID.minZ - 0.75 &&
+              aurRelZ <= AURELION_STAIR_VOID.maxZ + 0.9) ||
+            (relTestX >= AURELION_STAIR_VOID.minX - 0.2 &&
+              relTestX <= AURELION_STAIR_VOID.maxX + 0.2 &&
+              relTestZ >= AURELION_STAIR_VOID.minZ - 0.75 &&
+              relTestZ <= AURELION_STAIR_VOID.maxZ + 0.9);
           const hitOuterWall =
             Math.abs(relTestX) >= aurelionLvl.halfWidth - 0.48 ||
             Math.abs(relTestZ) >= aurelionLvl.halfDepth - 0.48;
           const hitSlab =
             !aurelionLvl.isOutdoorCrown &&
             !inAtriumVoid &&
+            !inAurelionStairWell &&
             (testY >= aurelionLvl.ceilingY - 0.28 || testY <= aurelionLvl.floorY + 0.28);
           if (hitOuterWall || hitSlab) {
             safeDistance = Math.max(minCamDist, testDist - 0.30);
@@ -1742,11 +1801,23 @@ export class PlayerController {
         } else if (insideNexusEnvelope && nexusFloor && !isNexusRoof) {
           const relTestX = testX - (-74);
           const relTestZ = testZ - 62;
+          const cmdPlayerX = this.position.x - (-74);
+          const cmdPlayerZ = this.position.z - 62;
+          const inNexusStairWell =
+            (cmdPlayerX >= NEXUS_STAIRWELL.minX - 0.2 &&
+              cmdPlayerX <= NEXUS_STAIRWELL.maxX + 0.2 &&
+              cmdPlayerZ >= NEXUS_STAIRWELL.minZ - 0.5 &&
+              cmdPlayerZ <= NEXUS_STAIRWELL.maxZ + 0.5) ||
+            (relTestX >= NEXUS_STAIRWELL.minX - 0.2 &&
+              relTestX <= NEXUS_STAIRWELL.maxX + 0.2 &&
+              relTestZ >= NEXUS_STAIRWELL.minZ - 0.5 &&
+              relTestZ <= NEXUS_STAIRWELL.maxZ + 0.5);
           const hitOuterWall =
             Math.abs(relTestX) >= 11.2 - 0.48 ||
             Math.abs(relTestZ) >= 9.2 - 0.48;
           const hitSlab =
-            testY >= nexusCeilingY - 0.28 || testY <= nexusFloor.floorY + 0.28;
+            !inNexusStairWell &&
+            (testY >= nexusCeilingY - 0.28 || testY <= nexusFloor.floorY + 0.28);
           if (hitOuterWall || hitSlab) {
             safeDistance = Math.max(minCamDist, testDist - 0.30);
             break;
@@ -1768,7 +1839,7 @@ export class PlayerController {
             break;
           }
         } else if (inStreamedInterior && this.interiorStreamingManager) {
-          const ceilY = this.interiorStreamingManager.getInteriorCeilingY();
+          const ceilY = this.interiorStreamingManager.getInteriorCeilingY(this.position.y);
           const hitStreamedWall =
             Boolean(streamedBounds) &&
             (testX <= streamedBounds!.minX ||
@@ -1859,7 +1930,12 @@ export class PlayerController {
           38 - (aurelionLvl.halfDepth - 0.48),
           38 + (aurelionLvl.halfDepth - 0.48)
         );
-        if (!inAtriumVoid) {
+        const inAurelionStairWell =
+          aurRelX >= AURELION_STAIR_VOID.minX - 0.2 &&
+          aurRelX <= AURELION_STAIR_VOID.maxX + 0.2 &&
+          aurRelZ >= AURELION_STAIR_VOID.minZ - 0.75 &&
+          aurRelZ <= AURELION_STAIR_VOID.maxZ + 0.9;
+        if (!inAtriumVoid && !inAurelionStairWell) {
           targetY = THREE.MathUtils.clamp(
             targetY,
             aurelionLvl.floorY + 0.30,
@@ -1869,9 +1945,20 @@ export class PlayerController {
           targetY = Math.max(targetY, aurelionLvl.floorY + 0.30);
         }
       } else if (insideNexusEnvelope && nexusFloor && !isNexusRoof) {
+        const cmdPlayerX = this.position.x - (-74);
+        const cmdPlayerZ = this.position.z - 62;
+        const inNexusStairWell =
+          cmdPlayerX >= NEXUS_STAIRWELL.minX - 0.2 &&
+          cmdPlayerX <= NEXUS_STAIRWELL.maxX + 0.2 &&
+          cmdPlayerZ >= NEXUS_STAIRWELL.minZ - 0.5 &&
+          cmdPlayerZ <= NEXUS_STAIRWELL.maxZ + 0.5;
         targetX = THREE.MathUtils.clamp(targetX, -74 - (11.2 - 0.48), -74 + (11.2 - 0.48));
         targetZ = THREE.MathUtils.clamp(targetZ, 62 - (9.2 - 0.48), 62 + (9.2 - 0.48));
-        targetY = THREE.MathUtils.clamp(targetY, nexusFloor.floorY + 0.30, nexusCeilingY - 0.30);
+        if (!inNexusStairWell) {
+          targetY = THREE.MathUtils.clamp(targetY, nexusFloor.floorY + 0.30, nexusCeilingY - 0.30);
+        } else {
+          targetY = Math.max(targetY, nexusFloor.floorY + 0.30);
+        }
       } else if (lmEnv?.elevBounds) {
         targetX = THREE.MathUtils.clamp(targetX, lmEnv.elevBounds.minX, lmEnv.elevBounds.maxX);
         targetZ = THREE.MathUtils.clamp(targetZ, lmEnv.elevBounds.minZ, lmEnv.elevBounds.maxZ);
@@ -1881,13 +1968,13 @@ export class PlayerController {
         targetZ = THREE.MathUtils.clamp(targetZ, lmEnv.bounds.minZ, lmEnv.bounds.maxZ);
         targetY = THREE.MathUtils.clamp(targetY, lmEnv.floorY + 0.30, lmEnv.ceilingY - 0.30);
       } else if (inStreamedInterior && this.interiorStreamingManager) {
+        const floorAwareCeilY = this.interiorStreamingManager.getInteriorCeilingY(this.position.y);
         if (streamedBounds) {
           targetX = THREE.MathUtils.clamp(targetX, streamedBounds.minX, streamedBounds.maxX);
           targetZ = THREE.MathUtils.clamp(targetZ, streamedBounds.minZ, streamedBounds.maxZ);
-          targetY = THREE.MathUtils.clamp(targetY, streamedBounds.minY, streamedBounds.maxY);
+          targetY = THREE.MathUtils.clamp(targetY, streamedBounds.minY, Math.min(streamedBounds.maxY, floorAwareCeilY - 0.32));
         } else {
-          const ceilY = this.interiorStreamingManager.getInteriorCeilingY();
-          targetY = Math.min(targetY, ceilY - 0.35);
+          targetY = Math.min(targetY, floorAwareCeilY - 0.35);
         }
       } else {
         targetY = Math.max(targetY, getTerrainHeight(targetX, targetZ, this.worldSeed) + 0.35);
@@ -1936,15 +2023,31 @@ export class PlayerController {
       } else if (insideAurelionEnvelope && aurelionLvl && !aurelionLvl.isOutdoorCrown) {
         this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -26 - (aurelionLvl.halfWidth - 0.48), -26 + (aurelionLvl.halfWidth - 0.48));
         this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, 38 - (aurelionLvl.halfDepth - 0.48), 38 + (aurelionLvl.halfDepth - 0.48));
-        if (!inAtriumVoid) {
+        const inAurelionStairWell =
+          aurRelX >= AURELION_STAIR_VOID.minX - 0.2 &&
+          aurRelX <= AURELION_STAIR_VOID.maxX + 0.2 &&
+          aurRelZ >= AURELION_STAIR_VOID.minZ - 0.75 &&
+          aurRelZ <= AURELION_STAIR_VOID.maxZ + 0.9;
+        if (!inAtriumVoid && !inAurelionStairWell) {
           this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, aurelionLvl.floorY + 0.30, aurelionLvl.ceilingY - 0.30);
         } else {
           this.camera.position.y = Math.max(this.camera.position.y, aurelionLvl.floorY + 0.30);
         }
       } else if (insideNexusEnvelope && nexusFloor && !isNexusRoof) {
+        const cmdPlayerX = this.position.x - (-74);
+        const cmdPlayerZ = this.position.z - 62;
+        const inNexusStairWell =
+          cmdPlayerX >= NEXUS_STAIRWELL.minX - 0.2 &&
+          cmdPlayerX <= NEXUS_STAIRWELL.maxX + 0.2 &&
+          cmdPlayerZ >= NEXUS_STAIRWELL.minZ - 0.5 &&
+          cmdPlayerZ <= NEXUS_STAIRWELL.maxZ + 0.5;
         this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -74 - (11.2 - 0.48), -74 + (11.2 - 0.48));
         this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, 62 - (9.2 - 0.48), 62 + (9.2 - 0.48));
-        this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, nexusFloor.floorY + 0.30, nexusCeilingY - 0.30);
+        if (!inNexusStairWell) {
+          this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, nexusFloor.floorY + 0.30, nexusCeilingY - 0.30);
+        } else {
+          this.camera.position.y = Math.max(this.camera.position.y, nexusFloor.floorY + 0.30);
+        }
       } else if (lmEnv?.elevBounds) {
         this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, lmEnv.elevBounds.minX, lmEnv.elevBounds.maxX);
         this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, lmEnv.elevBounds.minZ, lmEnv.elevBounds.maxZ);
@@ -1954,9 +2057,12 @@ export class PlayerController {
         this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, lmEnv.bounds.minZ, lmEnv.bounds.maxZ);
         this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, lmEnv.floorY + 0.30, lmEnv.ceilingY - 0.30);
       } else if (streamedBounds) {
+        const floorAwareCeilY = this.interiorStreamingManager
+          ? this.interiorStreamingManager.getInteriorCeilingY(this.position.y)
+          : streamedBounds.maxY + 0.35;
         this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, streamedBounds.minX, streamedBounds.maxX);
         this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, streamedBounds.minZ, streamedBounds.maxZ);
-        this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, streamedBounds.minY, streamedBounds.maxY);
+        this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, streamedBounds.minY, Math.min(streamedBounds.maxY, floorAwareCeilY - 0.32));
       }
 
       this.camera.lookAt(this._camLookTarget);

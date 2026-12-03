@@ -139,9 +139,18 @@ export function getLeaderboardRuns(): LeaderboardEntry[] {
   try {
     const raw = localStorage.getItem(LEADERBOARD_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as LeaderboardEntry[];
+    const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.sort((a, b) => b.daysSurvived - a.daysSurvived || b.kills - a.kills).slice(0, 20);
+    return parsed
+      .filter(
+        (entry): entry is LeaderboardEntry =>
+          !!entry &&
+          typeof entry === 'object' &&
+          typeof (entry as LeaderboardEntry).daysSurvived === 'number' &&
+          typeof (entry as LeaderboardEntry).kills === 'number'
+      )
+      .sort((a, b) => b.daysSurvived - a.daysSurvived || b.kills - a.kills)
+      .slice(0, 20);
   } catch {
     return [];
   }

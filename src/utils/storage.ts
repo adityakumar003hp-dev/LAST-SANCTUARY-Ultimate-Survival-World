@@ -118,7 +118,7 @@ export function migrateSaveData(raw: FullGameSave): FullGameSave {
     discoveredChunks: Array.isArray(raw.discoveredChunks) ? raw.discoveredChunks : ['0_0'],
     waypoints: Array.isArray(raw.waypoints) ? raw.waypoints : [],
     chunkModifications: raw.chunkModifications ?? {},
-    bounties: Array.isArray(raw.bounties) ? raw.bounties : raw.bounties,
+    bounties: Array.isArray(raw.bounties) ? raw.bounties : undefined,
     structures: Array.isArray(raw.structures) ? raw.structures : [],
     quests: Array.isArray(raw.quests) ? raw.quests : [],
     mediaState,
@@ -228,8 +228,16 @@ export async function loadGameFromSlot(slotId: string): Promise<FullGameSave | n
       const store = tx.objectStore(STORE_SAVES);
       const req = store.get(slotId);
 
-      req.onsuccess = () => resolve(isValidSave(req.result, slotId) ? migrateSaveData(req.result) : null);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const res = isValidSave(req.result, slotId) ? migrateSaveData(req.result) : null;
+        db.close();
+        resolve(res);
+      };
+      req.onerror = () => {
+        const err = req.error;
+        db.close();
+        reject(err);
+      };
     });
   } catch (err) {
     console.warn('IndexedDB load failed, checking localStorage fallback:', err);
@@ -252,8 +260,16 @@ export async function getAllSaveSlots(): Promise<SaveSlotMetadata[]> {
       const store = tx.objectStore(STORE_METADATA);
       const req = store.getAll();
 
-      req.onsuccess = () => resolve(req.result || []);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const res = req.result || [];
+        db.close();
+        resolve(res);
+      };
+      req.onerror = () => {
+        const err = req.error;
+        db.close();
+        reject(err);
+      };
     });
     for (const meta of idbSlots) {
       if (meta?.id) merged.set(meta.id, meta);
@@ -299,8 +315,9 @@ export async function deleteSaveSlot(slotId: string): Promise<void> {
       const tx = db.transaction([STORE_SAVES, STORE_METADATA], 'readwrite');
       tx.objectStore(STORE_SAVES).delete(slotId);
       tx.objectStore(STORE_METADATA).delete(slotId);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { const err = tx.error; db.close(); reject(err); };
+      tx.onabort = () => { const err = tx.error; db.close(); reject(err); };
     });
   } catch (err) {
     console.warn('IndexedDB delete failed:', err);

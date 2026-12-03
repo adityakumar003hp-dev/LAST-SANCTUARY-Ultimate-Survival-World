@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { SurvivorDialogue } from '../engine/SurvivorRescueManager';
 
 interface Props { dialogue: SurvivorDialogue | null; onClose:()=>void; onChoice:(id:string,choice:string)=>void; }
@@ -26,16 +26,24 @@ export function DialogueModal({dialogue,onClose,onChoice}:Props){
  const [message,setMessage]=useState('');
  const [chatLines,setChatLines]=useState<ChatLine[]>([]);
  const [choices,setChoices]=useState<string[]>([]);
+ const [confirmUnfriend,setConfirmUnfriend]=useState(false);
  const isFriendMenu = Boolean(dialogue?.id.startsWith('friend_'));
  const friendId = dialogue?.id.startsWith('friend_') ? dialogue.id.slice(7) : '';
  const storageKey = useMemo(()=>dialogue ? `lsr_friend_chat_${dialogue.id}` : '',[dialogue?.id]);
 
  useEffect(()=>{
-  setReply(''); setChatMode(false); setMessage('');
+  setReply(''); setChatMode(false); setMessage(''); setConfirmUnfriend(false);
   if(!dialogue){setChoices([]);setChatLines([]);return;}
   setChoices([...dialogue.choices]);
   if(dialogue.id.startsWith('friend_')){
-   try { const saved=localStorage.getItem(`lsr_friend_chat_${dialogue.id}`); setChatLines(saved?JSON.parse(saved):[]); }
+   try {
+    const saved=localStorage.getItem(`lsr_friend_chat_${dialogue.id}`);
+    const parsed:unknown=saved?JSON.parse(saved):[];
+    const valid=Array.isArray(parsed)
+     ? parsed.filter((l):l is ChatLine=>!!l&&typeof l==='object'&&((l as ChatLine).from==='you'||(l as ChatLine).from==='friend')&&typeof (l as ChatLine).text==='string')
+     : [];
+    setChatLines(valid);
+   }
    catch { setChatLines([]); }
   } else setChatLines([]);
  },[dialogue?.id]);
@@ -43,7 +51,16 @@ export function DialogueModal({dialogue,onClose,onChoice}:Props){
 
  const choose=(choice:string)=>{
   if(choice==='End conversation'){onClose();return;}
-  if(choice==='Unfriend' && !window.confirm(`Remove ${dialogue.name} from your friend list? They will remain in the world.`))return;
+  if(choice==='Unfriend'){
+   if(!confirmUnfriend){
+    setConfirmUnfriend(true);
+    setReply(`Click Unfriend again to confirm removing ${dialogue.name} from your friend list. They will remain in the world.`);
+    return;
+   }
+   setConfirmUnfriend(false);
+  } else {
+   setConfirmUnfriend(false);
+  }
   onChoice(dialogue.id,choice);
   if(choice==='Chat'){setChatMode(true);return;}
   if(choice==='Dance'){
@@ -93,7 +110,7 @@ export function DialogueModal({dialogue,onClose,onChoice}:Props){
     <button onClick={()=>setChatMode(false)} className="mt-2 rounded-xl border border-white/15 px-3 py-2 text-xs font-semibold">Back to friend actions</button>
    </> : <>
     <div className="my-3 space-y-2.5 overflow-y-auto pr-1"><p className="rounded-xl bg-white/5 p-2.5 text-xs sm:text-sm leading-relaxed text-neutral-200">“{dialogue.lines[0]}”</p>{reply&&<p className="rounded-xl border border-emerald-700/40 bg-emerald-950/30 p-2.5 text-xs sm:text-sm leading-relaxed text-emerald-100">{reply}</p>}</div>
-    <div className="grid grid-cols-2 gap-2 shrink-0 pt-2 border-t border-white/10">{choices.map(choice=><button key={choice} onClick={()=>choose(choice)} className={`rounded-xl border px-3 py-3 text-left text-xs sm:text-sm font-semibold active:scale-[.98] transition-all ${choice==='Unfriend'?'border-rose-700/50 bg-rose-950/30 hover:bg-rose-900/50':'border-emerald-700/50 bg-emerald-950/40 hover:bg-emerald-900/60'}`}>{choice}</button>)}</div>
+    <div className="grid grid-cols-2 gap-2 shrink-0 pt-2 border-t border-white/10">{choices.map(choice=><button key={choice} onClick={()=>choose(choice)} className={`rounded-xl border px-3 py-3 text-left text-xs sm:text-sm font-semibold active:scale-[.98] transition-all ${choice==='Unfriend'?'border-rose-700/50 bg-rose-950/30 hover:bg-rose-900/50':'border-emerald-700/50 bg-emerald-950/40 hover:bg-emerald-900/60'}`}>{choice==='Unfriend'&&confirmUnfriend?'Confirm Unfriend':choice}</button>)}</div>
    </>}
    {dialogue.rescued&&!isFriendMenu&&<p className="mt-2 text-xs text-emerald-300 shrink-0">This survivor has already been rescued.</p>}
   </div>

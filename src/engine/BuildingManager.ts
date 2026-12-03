@@ -46,9 +46,31 @@ export class BuildingManager {
 
   // --- Preview & Placement ---
 
+  private disposeObjectResources(root: THREE.Object3D) {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (obj.geometry && !obj.geometry.userData?.__sharedResource) {
+          obj.geometry.dispose();
+        }
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (
+            mat &&
+            mat !== this.previewMatValid &&
+            mat !== this.previewMatInvalid &&
+            !mat.userData?.__sharedResource
+          ) {
+            mat.dispose();
+          }
+        }
+      }
+    });
+  }
+
   public setBuildingMode(typeId: string | null) {
     if (this.previewGroup) {
       this.scene.remove(this.previewGroup);
+      this.disposeObjectResources(this.previewGroup);
       this.previewGroup = null;
     }
 
@@ -174,7 +196,14 @@ export class BuildingManager {
     // Clear existing
     this.structures.forEach((s) => {
       const mesh = this.structureMeshes.get(s.uid);
-      if (mesh) this.scene.remove(mesh);
+      if (mesh) {
+        if (mesh.userData.__wobbleTimer) {
+          window.clearTimeout(mesh.userData.__wobbleTimer);
+          delete mesh.userData.__wobbleTimer;
+        }
+        this.scene.remove(mesh);
+        this.disposeObjectResources(mesh);
+      }
     });
     this.structures = [];
     this.structureMeshes.clear();
@@ -428,7 +457,14 @@ export class BuildingManager {
 
   public refreshStructureMesh(placed: PlacedStructure) {
     const oldGroup = this.structureMeshes.get(placed.uid);
-    if (oldGroup) this.scene.remove(oldGroup);
+    if (oldGroup) {
+      if (oldGroup.userData.__wobbleTimer) {
+        window.clearTimeout(oldGroup.userData.__wobbleTimer);
+        delete oldGroup.userData.__wobbleTimer;
+      }
+      this.scene.remove(oldGroup);
+      this.disposeObjectResources(oldGroup);
+    }
     this.instantiatePlacedMesh(placed);
   }
 
@@ -483,15 +519,23 @@ export class BuildingManager {
     const group = this.structureMeshes.get(uid);
 
     if (group) {
-      // Impact shake
-      group.position.y += 0.08;
-      setTimeout(() => {
-        if (group) group.position.y = struct.position[1];
+      // Impact shake anchored to base Y (prevents ratcheting upward on rapid hits)
+      const prevTimer = group.userData.__wobbleTimer as number | undefined;
+      if (prevTimer) window.clearTimeout(prevTimer);
+      group.position.y = struct.position[1] + 0.08;
+      group.userData.__wobbleTimer = window.setTimeout(() => {
+        if (group.parent) group.position.y = struct.position[1];
+        delete group.userData.__wobbleTimer;
       }, 80);
 
       // Destroyed
       if (struct.currentHealth <= 0) {
+        if (group.userData.__wobbleTimer) {
+          window.clearTimeout(group.userData.__wobbleTimer);
+          delete group.userData.__wobbleTimer;
+        }
         this.scene.remove(group);
+        this.disposeObjectResources(group);
         this.structureMeshes.delete(uid);
         this.structures = this.structures.filter((s) => s.uid !== uid);
         UnifiedPhysicsManager.getInstance()?.unregisterCollider(uid);
@@ -515,7 +559,12 @@ export class BuildingManager {
     const removed = this.structures[idx];
     const group = this.structureMeshes.get(uid);
     if (group) {
+      if (group.userData.__wobbleTimer) {
+        window.clearTimeout(group.userData.__wobbleTimer);
+        delete group.userData.__wobbleTimer;
+      }
       this.scene.remove(group);
+      this.disposeObjectResources(group);
       this.structureMeshes.delete(uid);
     }
     this.structures.splice(idx, 1);
@@ -1426,11 +1475,19 @@ export class BuildingManager {
   public dispose() {
     if (this.previewGroup) {
       this.scene.remove(this.previewGroup);
+      this.disposeObjectResources(this.previewGroup);
       this.previewGroup = null;
     }
     this.structureMeshes.forEach((mesh) => {
+      if (mesh.userData.__wobbleTimer) {
+        window.clearTimeout(mesh.userData.__wobbleTimer);
+        delete mesh.userData.__wobbleTimer;
+      }
       this.scene.remove(mesh);
+      this.disposeObjectResources(mesh);
     });
     this.structureMeshes.clear();
+    this.previewMatValid.dispose();
+    this.previewMatInvalid.dispose();
   }
 }

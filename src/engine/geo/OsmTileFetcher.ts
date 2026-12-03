@@ -151,7 +151,10 @@ function saveSectorToStorage(sector: OsmSectorSummary): void {
   try {
     if (typeof localStorage === 'undefined') return;
     const rawIdx = localStorage.getItem(STORAGE_INDEX_KEY);
-    const index: string[] = rawIdx ? JSON.parse(rawIdx) : [];
+    const parsedIdx: unknown = rawIdx ? JSON.parse(rawIdx) : [];
+    const index: string[] = Array.isArray(parsedIdx)
+      ? parsedIdx.filter((k): k is string => typeof k === 'string')
+      : [];
     const filtered = index.filter((k) => k !== sector.key);
     filtered.push(sector.key);
     while (filtered.length > MAX_LOCAL_STORAGE_SECTORS) {
@@ -182,10 +185,17 @@ export class OsmTileFetcher {
       if (typeof localStorage !== 'undefined') {
         const raw = localStorage.getItem(STORAGE_PREFIX + key);
         if (raw) {
-          const parsed = JSON.parse(raw) as OsmSectorSummary;
-          if (parsed && Array.isArray(parsed.buildings) && Array.isArray(parsed.roads)) {
-            MEMORY_CACHE.set(key, parsed);
-            return parsed;
+          const parsed = JSON.parse(raw) as Partial<OsmSectorSummary> | null;
+          if (
+            parsed &&
+            Array.isArray(parsed.buildings) &&
+            Array.isArray(parsed.roads) &&
+            Array.isArray(parsed.greens) &&
+            Array.isArray(parsed.namedPlaces)
+          ) {
+            const full = parsed as OsmSectorSummary;
+            MEMORY_CACHE.set(key, full);
+            return full;
           }
         }
       }

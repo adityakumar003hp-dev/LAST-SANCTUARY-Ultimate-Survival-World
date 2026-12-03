@@ -15,13 +15,17 @@ export function loadCodexState(): CodexState {
   try {
     const raw = localStorage.getItem(CODEX_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_CODEX };
-    const parsed = JSON.parse(raw) as Partial<CodexState>;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ...DEFAULT_CODEX };
+    }
+    const obj = parsed as Partial<CodexState>;
     return {
-      discoveredBiomes: Array.isArray(parsed.discoveredBiomes)
-        ? Array.from(new Set(parsed.discoveredBiomes.filter((v): v is string => typeof v === 'string')))
+      discoveredBiomes: Array.isArray(obj.discoveredBiomes)
+        ? Array.from(new Set(obj.discoveredBiomes.filter((v): v is string => typeof v === 'string')))
         : ['green_plains'],
-      scannedSpecies: Array.isArray(parsed.scannedSpecies)
-        ? Array.from(new Set(parsed.scannedSpecies.filter((v): v is string => typeof v === 'string')))
+      scannedSpecies: Array.isArray(obj.scannedSpecies)
+        ? Array.from(new Set(obj.scannedSpecies.filter((v): v is string => typeof v === 'string')))
         : [],
     };
   } catch {

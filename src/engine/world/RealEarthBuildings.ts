@@ -16,7 +16,7 @@ import { RailwayNetworkGenerator } from './RailwayNetworkGenerator';
 import { isProtectedSpawnZone } from './ProtectedSpawnZones';
 import { RealWorldCities, RegionalArchPalette } from '../geo/RealWorldCities';
 import { OsmTileFetcher } from '../geo/OsmTileFetcher';
-import { getConcretePBR, getAsphaltPBR } from '../../utils/proceduralTextures';
+import { getConcretePBR, getAsphaltPBR, getStonePBR, getBrushedMetalPBR } from '../../utils/proceduralTextures';
 import { LANDMARK_DEFINITIONS } from '../landmarks/LandmarkCatalog';
 
 export type BuildingArchetype =
@@ -450,25 +450,33 @@ export class RealEarthBuildings {
       const gridStep = isUrbanCore ? 64 : 84;
       const laneOffsets = isUrbanCore ? [48, 128, 208] : [64, 192];
 
-      // Local city avenues + sidewalk curbs
+      // Local city avenues + sidewalk curbs (strictly clipped inside [minX..maxX, minZ..maxZ] chunk boundaries)
       for (const lx of laneOffsets) {
         const roadX = minX + lx;
-        for (let segZ = minZ + 8; segZ < maxZ; segZ += 32) {
-          if (isProtectedSpawnZone(roadX, segZ) || RailwayNetworkGenerator.isProtectedRailwayZone(roadX, segZ)) continue;
-          const ry = TerrainGenerator.getHeight(roadX, segZ, worldSeed);
+        for (let segZ = minZ; segZ < maxZ; segZ += 32) {
+          const segEndZ = Math.min(maxZ, segZ + 32);
+          const segLen = segEndZ - segZ;
+          if (segLen < 1) continue;
+          const midZ = segZ + segLen * 0.5;
+          if (isProtectedSpawnZone(roadX, midZ) || RailwayNetworkGenerator.isProtectedRailwayZone(roadX, midZ)) continue;
+          const ry = TerrainGenerator.getHeight(roadX, midZ, worldSeed);
           if (ry < -0.25) continue;
-          pushTransformedBox(roadGeos, 7.0, 0.14, 32, roadX, ry + 0.06, segZ + 12);
-          pushTransformedBox(sidewalkGeos, 9.6, 0.10, 32, roadX, ry + 0.03, segZ + 12);
+          pushTransformedBox(roadGeos, 7.0, 0.14, segLen, roadX, ry + 0.06, midZ);
+          pushTransformedBox(sidewalkGeos, 9.6, 0.10, segLen, roadX, ry + 0.03, midZ);
         }
       }
       for (const lz of laneOffsets) {
         const roadZ = minZ + lz;
-        for (let segX = minX + 8; segX < maxX; segX += 32) {
-          if (isProtectedSpawnZone(segX, roadZ) || RailwayNetworkGenerator.isProtectedRailwayZone(segX, roadZ)) continue;
-          const ry = TerrainGenerator.getHeight(segX, roadZ, worldSeed);
+        for (let segX = minX; segX < maxX; segX += 32) {
+          const segEndX = Math.min(maxX, segX + 32);
+          const segLen = segEndX - segX;
+          if (segLen < 1) continue;
+          const midX = segX + segLen * 0.5;
+          if (isProtectedSpawnZone(midX, roadZ) || RailwayNetworkGenerator.isProtectedRailwayZone(midX, roadZ)) continue;
+          const ry = TerrainGenerator.getHeight(midX, roadZ, worldSeed);
           if (ry < -0.25) continue;
-          pushTransformedBox(roadGeos, 32, 0.15, 7.0, segX + 12, ry + 0.065, roadZ);
-          pushTransformedBox(sidewalkGeos, 32, 0.10, 9.6, segX + 12, ry + 0.03, roadZ);
+          pushTransformedBox(roadGeos, segLen, 0.15, 7.0, midX, ry + 0.065, roadZ);
+          pushTransformedBox(sidewalkGeos, segLen, 0.10, 9.6, midX, ry + 0.03, roadZ);
         }
       }
 
@@ -547,10 +555,14 @@ export class RealEarthBuildings {
 
           const baseY = TerrainGenerator.getHeight(wx, wz, worldSeed);
           if (baseY < 0.05) continue;
-          // Ensure flat-ish pad check across corners
-          const hA = TerrainGenerator.getHeight(wx - w * 0.4, wz - d * 0.4, worldSeed);
-          const hB = TerrainGenerator.getHeight(wx + w * 0.4, wz + d * 0.4, worldSeed);
-          if (Math.abs(hA - hB) > 5.5) continue;
+          // Sample all 4 footprint corners so steep slopes are skipped and foundations anchor into the lowest corner
+          const hA = TerrainGenerator.getHeight(wx - w * 0.45, wz - d * 0.45, worldSeed);
+          const hB = TerrainGenerator.getHeight(wx + w * 0.45, wz + d * 0.45, worldSeed);
+          const hC = TerrainGenerator.getHeight(wx - w * 0.45, wz + d * 0.45, worldSeed);
+          const hD = TerrainGenerator.getHeight(wx + w * 0.45, wz - d * 0.45, worldSeed);
+          const minCornerY = Math.min(hA, hB, hC, hD, baseY);
+          const maxCornerY = Math.max(hA, hB, hC, hD, baseY);
+          if (maxCornerY - minCornerY > 5.0) continue;
 
           const floors = isIndustrial
             ? 1 + Math.floor(rand() * 2)
@@ -603,7 +615,8 @@ export class RealEarthBuildings {
             trimGeos,
             roofGeos,
             glassGeos,
-            lampGlowGeos
+            lampGlowGeos,
+            minCornerY
           );
 
           const doorOffset = d * 0.5 + 1.05;
@@ -640,12 +653,16 @@ export class RealEarthBuildings {
     // 3. MERGE MATERIAL BUCKETS INTO LEAN CHUNK DRAW CALLS
     // ------------------------------------------------------------------------
     const concretePBR = getConcretePBR(palette.wallPrimary);
+    const secondaryConcretePBR = getConcretePBR(palette.wallSecondary);
+    const stonePBR = getStonePBR();
+    const metalPBR = getBrushedMetalPBR(palette.trimHex);
     const wallPrimaryMat = getSharedMaterial(`earth_wall_p_${palette.wallPrimary.toString(16)}`, () =>
       new THREE.MeshStandardMaterial({
         color: palette.wallPrimary,
         map: concretePBR.albedo,
         normalMap: concretePBR.normal,
-        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughnessMap: concretePBR.roughness,
+        normalScale: new THREE.Vector2(0.65, 0.65),
         roughness: 0.85,
         metalness: 0.06,
       })
@@ -653,6 +670,10 @@ export class RealEarthBuildings {
     const wallSecondaryMat = getSharedMaterial(`earth_wall_s_${palette.wallSecondary.toString(16)}`, () =>
       new THREE.MeshStandardMaterial({
         color: palette.wallSecondary,
+        map: secondaryConcretePBR.albedo,
+        normalMap: secondaryConcretePBR.normal,
+        roughnessMap: secondaryConcretePBR.roughness,
+        normalScale: new THREE.Vector2(0.55, 0.55),
         roughness: 0.82,
         metalness: 0.08,
       })
@@ -660,13 +681,20 @@ export class RealEarthBuildings {
     const trimMat = getSharedMaterial(`earth_trim_${palette.trimHex.toString(16)}`, () =>
       new THREE.MeshStandardMaterial({
         color: palette.trimHex,
-        roughness: 0.55,
-        metalness: 0.25,
+        map: metalPBR.albedo,
+        normalMap: metalPBR.normal,
+        roughnessMap: metalPBR.roughness,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughness: 0.52,
+        metalness: 0.28,
       })
     );
     const roofMat = getSharedMaterial(`earth_roof_${palette.roofHex.toString(16)}`, () =>
       new THREE.MeshStandardMaterial({
         color: palette.roofHex,
+        normalMap: stonePBR.normal,
+        roughnessMap: stonePBR.roughness,
+        normalScale: new THREE.Vector2(0.5, 0.5),
         roughness: 0.78,
         metalness: 0.14,
       })
@@ -674,9 +702,12 @@ export class RealEarthBuildings {
     const glassMat = getSharedMaterial(`earth_glass_${palette.glassHex.toString(16)}`, () =>
       new THREE.MeshStandardMaterial({
         color: palette.glassHex,
-        roughness: 0.12,
-        metalness: 0.45,
-        envMapIntensity: 1.4,
+        roughness: 0.1,
+        metalness: 0.52,
+        envMapIntensity: 1.55,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       })
     );
     const asphaltPBR = getAsphaltPBR();
@@ -685,7 +716,9 @@ export class RealEarthBuildings {
         color: 0x33363d,
         map: asphaltPBR.albedo,
         normalMap: asphaltPBR.normal,
-        roughness: 0.9,
+        roughnessMap: asphaltPBR.roughness,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughness: 0.88,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -694,15 +727,23 @@ export class RealEarthBuildings {
     const sidewalkMat = getSharedMaterial('earth_sidewalk', () =>
       new THREE.MeshStandardMaterial({
         color: 0x76797d,
-        roughness: 0.92,
+        map: stonePBR.albedo,
+        normalMap: stonePBR.normal,
+        roughnessMap: stonePBR.roughness,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughness: 0.9,
       })
     );
     const vehicleColor = apocalypticSeverity > 0.35 ? 0x563f33 : 0x455a64;
+    const vehMetalPBR = getBrushedMetalPBR(vehicleColor);
     const vehicleMat = getSharedMaterial(`earth_veh_${vehicleColor.toString(16)}`, () =>
       new THREE.MeshStandardMaterial({
         color: vehicleColor,
-        roughness: apocalypticSeverity > 0.35 ? 0.82 : 0.38,
-        metalness: 0.55,
+        normalMap: vehMetalPBR.normal,
+        roughnessMap: vehMetalPBR.roughness,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        roughness: apocalypticSeverity > 0.35 ? 0.78 : 0.36,
+        metalness: 0.58,
       })
     );
     const lampMat = getSharedMaterial('earth_street_lamp', () =>
@@ -762,10 +803,15 @@ export class RealEarthBuildings {
     trimGeos: THREE.BufferGeometry[],
     roofGeos: THREE.BufferGeometry[],
     glassGeos: THREE.BufferGeometry[],
-    lampGlowGeos: THREE.BufferGeometry[]
+    lampGlowGeos: THREE.BufferGeometry[],
+    minCornerY: number = baseY - 0.85
   ) {
-    // Foundation plinth anchored into terrain so slopes never float
-    pushTransformedBox(trimGeos, w + 0.5, 1.4, d + 0.5, wx, baseY - 0.35, wz, rotY);
+    // Foundation plinth extends cleanly below the lowest terrain corner so sloped lots never float
+    const plinthBottom = minCornerY - 0.85;
+    const plinthTop = baseY + 0.35;
+    const plinthH = Math.max(1.4, plinthTop - plinthBottom);
+    const plinthCenterY = plinthBottom + plinthH * 0.5;
+    pushTransformedBox(trimGeos, w + 0.5, plinthH, d + 0.5, wx, plinthCenterY, wz, rotY);
 
     // Primary shell
     const wallBucket = variantSeed % 3 === 0 ? wallSecondaryGeos : wallPrimaryGeos;

@@ -52,8 +52,19 @@ export function loadKeybinds(): KeybindConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_KEYBINDS };
-    const parsed = JSON.parse(raw) as Partial<KeybindConfig>;
-    return { ...DEFAULT_KEYBINDS, ...parsed };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ...DEFAULT_KEYBINDS };
+    }
+    const sanitized: KeybindConfig = { ...DEFAULT_KEYBINDS };
+    const record = parsed as Record<string, unknown>;
+    (Object.keys(DEFAULT_KEYBINDS) as KeybindAction[]).forEach((key) => {
+      const val = record[key];
+      if (typeof val === 'string' && val.length > 0) {
+        sanitized[key] = val;
+      }
+    });
+    return sanitized;
   } catch {
     return { ...DEFAULT_KEYBINDS };
   }

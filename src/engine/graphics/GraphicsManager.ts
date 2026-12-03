@@ -72,8 +72,14 @@ export function getPresetGraphicsConfig(
   caps: Pick<GraphicsHardwareCapabilities, 'isMobile' | 'hasTouch' | 'isSoftwareGl' | 'deviceMemoryGb'>
 ): GraphicsManagerConfig {
   const lowMem = caps.deviceMemoryGb <= 4;
+  const highMemDesktop = !caps.isMobile && !caps.hasTouch && !caps.isSoftwareGl && caps.deviceMemoryGb >= 6;
+  const desktopShadowCap: 512 | 1024 | 2048 =
+    caps.isMobile || Boolean(caps.hasTouch)
+      ? 512
+      : highMemDesktop
+        ? 2048
+        : 1024;
   const touchOrMobile = caps.isMobile || Boolean(caps.hasTouch);
-  const desktopShadowCap: 512 | 1024 = touchOrMobile ? 512 : 1024;
   const baseTargetFps: GraphicsTargetFps = caps.isSoftwareGl ? 30 : touchOrMobile ? 45 : 60;
 
   if (caps.isSoftwareGl || preset === 'performance') {
@@ -104,7 +110,7 @@ export function getPresetGraphicsConfig(
       targetFps: touchOrMobile ? 45 : 60,
       renderScale: null,
       shadowsEnabled: !caps.isMobile && !lowMem,
-      shadowResolution: caps.isMobile || lowMem ? 0 : desktopShadowCap,
+      shadowResolution: caps.isMobile || lowMem ? 0 : Math.min(1024, desktopShadowCap) as 512 | 1024,
       postProcessingEnabled: false,
       bloomEnabled: false,
       dynamicResolutionEnabled: true,
@@ -124,7 +130,7 @@ export function getPresetGraphicsConfig(
       targetFps: touchOrMobile ? 45 : 60,
       renderScale: null,
       shadowsEnabled: !caps.isMobile && !lowMem,
-      shadowResolution: caps.isMobile || lowMem ? 0 : desktopShadowCap,
+      shadowResolution: caps.isMobile || lowMem ? 0 : Math.min(1024, desktopShadowCap) as 512 | 1024,
       postProcessingEnabled: !caps.isMobile && !lowMem,
       bloomEnabled: !caps.isMobile && !lowMem,
       dynamicResolutionEnabled: true,
@@ -158,22 +164,23 @@ export function getPresetGraphicsConfig(
   }
 
   // ultra_5x
+  const constrainedUltra = caps.isMobile || lowMem;
   return {
     preset: 'ultra_5x',
     autoGovernor: true,
     lowHeatSaver: false,
     targetFps: touchOrMobile ? 45 : 60,
     renderScale: null,
-    shadowsEnabled: !caps.isMobile && !lowMem,
-    shadowResolution: caps.isMobile || lowMem ? 0 : desktopShadowCap,
-    postProcessingEnabled: !caps.isMobile && !lowMem,
-    bloomEnabled: !caps.isMobile && !lowMem,
+    shadowsEnabled: !constrainedUltra,
+    shadowResolution: constrainedUltra ? 0 : desktopShadowCap,
+    postProcessingEnabled: !constrainedUltra,
+    bloomEnabled: !constrainedUltra,
     dynamicResolutionEnabled: true,
     dynamicResolutionMinScale: 0.75,
-    anisotropyLevel: caps.isMobile || lowMem ? 4 : 8,
-    viewDistanceChunks: caps.isMobile || lowMem ? 2 : 3,
+    anisotropyLevel: constrainedUltra ? 4 : 16,
+    viewDistanceChunks: constrainedUltra ? 2 : 4,
     particleDensity: 1.0,
-    maxLocalLights: caps.isMobile || lowMem ? 3 : 4,
+    maxLocalLights: constrainedUltra ? 3 : 5,
   };
 }
 
@@ -199,14 +206,18 @@ export function loadStoredGraphicsConfig(
         const base = getPresetGraphicsConfig(preset, caps);
         const touchOrMobile = caps.isMobile || Boolean(caps.hasTouch);
         const constrainedDevice = caps.isMobile || caps.isSoftwareGl || caps.deviceMemoryGb <= 4;
-        const maxShadow = touchOrMobile ? 512 : 1024;
+        const maxShadow: 512 | 1024 | 2048 = touchOrMobile
+          ? 512
+          : !caps.isSoftwareGl && caps.deviceMemoryGb >= 6
+            ? 2048
+            : 1024;
         const rawShadowRes =
           parsed.shadowResolution === 0 ||
           parsed.shadowResolution === 512 ||
           parsed.shadowResolution === 1024 ||
           parsed.shadowResolution === 2048 ||
           parsed.shadowResolution === 3072
-            ? Math.min(parsed.shadowResolution, maxShadow) as 0 | 512 | 1024
+            ? Math.min(parsed.shadowResolution, maxShadow) as 0 | 512 | 1024 | 2048
             : base.shadowResolution;
         return {
           ...base,
@@ -468,8 +479,10 @@ export class GraphicsManager {
     return this.caps.isMobile || this.caps.hasTouch ? 1.25 : 2.0;
   }
 
-  public getShadowResolutionCeiling(): 512 | 1024 {
-    return this.caps.isMobile || this.caps.hasTouch ? 512 : 1024;
+  public getShadowResolutionCeiling(): 512 | 1024 | 2048 {
+    if (this.caps.isMobile || this.caps.hasTouch) return 512;
+    if (!this.caps.isSoftwareGl && this.caps.deviceMemoryGb >= 6) return 2048;
+    return 1024;
   }
 
   public setPreset(preset: GraphicsQualityMode, preserveCustomViewDistance = false): GraphicsManagerConfig {
@@ -688,10 +701,16 @@ export class GraphicsManager {
     const dynamicResolutionScale = dynamicResolutionEnabled
       ? Math.max(this.config.dynamicResolutionMinScale, Math.min(1.0, this.dynamicResolutionScale))
       : 1.0;
+    const nativeSharpness =
+      postEnabled && (preset === 'ultra_5x' || preset === 'absolute_realism')
+        ? 0.24
+        : postEnabled && preset === 'quality'
+          ? 0.16
+          : 0.0;
     const upscaleSharpening =
       dynamicResolutionEnabled && hasComposer && dynamicResolutionScale < 0.99
-        ? Math.max(0.25, Math.min(0.92, (1.0 - dynamicResolutionScale) * 2.15 + 0.18))
-        : 0.0;
+        ? Math.max(0.28, Math.min(0.92, (1.0 - dynamicResolutionScale) * 2.15 + 0.2))
+        : nativeSharpness;
 
     return {
       desiredDpr: baseDpr,
@@ -782,11 +801,13 @@ export class GraphicsManager {
       this.chunkCooldownFrames--;
     }
 
-    if (isPaused || this.caps.isSoftwareGl) {
-      this.combatActionActive = false;
-      if (!this.config.autoGovernor) {
-        this.governorState = 'manual';
-        this.governorActionLabel = 'Manual Control';
+    if (isPaused || this.caps.isSoftwareGl || rawElapsedSec >= 0.3) {
+      if (isPaused || this.caps.isSoftwareGl) {
+        this.combatActionActive = false;
+        if (!this.config.autoGovernor) {
+          this.governorState = 'manual';
+          this.governorActionLabel = 'Manual Control';
+        }
       }
       return { changed: false, emergencyTrimRequested: false };
     }

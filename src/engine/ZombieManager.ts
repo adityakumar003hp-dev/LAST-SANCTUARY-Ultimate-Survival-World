@@ -12,6 +12,8 @@ import { buildRealisticZombie } from './rendering/RealisticHumanoidBuilder';
 export class ZombieManager {
   private static readonly _tmpCur = new THREE.Vector3();
   private static readonly _tmpDes = new THREE.Vector3();
+  private static readonly _spitOriginScratch = new THREE.Vector3();
+  private static readonly _spitTargetScratch = new THREE.Vector3();
   private static readonly _cullSphere = new THREE.Sphere();
 
   public scene: THREE.Scene;
@@ -377,6 +379,7 @@ export class ZombieManager {
       // Zombies select the closest living simulation target: player, town citizens,
       // rescued/field survivors, settlement staff, or wildlife organisms.
       let targetX = playerPos.x;
+      let targetY = playerPos.y;
       let targetZ = playerPos.z;
       let targetIsPlayer = true;
       let chosenTargetId: string | null = null;
@@ -390,6 +393,7 @@ export class ZombieManager {
         const ltDistSq = ndx * ndx + ndz * ndz;
         if (ltDistSq < distSqToTarget && ltDistSq < npcDetectSq) {
           targetX = lt.position[0];
+          targetY = lt.position[1];
           targetZ = lt.position[2];
           distSqToTarget = ltDistSq;
           targetIsPlayer = false;
@@ -503,7 +507,9 @@ export class ZombieManager {
         if (z.type === 'spitter' && onSpitterAcid && distSqToPlayer > 36 && distSqToPlayer < 324 && (z.rangedCooldown || 0) <= 0) {
           z.rangedCooldown = 3.4;
           z.rotationY = Math.atan2(dx, dz);
-          onSpitterAcid(new THREE.Vector3(z.position[0], z.position[1], z.position[2]), new THREE.Vector3(targetX, getTerrainHeight(targetX, targetZ) + 1.1, targetZ), z.damage);
+          ZombieManager._spitOriginScratch.set(z.position[0], z.position[1] + 1.35, z.position[2]);
+          ZombieManager._spitTargetScratch.set(targetX, targetY + 1.1, targetZ);
+          onSpitterAcid(ZombieManager._spitOriginScratch, ZombieManager._spitTargetScratch, z.damage);
         }
 
         if (nearestStructure) {
@@ -610,7 +616,13 @@ export class ZombieManager {
     amount: number,
     knockbackStrength: number = 2.0
   ): { killed: boolean; xp: number } | null {
-    const z = this.zombies.find((e) => e.id === zombieId);
+    let z: ZombieEntity | undefined;
+    for (let i = 0; i < this.zombies.length; i++) {
+      if (this.zombies[i].id === zombieId) {
+        z = this.zombies[i];
+        break;
+      }
+    }
     if (!z || z.state === 'dead') return null;
 
     z.health = Math.max(0, z.health - amount);

@@ -54,7 +54,7 @@ float rFbm(vec2 p) {
  * 3) Dynamic Rain Wetness & Specular Puddle Pools driven by uWetness
  */
 export function enhanceTerrainMaterialWithRealism(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => 'terrain_realism_v2';
+  mat.customProgramCacheKey = () => 'terrain_realism_v3';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = RealismShaderGlobals.uTime;
     shader.uniforms.uWetness = RealismShaderGlobals.uWetness;
@@ -90,35 +90,50 @@ export function enhanceTerrainMaterialWithRealism(mat: THREE.MeshStandardMateria
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        float rMacro = rFbm(vRealWorldPos.xz * 0.045);
-        float rMid = rFbm(vRealWorldPos.xz * 0.38);
-        float rMicro = rVNoise(vRealWorldPos.xz * 3.8);
-        float rDetail = 0.80 + rMacro * 0.24 + rMid * 0.14 + (rMicro - 0.5) * 0.12;
+        float camDist = length(vRealWorldPos - cameraPosition);
+        float nearDetailFade = 1.0 - smoothstep(28.0, 95.0, camDist);
+        float midDetailFade = 1.0 - smoothstep(70.0, 240.0, camDist);
+
+        float rMacro = rFbm(vRealWorldPos.xz * 0.042);
+        float rMid = rFbm(vRealWorldPos.xz * 0.36);
+        float rMicro = mix(0.5, rVNoise(vRealWorldPos.xz * 4.2), nearDetailFade);
+        float rDetail = 0.80 + rMacro * 0.24 + (rMid - 0.5) * 0.20 * midDetailFade + (rMicro - 0.5) * 0.14;
         diffuseColor.rgb *= rDetail;
 
-        // Horizontal geological strata bands on steep rock faces
+        // Horizontal geological strata bands & mineral weathering on steep rock faces
         float slopeAmt = clamp((0.86 - vRealWorldNorm.y) * 3.5, 0.0, 1.0);
         if (slopeAmt > 0.02) {
-          float strata = 0.84 + 0.28 * sin(vRealWorldPos.y * 5.2 + rMid * 4.5);
+          float strata = 0.82 + 0.30 * sin(vRealWorldPos.y * 5.4 + rMid * 4.6 + rMacro * 2.1);
           diffuseColor.rgb *= mix(1.0, strata, slopeAmt);
         }
 
-        // Rain wetness absorption & organic puddle darkening on level ground
+        // Rain wetness absorption, organic puddle pools & active raindrop ripples
         float flatMask = smoothstep(0.86, 0.96, vRealWorldNorm.y) * smoothstep(-0.2, 0.35, vRealWorldPos.y);
         float puddleMask = 0.0;
         if (uWetness > 0.01 && flatMask > 0.01) {
           float puddleNoise = rFbm(vRealWorldPos.xz * 0.16);
           puddleMask = smoothstep(0.56 - uWetness * 0.18, 0.70 - uWetness * 0.12, puddleNoise) * flatMask * uWetness;
-          diffuseColor.rgb *= mix(1.0, 0.62, uWetness * 0.85);
-          diffuseColor.rgb *= mix(1.0, 0.72, puddleMask);
+          diffuseColor.rgb *= mix(1.0, 0.60, uWetness * 0.85);
+          diffuseColor.rgb *= mix(1.0, 0.70, puddleMask);
+
+          if (puddleMask > 0.06 && uRainIntensity > 0.02 && camDist < 55.0) {
+            vec2 prg = vRealWorldPos.xz * 2.15;
+            vec2 pCell = floor(prg);
+            vec2 pLocal = fract(prg) - 0.5;
+            float pRnd = rHash21(pCell);
+            float pPhase = fract(uTime * 2.1 + pRnd * 6.283);
+            float pRing = smoothstep(0.055, 0.0, abs(length(pLocal) - pPhase * 0.45)) * (1.0 - pPhase);
+            diffuseColor.rgb += vec3(0.14, 0.17, 0.20) * pRing * puddleMask * uRainIntensity * nearDetailFade;
+          }
         }`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + (0.5 - rMicro) * 0.10 * nearDetailFade, 0.05, 1.0);
         if (uWetness > 0.01) {
-          roughnessFactor = mix(roughnessFactor, 0.38, uWetness * 0.55);
-          roughnessFactor = mix(roughnessFactor, 0.05, puddleMask);
+          roughnessFactor = mix(roughnessFactor, 0.36, uWetness * 0.58);
+          roughnessFactor = mix(roughnessFactor, 0.04, puddleMask);
         }`
       );
   };
@@ -170,7 +185,7 @@ export function createRealisticWaterMaterial(
 
   const ampScale = isPool ? 0.16 : 1.0;
   mat.customProgramCacheKey = () =>
-    `${isPool ? 'realistic_pool_water_v3' : 'realistic_river_water_v3'}_${usePhysicalClearcoat ? 'phys' : 'std'}`;
+    `${isPool ? 'realistic_pool_water_v4' : 'realistic_river_water_v4'}_${usePhysicalClearcoat ? 'phys' : 'std'}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = RealismShaderGlobals.uTime;
     shader.uniforms.uWindStrength = RealismShaderGlobals.uWindStrength;
@@ -196,22 +211,25 @@ export function createRealisticWaterMaterial(
         `#include <beginnormal_vertex>
         vec4 wBasePos = modelMatrix * vec4(position, 1.0);
         float wt = uTime * (0.9 + uWindStrength * 0.35);
-        float a1 = 0.065 * uAmpScale * (0.8 + uWindStrength * 0.35);
-        float a2 = 0.038 * uAmpScale * (0.8 + uWindStrength * 0.35);
+        float a1 = 0.068 * uAmpScale * (0.8 + uWindStrength * 0.35);
+        float a2 = 0.040 * uAmpScale * (0.8 + uWindStrength * 0.35);
+        float a3 = 0.020 * uAmpScale * (0.8 + uWindStrength * 0.35);
+        float a4 = 0.012 * uAmpScale * (0.8 + uWindStrength * 0.35);
         float p1 = dot(wBasePos.xz, vec2(0.42, 0.26)) + wt * 1.65;
         float p2 = dot(wBasePos.xz, vec2(-0.31, 0.58)) - wt * 1.25;
         float p3 = dot(wBasePos.xz, vec2(0.85, -0.45)) + wt * 2.2;
-        float dx = cos(p1) * 0.42 * a1 - cos(p2) * 0.31 * a2 + cos(p3) * 0.85 * a2 * 0.5;
-        float dz = cos(p1) * 0.26 * a1 + cos(p2) * 0.58 * a2 - cos(p3) * 0.45 * a2 * 0.5;
+        float p4 = dot(wBasePos.xz, vec2(-0.72, -0.68)) + wt * 2.75;
+        float dx = cos(p1) * 0.42 * a1 - cos(p2) * 0.31 * a2 + cos(p3) * 0.85 * a3 - cos(p4) * 0.72 * a4;
+        float dz = cos(p1) * 0.26 * a1 + cos(p2) * 0.58 * a2 - cos(p3) * 0.45 * a3 - cos(p4) * 0.68 * a4;
         objectNormal = normalize(vec3(-dx, 1.0, -dz));
         vWaterWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        float wh = sin(p1) * a1 + sin(p2) * a2 + sin(p3) * a2 * 0.5;
+        float wh = sin(p1) * a1 + sin(p2) * a2 + sin(p3) * a3 + sin(p4) * a4;
         transformed.y += wh;
-        vWaveCrest = clamp((wh / max(0.001, a1 + a2)) * 0.5 + 0.5, 0.0, 1.0);`
+        vWaveCrest = clamp((wh / max(0.001, a1 + a2 + a3)) * 0.5 + 0.5, 0.0, 1.0);`
       )
       .replace(
         '#include <project_vertex>',
@@ -236,42 +254,43 @@ export function createRealisticWaterMaterial(
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        // Animated caustic shimmer + deep absorption tint
+        // Animated dual-layer caustic shimmer + deep absorption tint
         float c1 = rVNoise(vWaterWorldPos.xz * 1.35 + vec2(uTime * 0.45, -uTime * 0.32));
-        float c2 = rVNoise(vWaterWorldPos.xz * 2.4 - vec2(uTime * 0.38, uTime * 0.52));
-        float caustic = pow(clamp(c1 * c2 * 2.1, 0.0, 1.0), 2.2);
-        diffuseColor.rgb += vec3(0.08, 0.22, 0.24) * caustic;
+        float c2 = rVNoise(vWaterWorldPos.xz * 2.45 - vec2(uTime * 0.38, uTime * 0.52));
+        float caustic = pow(clamp(c1 * c2 * 2.25, 0.0, 1.0), 2.1);
+        diffuseColor.rgb += vec3(0.08, 0.24, 0.26) * caustic;
 
         // Subtle wind chop foam on high wave crests
-        float crestFoam = smoothstep(0.76, 0.96, vWaveCrest) * smoothstep(0.45, 0.78, c1);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.88, 0.93), crestFoam * 0.35);
+        float crestFoam = smoothstep(0.74, 0.95, vWaveCrest) * smoothstep(0.42, 0.78, c1);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.89, 0.94), crestFoam * 0.36);
 
         // Expanding concentric raindrop rings during rain / thunderstorms
         if (uRainIntensity > 0.02) {
-          vec2 rg = vWaterWorldPos.xz * 1.65;
+          vec2 rg = vWaterWorldPos.xz * 1.75;
           vec2 cell = floor(rg);
           vec2 local = fract(rg) - 0.5;
           float rnd = rHash21(cell);
-          float phase = fract(uTime * 1.85 + rnd * 6.283);
+          float phase = fract(uTime * 1.95 + rnd * 6.283);
           float dist = length(local);
-          float ring = smoothstep(0.045, 0.0, abs(dist - phase * 0.48)) * (1.0 - phase);
-          diffuseColor.rgb += vec3(0.35, 0.45, 0.52) * ring * uRainIntensity * 0.75;
+          float ring = smoothstep(0.048, 0.0, abs(dist - phase * 0.48)) * (1.0 - phase);
+          diffuseColor.rgb += vec3(0.35, 0.46, 0.54) * ring * uRainIntensity * 0.78;
         }`
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        vec3 wViewDir = normalize(cameraPosition - vWaterWorldPos);
-        vec3 wNormal = normalize(vWaterWorldNormal);
+        vec3 wRawView = cameraPosition - vWaterWorldPos;
+        vec3 wViewDir = normalize(length(wRawView) > 0.001 ? wRawView : vec3(0.0, 1.0, 0.0));
+        vec3 wNormal = normalize(length(vWaterWorldNormal) > 0.001 ? vWaterWorldNormal : vec3(0.0, 1.0, 0.0));
         float fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(wViewDir, wNormal), 0.0), 4.0);
         // Atmospheric sky Fresnel bounce
-        totalEmissiveRadiance += uHorizonColor * fresnel * 0.32;
+        totalEmissiveRadiance += uHorizonColor * fresnel * 0.36;
         // Crisp solar specular glitter across micro-waves
         vec3 safeSun = length(uSunDir) > 0.001 ? uSunDir : vec3(0.45, 0.72, 0.52);
         vec3 sunDirN = normalize(safeSun);
         vec3 halfVec = normalize(sunDirN + wViewDir + vec3(0.0, 0.0001, 0.0));
-        float sparkle = pow(max(dot(wNormal, halfVec), 0.0), 140.0);
-        totalEmissiveRadiance += uSunColor * min(sparkle * 0.95, 2.0);
+        float sparkle = pow(max(dot(wNormal, halfVec), 0.0), 150.0);
+        totalEmissiveRadiance += uSunColor * min(sparkle * 1.05, 2.0);
         totalEmissiveRadiance = clamp(totalEmissiveRadiance, vec3(0.0), vec3(2.8));`
       );
   };
@@ -289,10 +308,11 @@ export function applyFoliageWindShader(
   swayAmplitude: number = 0.14,
   isGrassBlade: boolean = false
 ): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => `foliage_wind_${isGrassBlade ? 'grass' : 'tree'}_${swayAmplitude.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `foliage_wind_v2_${isGrassBlade ? 'grass' : 'tree'}_${swayAmplitude.toFixed(2)}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = RealismShaderGlobals.uTime;
     shader.uniforms.uWindStrength = RealismShaderGlobals.uWindStrength;
+    shader.uniforms.uWetness = RealismShaderGlobals.uWetness;
     shader.uniforms.uSunDir = RealismShaderGlobals.uSunDir;
     shader.uniforms.uSunColor = RealismShaderGlobals.uSunColor;
     shader.uniforms.uSwayAmp = { value: swayAmplitude };
@@ -328,9 +348,17 @@ export function applyFoliageWindShader(
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uWetness;
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
         varying vec3 vFoliageWorldPos;`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        if (uWetness > 0.01) {
+          roughnessFactor = mix(roughnessFactor, 0.28, uWetness * 0.55);
+        }`
       )
       .replace(
         '#include <emissivemap_fragment>',
@@ -339,8 +367,8 @@ export function applyFoliageWindShader(
         vec3 fRawView = vFoliageWorldPos - cameraPosition;
         vec3 fViewDir = normalize(length(fRawView) > 0.001 ? fRawView : vec3(0.0, 0.0, 1.0));
         vec3 fSunDir = normalize(length(uSunDir) > 0.001 ? uSunDir : vec3(0.45, 0.72, 0.52));
-        float sss = pow(clamp(dot(fViewDir, fSunDir), 0.0, 1.0), 4.0);
-        totalEmissiveRadiance += clamp(diffuseColor.rgb * uSunColor * sss * 0.28, vec3(0.0), vec3(1.5));`
+        float sss = pow(clamp(dot(fViewDir, fSunDir), 0.0, 1.0), 3.6);
+        totalEmissiveRadiance += clamp(diffuseColor.rgb * uSunColor * sss * 0.32, vec3(0.0), vec3(1.5));`
       );
   };
   return mat;
@@ -403,28 +431,30 @@ export const CinematicPostShader = {
       float b = texture2D(tDiffuse, clamp(baseUv - caOffset, vec2(0.001), vec2(0.999))).b;
       vec3 col = sanitizeHdr(vec3(r, g, b));
 
-      // Volumetric radial sun-shaft scattering (8 fast samples, strictly bounded when sun is in front of camera)
+      // Volumetric radial sun-shaft scattering (10 smooth samples when sun is in front of camera)
       bool sunPosValid =
         (uSunScreenPos.x >= -1.2 && uSunScreenPos.x <= 2.2) &&
         (uSunScreenPos.y >= -1.2 && uSunScreenPos.y <= 2.2);
       if (uSunShaftIntensity > 0.005 && sunPosValid) {
-        vec2 deltaUv = (baseUv - uSunScreenPos) * (1.0 / 8.0) * 0.72;
+        vec2 deltaUv = (baseUv - uSunScreenPos) * (1.0 / 10.0) * 0.74;
         vec2 sampleUv = baseUv;
         float decay = 1.0;
         vec3 godRay = vec3(0.0);
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 10; i++) {
           sampleUv -= deltaUv;
           vec3 sCol = sanitizeHdr(texture2D(tDiffuse, clamp(sampleUv, 0.002, 0.998)).rgb);
           float lum = dot(sCol, vec3(0.299, 0.587, 0.114));
           // Only bright sky/sun pixels cast atmospheric shafts
-          float skyMask = smoothstep(0.78, 1.35, lum);
+          float skyMask = smoothstep(0.76, 1.35, lum);
           godRay += min(sCol, vec3(1.5)) * skyMask * decay;
-          decay *= 0.84;
+          decay *= 0.85;
         }
-        col += clamp(godRay * uSunColor * (min(uSunShaftIntensity, 0.35) * 0.11), vec3(0.0), vec3(0.45));
+        float sunFade = smoothstep(1.25, 0.25, length(uSunScreenPos - 0.5));
+        col += clamp(godRay * uSunColor * (min(uSunShaftIntensity, 0.35) * 0.092 * sunFade), vec3(0.0), vec3(0.42));
       }
 
-      // Linear-HDR micro-contrast around mid-grey (0.18) prevents black crush and hue distortion before OutputPass
+      // Linear-HDR soft shoulder + micro-contrast around mid-grey (0.18) prevents highlight clipping & black crush
+      col = col / (1.0 + col * 0.06);
       const float linearPivot = 0.18;
       col = max(vec3(0.0), (col - linearPivot) * uContrast + linearPivot);
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));

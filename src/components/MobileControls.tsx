@@ -80,6 +80,7 @@ export interface MobileControlsProps {
   // Universal Device Control Mode
   touchControlsMode?: 'auto' | 'always' | 'off';
   onToggleTouchControlsMode?: () => void;
+  disabled?: boolean;
 }
 
 export const MobileControls: React.FC<MobileControlsProps> = ({
@@ -122,6 +123,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onCycleQualityMode,
   touchControlsMode = 'auto',
   onToggleTouchControlsMode,
+  disabled = false,
 }) => {
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [autoSprintLocked, setAutoSprintLocked] = useState(false);
@@ -158,6 +160,31 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       window.removeEventListener('orientationchange', detect);
     };
   }, []);
+
+  // Reset active touch gestures immediately when any modal or dialogue opens
+  const onMoveChangeRef = useRef(onMoveChange);
+  onMoveChangeRef.current = onMoveChange;
+
+  useEffect(() => {
+    if (!disabled) return;
+    joystickTouchId.current = null;
+    lookTouchId.current = null;
+    pinchTouchId2.current = null;
+    lastPinchDist.current = null;
+    setIsDraggingStick(false);
+    setAutoSprintLocked(false);
+    setShowDrawer(false);
+    setStickPos({ x: 0, y: 0 });
+    onMoveChangeRef.current({
+      forward: false,
+      backward: false,
+      left: false,
+      right: false,
+      analogX: 0,
+      analogZ: 0,
+      isAnalog: false,
+    });
+  }, [disabled]);
 
   // Joystick touch handlers
   const handleJoystickTouchStart = (e: React.TouchEvent) => {
@@ -427,7 +454,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     (touchControlsMode !== 'off' &&
       (isTouchDevice || isMobileUA || (typeof window !== 'undefined' && window.innerWidth <= 1024)));
 
-  if (!shouldShow) {
+  if (!shouldShow || disabled) {
     return null;
   }
 
@@ -681,6 +708,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           onTouchEnd={handleJoystickTouchEnd}
           onTouchCancel={handleJoystickTouchEnd}
           onPointerDown={(e) => {
+            if (e.pointerType === 'touch') return;
             if (e.pointerType === 'mouse' && e.button !== 0) return;
             e.stopPropagation();
             try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
@@ -688,12 +716,12 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             updateJoystick(e.clientX, e.clientY);
           }}
           onPointerMove={(e) => {
-            if (!isDraggingStick) return;
+            if (e.pointerType === 'touch' || !isDraggingStick) return;
             e.stopPropagation();
             updateJoystick(e.clientX, e.clientY);
           }}
           onPointerUp={(e) => {
-            if (!isDraggingStick) return;
+            if (e.pointerType === 'touch' || !isDraggingStick) return;
             e.stopPropagation();
             try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch {}
             setIsDraggingStick(false);
@@ -708,6 +736,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               setStickPos({ x: 0, y: 0 });
               onMoveChange({ forward: false, backward: false, left: false, right: false, analogX: 0, analogZ: 0, isAnalog: false });
             }
+          }}
+          onPointerCancel={(e) => {
+            if (e.pointerType === 'touch') return;
+            try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch {}
+            setIsDraggingStick(false);
+            setAutoSprintLocked(false);
+            setStickPos({ x: 0, y: 0 });
+            onMoveChange({ forward: false, backward: false, left: false, right: false, analogX: 0, analogZ: 0, isAnalog: false });
           }}
           className="relative w-24 h-24 sm:w-28 sm:h-28 [@media(max-height:500px)]:w-22 [@media(max-height:500px)]:h-22 rounded-full bg-neutral-950/85 border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.6)] flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
         >

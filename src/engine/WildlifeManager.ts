@@ -697,6 +697,8 @@ export class WildlifeManager {
   private feedingParticles: THREE.Points | null = null;
   private matingParticles: THREE.Points | null = null;
   private particleTimer = 0;
+  private matingParticleFade = 0;
+  private feedingParticleFade = 0;
 
   // Spatial audio listener tracking
   private lastPlayerPos = new THREE.Vector3();
@@ -766,6 +768,14 @@ export class WildlifeManager {
     this.isDusk = hour >= 17.5 && hour < 21.0;
 
     this.particleTimer += delta;
+    if (this.matingParticleFade > 0 && this.matingParticles) {
+      this.matingParticleFade = Math.max(0, this.matingParticleFade - delta);
+      (this.matingParticles.material as THREE.PointsMaterial).opacity = (this.matingParticleFade / 1.8) * 0.85;
+    }
+    if (this.feedingParticleFade > 0 && this.feedingParticles) {
+      this.feedingParticleFade = Math.max(0, this.feedingParticleFade - delta);
+      (this.feedingParticles.material as THREE.PointsMaterial).opacity = (this.feedingParticleFade / 0.7) * 0.9;
+    }
 
     // Periodic population census & ecological spawning
     this.spawnClock += delta;
@@ -1071,11 +1081,7 @@ export class WildlifeManager {
               }
               posAttr.needsUpdate = true;
               (this.matingParticles.material as THREE.PointsMaterial).opacity = 0.85;
-              setTimeout(() => {
-                if (this.matingParticles) {
-                  (this.matingParticles.material as THREE.PointsMaterial).opacity = 0;
-                }
-              }, 1800);
+              this.matingParticleFade = 1.8;
             }
             return;
           }
@@ -1172,9 +1178,7 @@ export class WildlifeManager {
       }
       posAttr.needsUpdate = true;
       (this.feedingParticles.material as THREE.PointsMaterial).opacity = 0.9;
-      setTimeout(() => {
-        if (this.feedingParticles) (this.feedingParticles.material as THREE.PointsMaterial).opacity = 0;
-      }, 700);
+      this.feedingParticleFade = 0.7;
     }
 
     if (prey.health <= 0) {

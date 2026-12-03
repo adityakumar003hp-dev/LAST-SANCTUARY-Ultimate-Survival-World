@@ -5,7 +5,7 @@ import { soundEngine } from '../../utils/audio';
 import { UnifiedPhysicsManager } from '../physics/UnifiedPhysicsManager';
 import { ApartmentBuilding } from './ApartmentBuilding';
 import { buildRealisticHumanoid, HumanoidBuildOptions } from '../rendering/RealisticHumanoidBuilder';
-import { extractHumanRigBones, updateHumanGaitPose } from '../rendering/HumanGaitAnimator';
+import { extractHumanRigBones, HumanRigBones, updateHumanGaitPose } from '../rendering/HumanGaitAnimator';
 import {
   getAsphaltPBR,
   getConcretePBR,
@@ -68,6 +68,9 @@ export class TownLifeManager {
       normalScale: new THREE.Vector2(1.1, 1.1),
       roughness: 0.88,
       metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
 
     const concretePBR = getConcretePBR(0x9ea4a8);
@@ -159,12 +162,18 @@ export class TownLifeManager {
     crossRoad.receiveShadow = true;
     this.group.add(crossRoad);
 
-    // Road Yellow Center Stripes
-    const stripeMat = new THREE.MeshBasicMaterial({ color: 0xffd233 });
+    // Road Yellow Center Stripes (polygonOffset + depthWrite false prevents Z-fighting)
+    const stripeMat = new THREE.MeshBasicMaterial({
+      color: 0xffd233,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+      depthWrite: false,
+    });
     for (let z = -70; z <= 40; z += 5) {
       const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 2.5), stripeMat);
       stripe.rotation.x = -Math.PI / 2;
-      stripe.position.set(0, 0.07, z);
+      stripe.position.set(0, 0.08, z);
       this.group.add(stripe);
     }
 
@@ -1043,6 +1052,7 @@ export class TownLifeManager {
       bandanaColor: custom.bandanaColor,
       name: `citizen_${id}`,
     });
+    rig.group.userData.__humanRig = extractHumanRigBones(rig.group, '+Z');
     rig.group.userData.__cRig = {
       lArm: rig.leftArm ?? rig.group.getObjectByName('lArm'),
       rArm: rig.rightArm ?? rig.group.getObjectByName('rArm'),
@@ -1075,6 +1085,7 @@ export class TownLifeManager {
         c.mesh.position.x += c.speed * delta;
         if (c.mesh.position.x > c.max) c.mesh.position.x = c.min;
       }
+      c.mesh.position.y = Math.max(0.06, getTerrainHeight(c.mesh.position.x, c.mesh.position.z));
       if (physMgr) {
         physMgr.updateColliderPosition(`car_traffic_${idx}`, [c.mesh.position.x, c.mesh.position.y, c.mesh.position.z]);
       }
@@ -1113,7 +1124,11 @@ export class TownLifeManager {
         mesh.position.y = groundY;
         c.position[1] = groundY;
       }
-      const bones = extractHumanRigBones(mesh, '+Z');
+      let bones = mesh.userData.__humanRig as HumanRigBones | undefined;
+      if (!bones) {
+        bones = extractHumanRigBones(mesh, '+Z');
+        mesh.userData.__humanRig = bones;
+      }
       const lArm = bones.leftArm;
       const rArm = bones.rightArm;
       const head = bones.head;

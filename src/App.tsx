@@ -84,7 +84,7 @@ import { LandmarkTerminalModal } from './components/LandmarkTerminalModal';
 import type { LandmarkTerminalSnapshot } from './engine/landmarks/LandmarkTypes';
 import { CornerMinimap } from './components/CornerMinimap';
 import { ArmoryCatalogItem } from './data/armoryCatalog';
-import { saveGameToSlot, loadGameFromSlot, getAllSaveSlots } from './utils/storage';
+import { loadGameFromSlot, getAllSaveSlots } from './utils/storage';
 import { soundEngine } from './utils/audio';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { BIOMES } from './engine/world/BiomeGenerator';
@@ -134,9 +134,14 @@ export default function App() {
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const isLaunchingRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+  const launchSeqRef = useRef<number>(0);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      launchSeqRef.current += 1;
       isLaunchingRef.current = false;
       if (engineRef.current) {
         engineRef.current.dispose();
@@ -439,12 +444,24 @@ export default function App() {
     try {
       const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as Partial<GameSettings>;
-        return {
-          ...defaults,
-          ...parsed,
-          graphicsQuality: mapQualityModeToSetting(qualityMode),
-        };
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const obj = parsed as Partial<GameSettings>;
+          const clampNum = (v: unknown, min: number, max: number, fallback: number) =>
+            typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+          return {
+            ...defaults,
+            masterVolume: clampNum(obj.masterVolume, 0, 1, defaults.masterVolume),
+            sfxVolume: clampNum(obj.sfxVolume, 0, 1, defaults.sfxVolume),
+            musicVolume: clampNum(obj.musicVolume, 0, 1, defaults.musicVolume),
+            mouseSensitivity: clampNum(obj.mouseSensitivity, 0.1, 3.0, defaults.mouseSensitivity),
+            fieldOfView: clampNum(obj.fieldOfView, 55, 100, defaults.fieldOfView),
+            showCoordinates: typeof obj.showCoordinates === 'boolean' ? obj.showCoordinates : defaults.showCoordinates,
+            graphicsQuality: mapQualityModeToSetting(qualityMode),
+            firstPersonCamera: typeof obj.firstPersonCamera === 'boolean' ? obj.firstPersonCamera : defaults.firstPersonCamera,
+            viewDistanceChunks: Math.round(clampNum(obj.viewDistanceChunks, 1, 5, defaults.viewDistanceChunks ?? 3)),
+          };
+        }
       }
     } catch {}
     return defaults;
@@ -616,6 +633,7 @@ export default function App() {
     ) => {
       if (!canvasMountRef.current || isLaunchingRef.current) return;
       isLaunchingRef.current = true;
+      const launchSeq = ++launchSeqRef.current;
 
       // Clean up any existing engine
       if (engineRef.current) {
@@ -876,7 +894,15 @@ export default function App() {
 
       // Yield a paint frame so the loading indicator renders smoothly before world/WebGL initialization
       requestAnimationFrame(() => {
+        if (!isMountedRef.current || launchSeqRef.current !== launchSeq) {
+          isLaunchingRef.current = false;
+          return;
+        }
         requestAnimationFrame(() => {
+          if (!isMountedRef.current || launchSeqRef.current !== launchSeq) {
+            isLaunchingRef.current = false;
+            return;
+          }
           try {
             if (!canvasMountRef.current) {
               throw new Error('3D viewport mount element was not ready.');
@@ -969,6 +995,10 @@ export default function App() {
             isLaunchingRef.current = false;
             setGameState('playing');
           } catch (err: any) {
+            if (!isMountedRef.current || launchSeqRef.current !== launchSeq) {
+              isLaunchingRef.current = false;
+              return;
+            }
             console.error('Failed to initialize 3D GameEngine:', err);
             const rawMsg = String(err?.message || '');
             const isContextBlocked = /context|WebGL/i.test(rawMsg);
@@ -999,19 +1029,34 @@ export default function App() {
   };
 
   const continueGame = async () => {
-    const slots = await getAllSaveSlots();
-    if (slots.length > 0) {
-      const save = await loadGameFromSlot(slots[0].id);
-      if (save) {
-        launchEngine(save, save.worldSeed, save.metadata.gameMode, save.metadata.difficulty);
+    try {
+      const slots = await getAllSaveSlots();
+      for (const slot of slots) {
+        const save = await loadGameFromSlot(slot.id);
+        if (save) {
+          launchEngine(save, save.worldSeed, save.metadata.gameMode, save.metadata.difficulty);
+          return;
+        }
       }
+      setHasContinue(false);
+      setGameState('menu');
+      setLaunchError('No valid saved checkpoint was found to resume. Start a new game or import a backup.');
+    } catch (err: any) {
+      setGameState('menu');
+      setLaunchError(err?.message || 'Unable to load saved checkpoint.');
     }
   };
 
   const loadSaveSlot = async (slotId: string) => {
-    const save = await loadGameFromSlot(slotId);
-    if (save) {
-      launchEngine(save, save.worldSeed, save.metadata.gameMode, save.metadata.difficulty);
+    try {
+      const save = await loadGameFromSlot(slotId);
+      if (save) {
+        launchEngine(save, save.worldSeed, save.metadata.gameMode, save.metadata.difficulty);
+      } else {
+        setLaunchError('Selected save slot could not be read or is corrupted.');
+      }
+    } catch (err: any) {
+      setLaunchError(err?.message || 'Failed to load selected save slot.');
     }
   };
 
@@ -1631,7 +1676,9 @@ export default function App() {
     const handleKeyUp = (e: KeyboardEvent) => {
       const engine = engineRef.current;
       if (!engine) return;
-      if (activeDialogue) { if (e.code === 'Escape') setActiveDialogue(null); return; }
+      if (activeDialogue && e.code === 'Escape') {
+        setActiveDialogue(null);
+      }
 
       const code = e.code;
       if (code === keybinds.moveForward) engine.inputState.forward = false;
@@ -1815,9 +1862,9 @@ export default function App() {
           const slot = updated[i];
           if (slot && slot.item.id === ing.itemId) {
             const take = Math.min(slot.count, needed);
-            slot.count -= take;
+            const remaining = slot.count - take;
             needed -= take;
-            if (slot.count <= 0) updated[i] = null;
+            updated[i] = remaining <= 0 ? null : { ...slot, count: remaining };
             if (needed <= 0) break;
           }
         }
@@ -1990,9 +2037,9 @@ export default function App() {
         const s = next[i];
         if (s && s.item.id === 'metal_scrap') {
           const take = Math.min(s.count, needed);
-          s.count -= take;
+          const remaining = s.count - take;
           needed -= take;
-          if (s.count <= 0) next[i] = null;
+          next[i] = remaining <= 0 ? null : { ...s, count: remaining };
         }
       }
       return next;
@@ -2490,9 +2537,10 @@ export default function App() {
             </>
           )}
 
-          {/* Mobile Touch Overlay & Quick Shortcuts (hidden during Photo Mode) */}
+          {/* Mobile Touch Overlay & Quick Shortcuts (hidden during Photo Mode or active modals) */}
           {!isPhotoMode && (
             <MobileControls
+            disabled={isAnyModalBlockingInput}
             onMoveChange={(move) => {
               if (engineRef.current) {
                 engineRef.current.inputState.forward = move.forward;
@@ -2538,7 +2586,7 @@ export default function App() {
             isSprinting={engineRef.current?.player.isSprinting ?? false}
             onPrimaryAction={() => {
               if (engineRef.current) {
-                const hasBolts = inventory.some((s) => s && s.item.id === 'crossbow_bolts' && s.count > 0);
+                const hasBolts = inventoryRef.current.some((s) => s && s.item.id === 'crossbow_bolts' && s.count > 0);
                 const consumeBolt = () => {
                   let c = false;
                   setInventory((p) => {
@@ -2902,6 +2950,8 @@ export default function App() {
               }}
               onSave={handleManualSave}
               onQuitToMenu={() => {
+                launchSeqRef.current += 1;
+                isLaunchingRef.current = false;
                 if (engineRef.current) {
                   engineRef.current.triggerAutoSave();
                   engineRef.current.dispose();

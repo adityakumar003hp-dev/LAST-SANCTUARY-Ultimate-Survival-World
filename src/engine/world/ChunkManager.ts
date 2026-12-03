@@ -43,6 +43,8 @@ export class ChunkManager {
   private lastOsmPrefetchKey: string = '';
   private pendingOsmRefreshKeys: Set<string> = new Set();
   private unsubscribeOsm: (() => void) | null = null;
+  private _chunksToLoadBuf: { coord: ChunkCoord; dist: number }[] = [];
+  private _toUnloadBuf: string[] = [];
   public topologyVersion: number = 0;
 
   constructor(
@@ -220,7 +222,8 @@ export class ChunkManager {
     }
 
     const radius = this.customRadius ?? LODManager.getActiveRadius(this.quality);
-    const chunksToLoad: { coord: ChunkCoord; dist: number }[] = [];
+    const chunksToLoad = this._chunksToLoadBuf;
+    chunksToLoad.length = 0;
 
     for (let dx = -radius; dx <= radius; dx++) {
       for (let dz = -radius; dz <= radius; dz++) {
@@ -241,7 +244,8 @@ export class ChunkManager {
     if (allowChunkBuild || force) {
       const keepRadius = radius + 1;
       const unloadWorldBuffer = (keepRadius + 1.25) * CHUNK_SIZE;
-      const toUnload: string[] = [];
+      const toUnload = this._toUnloadBuf;
+      toUnload.length = 0;
       this.activeChunks.forEach((chunk, key) => {
         const dist = Math.max(
           Math.abs(chunk.data.coord.cx - playerCoord.cx),
@@ -292,24 +296,13 @@ export class ChunkManager {
         this.apocalypticSeverity
       );
 
-      // Apply current GraphicsManager texture anisotropy to streamed chunk materials
-      if (this.activeAnisotropy > 1) {
-        generated.group.traverse((obj) => {
-          const m = (obj as THREE.Mesh).material as any;
-          if (!m) return;
-          const mats = Array.isArray(m) ? m : [m];
-          for (let mi = 0; mi < mats.length; mi++) {
-            const mat = mats[mi];
-            if (!mat) continue;
-            for (const tk of ['map', 'normalMap', 'roughnessMap', 'metalnessMap'] as const) {
-              const tex = mat[tk] as THREE.Texture | undefined;
-              if (tex && tex.anisotropy !== this.activeAnisotropy) {
-                tex.anisotropy = this.activeAnisotropy;
-                tex.needsUpdate = true;
-              }
-            }
-          }
-        });
+      // Apply anisotropy to unique non-procedural textures (procedural textures are already synced via configureProceduralTextureQuality)
+      if (this.activeAnisotropy > 1 && generated.terrainMesh) {
+        const tm = (generated.terrainMesh as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (tm?.map && tm.map.anisotropy !== this.activeAnisotropy) {
+          tm.map.anisotropy = this.activeAnisotropy;
+          tm.map.needsUpdate = true;
+        }
       }
 
       this.scene.add(generated.group);
@@ -398,10 +391,13 @@ export class ChunkManager {
         const mesh = chunk.resourceMeshes.get(resourceId);
 
         if (mesh) {
-          // Visual wobble impact
-          mesh.rotation.z += 0.08;
-          setTimeout(() => {
-            if (mesh) mesh.rotation.z = 0;
+          // Visual wobble impact with stale-timer guard
+          const prevTimer = mesh.userData.__wobbleTimer as number | undefined;
+          if (prevTimer) window.clearTimeout(prevTimer);
+          mesh.rotation.z = 0.08;
+          mesh.userData.__wobbleTimer = window.setTimeout(() => {
+            if (mesh.parent) mesh.rotation.z = 0;
+            delete mesh.userData.__wobbleTimer;
           }, 80);
         }
 

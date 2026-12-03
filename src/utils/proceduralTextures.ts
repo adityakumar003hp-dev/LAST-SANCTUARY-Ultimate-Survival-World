@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 
 const textureCache: Record<string, THREE.CanvasTexture> = {};
-const lazyUpgradedKeys = new Set<string>();
+interface UpgradeRegistration {
+  currentSize: number;
+  requestedMaxSize: number;
+  upgradeFn: (targetSize: number) => void;
+}
+const upgradeRegistry = new Map<string, UpgradeRegistration>();
+const queuedUpgradeKeys = new Set<string>();
 const lazyTaskQueue: Array<() => void> = [];
 let lazyTimerId: number | null = null;
 let textureGeneration = 0;
@@ -15,8 +21,13 @@ export interface PBRTextureSet {
 }
 
 export function configureProceduralTextureQuality(opts: { maxDim?: number; maxAnisotropy?: number }) {
+  let raisedDim = false;
   if (typeof opts.maxDim === 'number' && opts.maxDim >= 64) {
-    configuredMaxDim = Math.min(512, Math.max(64, Math.floor(opts.maxDim)));
+    const nextDim = Math.min(1024, Math.max(64, Math.floor(opts.maxDim)));
+    if (nextDim > configuredMaxDim) {
+      raisedDim = true;
+    }
+    configuredMaxDim = nextDim;
   }
   if (typeof opts.maxAnisotropy === 'number' && opts.maxAnisotropy >= 1) {
     configuredAnisotropy = Math.min(16, Math.max(1, Math.floor(opts.maxAnisotropy)));
@@ -25,6 +36,27 @@ export function configureProceduralTextureQuality(opts: { maxDim?: number; maxAn
         tex.anisotropy = configuredAnisotropy;
         tex.needsUpdate = true;
       }
+    }
+  }
+  if (raisedDim && upgradeRegistry.size > 0) {
+    const gen = textureGeneration;
+    upgradeRegistry.forEach((reg, key) => {
+      const targetSize = getTargetTexSize(reg.requestedMaxSize);
+      if (targetSize > reg.currentSize && !queuedUpgradeKeys.has(key)) {
+        queuedUpgradeKeys.add(key);
+        lazyTaskQueue.push(() => {
+          queuedUpgradeKeys.delete(key);
+          if (gen !== textureGeneration) return;
+          const latestTarget = getTargetTexSize(reg.requestedMaxSize);
+          if (latestTarget > reg.currentSize && (textureCache[key + '_a'] || textureCache[key])) {
+            reg.currentSize = latestTarget;
+            reg.upgradeFn(latestTarget);
+          }
+        });
+      }
+    });
+    if (lazyTaskQueue.length > 0) {
+      scheduleLazyPump();
     }
   }
 }
@@ -40,7 +72,8 @@ export function getProceduralTextureStats(): { cachedTextures: number; pendingLa
 export function disposeProceduralTextures() {
   textureGeneration++;
   lazyTaskQueue.length = 0;
-  lazyUpgradedKeys.clear();
+  upgradeRegistry.clear();
+  queuedUpgradeKeys.clear();
   if (lazyTimerId !== null) {
     window.clearTimeout(lazyTimerId);
     lazyTimerId = null;
@@ -48,12 +81,6 @@ export function disposeProceduralTextures() {
   for (const key of Object.keys(textureCache)) {
     const tex = textureCache[key];
     if (tex) {
-      const bmp = tex.userData?.__compressedBitmap as ImageBitmap | undefined;
-      if (bmp && typeof bmp.close === 'function') {
-        try {
-          bmp.close();
-        } catch {}
-      }
       tex.dispose();
     }
     delete textureCache[key];
@@ -65,7 +92,7 @@ function getTargetTexSize(requested: number): number {
 }
 
 function getInitialTexSize(requested: number): number {
-  return Math.max(64, Math.min(requested, configuredMaxDim, 128));
+  return Math.max(64, Math.min(requested, configuredMaxDim, configuredMaxDim >= 512 ? 256 : 128));
 }
 
 function pumpLazyQueue() {
@@ -87,10 +114,10 @@ function scheduleLazyPump() {
   const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
   if (typeof ric === 'function') {
     lazyTimerId = window.setTimeout(() => {
-      ric(() => pumpLazyQueue(), { timeout: 200 });
-    }, 35);
+      ric(() => pumpLazyQueue(), { timeout: 220 });
+    }, 45);
   } else {
-    lazyTimerId = window.setTimeout(pumpLazyQueue, 45);
+    lazyTimerId = window.setTimeout(pumpLazyQueue, 55);
   }
 }
 
@@ -100,59 +127,27 @@ function enqueueLazyPBRUpgrade(
   requestedMaxSize: number,
   upgradeFn: (targetSize: number) => void
 ) {
+  const reg: UpgradeRegistration = {
+    currentSize: initialSize,
+    requestedMaxSize,
+    upgradeFn,
+  };
+  upgradeRegistry.set(key, reg);
+
   const targetSize = getTargetTexSize(requestedMaxSize);
-  if (targetSize <= initialSize || lazyUpgradedKeys.has(key)) return;
-  lazyUpgradedKeys.add(key);
+  if (targetSize <= initialSize || queuedUpgradeKeys.has(key)) return;
+  queuedUpgradeKeys.add(key);
   const gen = textureGeneration;
   lazyTaskQueue.push(() => {
+    queuedUpgradeKeys.delete(key);
     if (gen !== textureGeneration) return;
     const latestTarget = getTargetTexSize(requestedMaxSize);
-    if (latestTarget > initialSize && textureCache[key + '_a']) {
+    if (latestTarget > reg.currentSize && (textureCache[key + '_a'] || textureCache[key])) {
+      reg.currentSize = latestTarget;
       upgradeFn(latestTarget);
     }
   });
   scheduleLazyPump();
-}
-
-function compressCanvasToTextureAsync(canvas: HTMLCanvasElement, texture: THREE.CanvasTexture, isColor: boolean, gen: number) {
-  if (typeof canvas.toBlob !== 'function' || typeof createImageBitmap !== 'function') return;
-  const mime = isColor ? 'image/webp' : 'image/png';
-  const quality = isColor ? 0.85 : 0.92;
-  try {
-    canvas.toBlob(
-      (blob) => {
-        if (!blob || gen !== textureGeneration) {
-          canvas.width = 0;
-          canvas.height = 0;
-          return;
-        }
-        createImageBitmap(blob, { colorSpaceConversion: 'none' })
-          .then((bitmap) => {
-            if (gen !== textureGeneration) {
-              bitmap.close?.();
-              return;
-            }
-            const prevBmp = texture.userData?.__compressedBitmap as ImageBitmap | undefined;
-            texture.userData.__compressedBitmap = bitmap;
-            texture.image = bitmap as unknown as HTMLCanvasElement;
-            texture.needsUpdate = true;
-            if (prevBmp && prevBmp !== bitmap && typeof prevBmp.close === 'function') {
-              try {
-                prevBmp.close();
-              } catch {}
-            }
-            canvas.width = 0;
-            canvas.height = 0;
-          })
-          .catch(() => {
-            canvas.width = 0;
-            canvas.height = 0;
-          });
-      },
-      mime,
-      quality
-    );
-  } catch {}
 }
 
 function hash2D(x: number, y: number, seed: number): number {
@@ -164,8 +159,8 @@ function hash2D(x: number, y: number, seed: number): number {
  * Tileable periodic value noise on a toroidal integer grid of period `period`
  */
 function tileNoise(u: number, v: number, period: number, seed: number): number {
-  const gx = ((u % 1) + 1) % 1 * period;
-  const gy = ((v % 1) + 1) % 1 * period;
+  const gx = (((u % 1) + 1) % 1) * period;
+  const gy = (((v % 1) + 1) % 1) * period;
   const x0 = Math.floor(gx) % period;
   const y0 = Math.floor(gy) % period;
   const x1 = (x0 + 1) % period;
@@ -230,6 +225,9 @@ function makeCanvasTexture(
   texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
   texture.anisotropy = configuredAnisotropy;
   texture.needsUpdate = true;
   return texture;
@@ -243,10 +241,16 @@ function refreshExistingTexture(
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number, data: ImageData | null) => void,
   pixelMode = false
 ) {
+  const prevCanvas = texture.image as HTMLCanvasElement | undefined;
   const canvas = drawIntoCanvas(width, height, draw, pixelMode);
   texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.image = canvas;
+  texture.anisotropy = configuredAnisotropy;
   texture.needsUpdate = true;
+  if (prevCanvas && prevCanvas !== canvas && 'width' in prevCanvas) {
+    prevCanvas.width = 0;
+    prevCanvas.height = 0;
+  }
 }
 
 /**
@@ -388,22 +392,22 @@ export function getTerrainPBR(): PBRTextureSet {
     }
   };
 
-  const initSize = getInitialTexSize(512);
+  const initSize = getInitialTexSize(1024);
   const heights = new Float32Array(initSize * initSize);
   const roughs = new Float32Array(initSize * initSize);
   const albedo = makeCanvasTexture(initSize, initSize, true, (_ctx, w, _h, img) => buildTerrainFields(w, heights, roughs, img), true);
-  const normal = heightFieldToNormalTexture(heights, initSize, 2.8);
+  const normal = heightFieldToNormalTexture(heights, initSize, 3.2);
   const roughness = heightFieldToRoughnessTexture(roughs, initSize);
 
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
 
-  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+  enqueueLazyPBRUpgrade(key, initSize, 1024, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
     const hiR = new Float32Array(hiSize * hiSize);
     refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildTerrainFields(w, hiH, hiR, img), true);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.8, img), true);
+    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.2, img), true);
     refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
   });
 
@@ -453,22 +457,22 @@ export function getGrassPBR(groundColor: number = 0x3d7036): PBRTextureSet {
     }
   };
 
-  const initSize = getInitialTexSize(512);
+  const initSize = getInitialTexSize(1024);
   const heights = new Float32Array(initSize * initSize);
   const roughs = new Float32Array(initSize * initSize);
   const albedo = makeCanvasTexture(initSize, initSize, true, (_ctx, w, _h, img) => buildGrassFields(w, heights, roughs, img), true);
-  const normal = heightFieldToNormalTexture(heights, initSize, 3.0);
+  const normal = heightFieldToNormalTexture(heights, initSize, 3.3);
   const roughness = heightFieldToRoughnessTexture(roughs, initSize);
 
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
 
-  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+  enqueueLazyPBRUpgrade(key, initSize, 1024, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
     const hiR = new Float32Array(hiSize * hiSize);
     refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildGrassFields(w, hiH, hiR, img), true);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.0, img), true);
+    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.3, img), true);
     refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
   });
 
@@ -587,22 +591,22 @@ export function getWoodPBR(): PBRTextureSet {
     }
   };
 
-  const initSize = getInitialTexSize(512);
+  const initSize = getInitialTexSize(1024);
   const heights = new Float32Array(initSize * initSize);
   const roughs = new Float32Array(initSize * initSize);
   const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildWoodFields(w, heights, roughs, img), true);
-  const normal = heightFieldToNormalTexture(heights, initSize, 3.2);
+  const normal = heightFieldToNormalTexture(heights, initSize, 3.5);
   const roughness = heightFieldToRoughnessTexture(roughs, initSize);
 
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
 
-  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+  enqueueLazyPBRUpgrade(key, initSize, 1024, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
     const hiR = new Float32Array(hiSize * hiSize);
     refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildWoodFields(w, hiH, hiR, img), true);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.2, img), true);
+    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.5, img), true);
     refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
   });
 
@@ -650,22 +654,22 @@ export function getStonePBR(): PBRTextureSet {
     }
   };
 
-  const initSize = getInitialTexSize(512);
+  const initSize = getInitialTexSize(1024);
   const heights = new Float32Array(initSize * initSize);
   const roughs = new Float32Array(initSize * initSize);
   const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildStoneFields(w, heights, roughs, img), true);
-  const normal = heightFieldToNormalTexture(heights, initSize, 3.4);
+  const normal = heightFieldToNormalTexture(heights, initSize, 3.6);
   const roughness = heightFieldToRoughnessTexture(roughs, initSize);
 
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
 
-  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+  enqueueLazyPBRUpgrade(key, initSize, 1024, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
     const hiR = new Float32Array(hiSize * hiSize);
     refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildStoneFields(w, hiH, hiR, img), true);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.4, img), true);
+    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.6, img), true);
     refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
   });
 
@@ -791,7 +795,7 @@ export function getBrushedMetalPBR(baseHex = 0x7a8594): PBRTextureSet {
 }
 
 export function getBrickPBR(brickHex = 0x8a4234): PBRTextureSet {
-  const key = `brick_v2_${brickHex}`;
+  const key = `brick_v3_${brickHex}`;
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -799,123 +803,75 @@ export function getBrickPBR(brickHex = 0x8a4234): PBRTextureSet {
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(256);
   const [br, bg, bb] = hexToRgb(brickHex);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
+  const buildBrickFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    const rows = 8;
+    const cols = 4;
+    const rowH = w / rows;
+    const colW = w / cols;
+    const mortarW = Math.max(1.2, w / 108);
+    for (let y = 0; y < w; y++) {
+      const rIdx = Math.floor(y / rowH);
+      const ry = y % rowH;
+      const stagger = (rIdx % 2) * (colW * 0.5);
+      for (let x = 0; x < w; x++) {
+        const sx = (x + stagger) % w;
+        const cIdx = Math.floor(sx / colW);
+        const rx = sx % colW;
+        const isMortar = ry < mortarW || rx < mortarW;
+        const fine = tileFBM(x / w, y / w, 16, 3, 401);
+        const chip = hash2D(x, y, 419);
+        const brickTone = 0.84 + hash2D(cIdx, rIdx, 409) * 0.3;
 
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      const rows = 8;
-      const cols = 4;
-      const rowH = w / rows;
-      const colW = w / cols;
-      const mortarW = Math.max(1.1, w / 116);
-      for (let y = 0; y < w; y++) {
-        const rIdx = Math.floor(y / rowH);
-        const ry = y % rowH;
-        const stagger = (rIdx % 2) * (colW * 0.5);
-        for (let x = 0; x < w; x++) {
-          const sx = (x + stagger) % w;
-          const cIdx = Math.floor(sx / colW);
-          const rx = sx % colW;
-          const isMortar = ry < mortarW || rx < mortarW;
-          const fine = tileFBM(x / w, y / w, 16, 3, 401);
-          const brickTone = 0.84 + hash2D(cIdx, rIdx, 409) * 0.3;
-
-          if (isMortar) {
-            heights[y * w + x] = 0.18 + fine * 0.08;
-            const m = 158 + fine * 28;
-            const idx = (y * w + x) * 4;
-            d[idx] = clampByte(m);
-            d[idx + 1] = clampByte(m - 4);
-            d[idx + 2] = clampByte(m - 10);
-            d[idx + 3] = 255;
-            roughs[y * w + x] = 0.94;
-          } else {
-            heights[y * w + x] = 0.65 + fine * 0.35;
-            const shade = brickTone * (0.86 + fine * 0.24);
-            const idx = (y * w + x) * 4;
-            d[idx] = clampByte(br * shade);
-            d[idx + 1] = clampByte(bg * shade);
-            d[idx + 2] = clampByte(bb * shade);
-            d[idx + 3] = 255;
-            roughs[y * w + x] = 0.8 + (1 - fine) * 0.14;
-          }
-        }
-      }
-    },
-    true
-  );
-
-  const normal = heightFieldToNormalTexture(heights, size, 3.2);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
-  textureCache[key + '_a'] = albedo;
-  textureCache[key + '_n'] = normal;
-  textureCache[key + '_r'] = roughness;
-  return { albedo, normal, roughness };
-}
-
-export function getConcretePBR(baseHex = 0xc5ccd4): PBRTextureSet {
-  const key = `concrete_v2_${baseHex}`;
-  if (textureCache[key + '_a']) {
-    return {
-      albedo: textureCache[key + '_a'],
-      normal: textureCache[key + '_n'],
-      roughness: textureCache[key + '_r'],
-    };
-  }
-  const size = getTargetTexSize(256);
-  const [br, bg, bb] = hexToRgb(baseHex);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
-
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      const seamStep = Math.max(32, w >> 1);
-      for (let y = 0; y < w; y++) {
-        const seamY = y % seamStep < 2;
-        for (let x = 0; x < w; x++) {
-          const seamX = x % seamStep < 2;
-          const fine = tileFBM(x / w, y / w, 12, 4, 503);
-          const pore = hash2D(x, y, 509);
-          let hVal = fine * 0.75 + pore * 0.25;
-          if (seamX || seamY) hVal *= 0.35;
-          heights[y * w + x] = hVal;
-
-          const shade = seamX || seamY ? 0.72 : 0.88 + hVal * 0.2;
+        if (isMortar) {
+          heights[y * w + x] = 0.16 + fine * 0.08;
+          const m = 152 + fine * 28;
+          const idx = (y * w + x) * 4;
+          d[idx] = clampByte(m);
+          d[idx + 1] = clampByte(m - 4);
+          d[idx + 2] = clampByte(m - 10);
+          d[idx + 3] = 255;
+          roughs[y * w + x] = 0.95;
+        } else {
+          heights[y * w + x] = 0.65 + fine * 0.28 + chip * 0.07;
+          const shade = brickTone * (0.86 + fine * 0.24);
           const idx = (y * w + x) * 4;
           d[idx] = clampByte(br * shade);
           d[idx + 1] = clampByte(bg * shade);
           d[idx + 2] = clampByte(bb * shade);
           d[idx + 3] = 255;
-          roughs[y * w + x] = 0.72 + (1 - fine) * 0.22;
+          roughs[y * w + x] = 0.78 + (1 - fine) * 0.16;
         }
       }
-    },
-    true
-  );
+    }
+  };
 
-  const normal = heightFieldToNormalTexture(heights, size, 1.8);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildBrickFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 3.4);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
+
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildBrickFields(w, hiH, hiR, img), true);
+    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.4, img), true);
+    refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
+  });
+
   return { albedo, normal, roughness };
 }
 
-export function getAsphaltPBR(): PBRTextureSet {
-  const key = 'asphalt_pbr_v2';
+export function getConcretePBR(baseHex = 0xc5ccd4): PBRTextureSet {
+  const key = `concrete_v3_${baseHex}`;
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -923,42 +879,112 @@ export function getAsphaltPBR(): PBRTextureSet {
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(256);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
+  const [br, bg, bb] = hexToRgb(baseHex);
+  const buildConcreteFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    const seamStep = Math.max(32, w >> 1);
+    for (let y = 0; y < w; y++) {
+      const seamY = y % seamStep < 2;
+      const v = y / w;
+      for (let x = 0; x < w; x++) {
+        const seamX = x % seamStep < 2;
+        const u = x / w;
+        const fine = tileFBM(u, v, 14, 4, 503);
+        const micro = tileNoise(u, v, 48, 521);
+        const pore = hash2D(x, y, 509);
+        let hVal = fine * 0.62 + micro * 0.22 + pore * 0.16;
+        if (seamX || seamY) hVal *= 0.3;
+        heights[y * w + x] = hVal;
 
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      for (let y = 0; y < w; y++) {
-        for (let x = 0; x < w; x++) {
-          const grit = hash2D(x, y, 601);
-          const wear = tileFBM(x / w, y / w, 6, 3, 607);
-          const hVal = grit * 0.65 + wear * 0.35;
-          heights[y * w + x] = hVal;
-
-          const base = 34 + grit * 26 + wear * 12;
-          const idx = (y * w + x) * 4;
-          d[idx] = clampByte(base);
-          d[idx + 1] = clampByte(base + 1);
-          d[idx + 2] = clampByte(base + 4);
-          d[idx + 3] = 255;
-          roughs[y * w + x] = 0.72 + grit * 0.22;
-        }
+        const shade = seamX || seamY ? 0.72 : 0.87 + hVal * 0.22;
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(br * shade);
+        d[idx + 1] = clampByte(bg * shade);
+        d[idx + 2] = clampByte(bb * shade);
+        d[idx + 3] = 255;
+        roughs[y * w + x] = 0.72 + (1 - fine) * 0.22;
       }
-    },
-    true
-  );
+    }
+  };
 
-  const normal = heightFieldToNormalTexture(heights, size, 2.5);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildConcreteFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 2.1);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
+
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildConcreteFields(w, hiH, hiR, img), true);
+    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.1, img), true);
+    refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
+  });
+
+  return { albedo, normal, roughness };
+}
+
+export function getAsphaltPBR(): PBRTextureSet {
+  const key = 'asphalt_pbr_v3';
+  if (textureCache[key + '_a']) {
+    return {
+      albedo: textureCache[key + '_a'],
+      normal: textureCache[key + '_n'],
+      roughness: textureCache[key + '_r'],
+    };
+  }
+  const buildAsphaltFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    for (let y = 0; y < w; y++) {
+      const v = y / w;
+      for (let x = 0; x < w; x++) {
+        const u = x / w;
+        const grit = hash2D(x, y, 601);
+        const aggregate = tileNoise(u, v, 56, 613);
+        const wear = tileFBM(u, v, 6, 3, 607);
+        const crackNoise = Math.abs(tileFBM(u, v, 4, 3, 631) - 0.5);
+        const isCrack = crackNoise < 0.016;
+        const hVal = isCrack ? 0.12 : grit * 0.45 + aggregate * 0.3 + wear * 0.25;
+        heights[y * w + x] = hVal;
+
+        const micaGlint = grit > 0.965 ? 14 : 0;
+        const base = isCrack ? 20 : 32 + grit * 20 + aggregate * 14 + wear * 12 + micaGlint;
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(base);
+        d[idx + 1] = clampByte(base + 1);
+        d[idx + 2] = clampByte(base + 4);
+        d[idx + 3] = 255;
+        roughs[y * w + x] = isCrack ? 0.46 : 0.72 + grit * 0.22;
+      }
+    }
+  };
+
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildAsphaltFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 2.8);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
+
+  textureCache[key + '_a'] = albedo;
+  textureCache[key + '_n'] = normal;
+  textureCache[key + '_r'] = roughness;
+
+  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildAsphaltFields(w, hiH, hiR, img), true);
+    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.8, img), true);
+    refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
+  });
+
   return { albedo, normal, roughness };
 }
 
@@ -1284,24 +1310,36 @@ export function getZombieFleshPBR(isBrute = false): PBRTextureSet {
 // ============================================================================
 
 export function getWaterRippleNormalMap(_time = 0): THREE.CanvasTexture {
-  const key = 'water_ripple_v2';
+  const key = 'water_ripple_v3';
   if (textureCache[key]) return textureCache[key];
 
-  const size = getTargetTexSize(256);
-  const heights = new Float32Array(size * size);
-  for (let y = 0; y < size; y++) {
-    const v = y / size;
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      // Seamless multi-wave Gerstner ripple interference + micro capillary chop
-      const w1 = Math.sin((u * 4 + v * 2) * Math.PI * 2);
-      const w2 = Math.cos((u * 3 - v * 5) * Math.PI * 2) * 0.6;
-      const w3 = tileFBM(u, v, 8, 3, 1103) * 1.4;
-      heights[y * size + x] = (w1 + w2) * 0.25 + w3 * 0.5;
+  const buildRipples = (w: number, heights: Float32Array) => {
+    for (let y = 0; y < w; y++) {
+      const v = y / w;
+      for (let x = 0; x < w; x++) {
+        const u = x / w;
+        // Seamless multi-wave Gerstner ripple interference + fine capillary chop
+        const w1 = Math.sin((u * 4 + v * 2) * Math.PI * 2);
+        const w2 = Math.cos((u * 3 - v * 5) * Math.PI * 2) * 0.6;
+        const w3 = Math.sin((u * 7 - v * 4) * Math.PI * 2) * 0.25;
+        const w4 = tileFBM(u, v, 10, 4, 1103) * 1.45;
+        heights[y * w + x] = (w1 + w2 + w3) * 0.22 + w4 * 0.48;
+      }
     }
-  }
-  const normal = heightFieldToNormalTexture(heights, size, 2.2);
+  };
+
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  buildRipples(initSize, heights);
+  const normal = heightFieldToNormalTexture(heights, initSize, 2.4);
   textureCache[key] = normal;
+
+  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    buildRipples(hiSize, hiH);
+    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.4, img), true);
+  });
+
   return normal;
 }
 

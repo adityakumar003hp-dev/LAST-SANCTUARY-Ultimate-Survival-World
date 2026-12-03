@@ -133,18 +133,22 @@ export function loadCareerStats(): CareerStats {
   try {
     const raw = localStorage.getItem(CAREER_STATS_KEY);
     if (!raw) return { ...DEFAULT_CAREER_STATS };
-    const parsed = JSON.parse(raw) as Partial<CareerStats>;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ...DEFAULT_CAREER_STATS };
+    }
+    const obj = parsed as Partial<CareerStats>;
     return {
-      highestDay: Math.max(1, Number(parsed.highestDay) || 1),
-      zombiesDefeated: Math.max(0, Number(parsed.zombiesDefeated) || 0),
-      hordesSurvived: Math.max(0, Number(parsed.hordesSurvived) || 0),
-      structuresBuilt: Math.max(0, Number(parsed.structuresBuilt) || 0),
-      speciesLogged: Math.max(0, Number(parsed.speciesLogged) || 0),
-      survivorsRescued: Math.max(0, Number(parsed.survivorsRescued) || 0),
-      highestLevel: Math.max(1, Number(parsed.highestLevel) || 1),
-      resourcesHarvested: Math.max(0, Number(parsed.resourcesHarvested) || 0),
-      missionsCompleted: Math.max(0, Number(parsed.missionsCompleted) || 0),
-      savesCreated: Math.max(0, Number(parsed.savesCreated) || 0),
+      highestDay: Math.max(1, Number(obj.highestDay) || 1),
+      zombiesDefeated: Math.max(0, Number(obj.zombiesDefeated) || 0),
+      hordesSurvived: Math.max(0, Number(obj.hordesSurvived) || 0),
+      structuresBuilt: Math.max(0, Number(obj.structuresBuilt) || 0),
+      speciesLogged: Math.max(0, Number(obj.speciesLogged) || 0),
+      survivorsRescued: Math.max(0, Number(obj.survivorsRescued) || 0),
+      highestLevel: Math.max(1, Number(obj.highestLevel) || 1),
+      resourcesHarvested: Math.max(0, Number(obj.resourcesHarvested) || 0),
+      missionsCompleted: Math.max(0, Number(obj.missionsCompleted) || 0),
+      savesCreated: Math.max(0, Number(obj.savesCreated) || 0),
     };
   } catch {
     return { ...DEFAULT_CAREER_STATS };

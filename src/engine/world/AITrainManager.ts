@@ -1718,8 +1718,16 @@ export class AITrainManager {
     this.isPilotSeated = false;
     // Step safely out onto the platform adjacent to the player's current carriage
     const exitWorldX = train.x + train.direction * this.playerLocalPos.x;
-    const exitGroundY = this.trackSurfaceY(exitWorldX, train.z + 4.2);
-    playerPosOut.set(exitWorldX, exitGroundY + 0.65, train.z + 4.2);
+    const nearestStationX = Math.round(exitWorldX / STATION_SPACING) * STATION_SPACING;
+    const isAlongStationPlatform = Math.abs(exitWorldX - nearestStationX) <= 88;
+    const exitZ = train.z + 5.2;
+    const trackY = this.trackSurfaceY(exitWorldX, train.z);
+    if (isAlongStationPlatform) {
+      playerPosOut.set(exitWorldX, trackY + 1.02, exitZ);
+    } else {
+      const groundY = Math.max(this.trackSurfaceY(exitWorldX, exitZ), getTerrainHeight(exitWorldX, exitZ, this.worldSeed));
+      playerPosOut.set(exitWorldX, groundY + 0.15, exitZ);
+    }
     this.activePassengerTrain = null;
     this.activeDrivableTrain = null;
     soundEngine.playGateToggle(false);

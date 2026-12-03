@@ -210,9 +210,17 @@ export class InteriorStreamingManager {
     return INTERIOR_BASE_Y + 0.1;
   }
 
-  public getInteriorCeilingY(): number {
+  public getInteriorCeilingY(playerY?: number): number {
     if (!this.activeSession) return 0;
-    return INTERIOR_BASE_Y + this.activeSession.floors * this.activeSession.floorHeight;
+    const sess = this.activeSession;
+    if (
+      sess.floors >= 2 &&
+      playerY !== undefined &&
+      playerY < INTERIOR_BASE_Y + sess.floorHeight - 0.65
+    ) {
+      return INTERIOR_BASE_Y + sess.floorHeight;
+    }
+    return INTERIOR_BASE_Y + sess.floors * sess.floorHeight;
   }
 
   public getInteriorBounds(): {

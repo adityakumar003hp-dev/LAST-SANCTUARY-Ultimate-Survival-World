@@ -75,7 +75,18 @@ export const FriendInteractionModal: React.FC<FriendInteractionModalProps> = ({
       try {
         const saved = localStorage.getItem(storageKey);
         if (saved) {
-          setChatHistory(JSON.parse(saved));
+          const parsed: unknown = JSON.parse(saved);
+          const valid = Array.isArray(parsed)
+            ? parsed.filter(
+                (line): line is ChatLine =>
+                  !!line &&
+                  typeof line === 'object' &&
+                  ((line as ChatLine).from === 'you' || (line as ChatLine).from === 'friend') &&
+                  typeof (line as ChatLine).text === 'string' &&
+                  typeof (line as ChatLine).time === 'string'
+              )
+            : [];
+          setChatHistory(valid);
         } else {
           setChatHistory([
             {

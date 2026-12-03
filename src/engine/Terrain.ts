@@ -383,6 +383,7 @@ export class WorldTerrain {
       pillar.position.set(px, py + 1.6, pz);
       pillar.castShadow = !this.isConstrained;
       pillar.receiveShadow = !this.isConstrained;
+      pillar.userData.__ruinPillar = true;
       this.scene.add(pillar);
     });
 
@@ -427,15 +428,23 @@ export class WorldTerrain {
     const mesh = this.resourceMeshes.get(resourceId);
 
     if (mesh) {
-      // Impact shake
-      mesh.rotation.z += (Math.random() - 0.5) * 0.15;
-      setTimeout(() => {
-        if (mesh) mesh.rotation.z = 0;
+      // Impact shake with stale-timer guard (no ratcheting rotation)
+      const prevTimer = mesh.userData.__wobbleTimer as number | undefined;
+      if (prevTimer) window.clearTimeout(prevTimer);
+      mesh.rotation.z = (Math.random() - 0.5) * 0.15;
+      mesh.userData.__wobbleTimer = window.setTimeout(() => {
+        if (mesh.parent) mesh.rotation.z = 0;
+        delete mesh.userData.__wobbleTimer;
       }, 100);
 
       // Depleted
       if (res.health <= 0) {
+        if (mesh.userData.__wobbleTimer) {
+          window.clearTimeout(mesh.userData.__wobbleTimer);
+          delete mesh.userData.__wobbleTimer;
+        }
         this.scene.remove(mesh);
+        this.disposeObjectResources(mesh);
         this.resourceMeshes.delete(resourceId);
         this.resources = this.resources.filter((r) => r.id !== resourceId);
       }
@@ -444,11 +453,29 @@ export class WorldTerrain {
     return res;
   }
 
+  private disposeObjectResources(root: THREE.Object3D) {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (obj.geometry && !obj.geometry.userData?.__sharedResource) {
+          obj.geometry.dispose();
+        }
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (mat && !mat.userData?.__sharedResource) {
+            mat.dispose();
+          }
+        }
+      }
+    });
+  }
+
   public dispose() {
     this.scene.remove(this.mesh);
     this.scene.remove(this.waterMesh);
     this.mesh.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
     this.waterMesh.geometry.dispose();
+    (this.waterMesh.material as THREE.Material).dispose();
 
     if (this.grassMeadow) {
       this.scene.remove(this.grassMeadow);
@@ -457,8 +484,22 @@ export class WorldTerrain {
       this.grassMeadow = null;
     }
 
+    const toRemovePillars: THREE.Object3D[] = [];
+    this.scene.traverse((obj) => {
+      if (obj.userData?.__ruinPillar) toRemovePillars.push(obj);
+    });
+    toRemovePillars.forEach((p) => {
+      this.scene.remove(p);
+      this.disposeObjectResources(p);
+    });
+
     this.resourceMeshes.forEach((mesh) => {
+      if (mesh.userData.__wobbleTimer) {
+        window.clearTimeout(mesh.userData.__wobbleTimer);
+        delete mesh.userData.__wobbleTimer;
+      }
       this.scene.remove(mesh);
+      this.disposeObjectResources(mesh);
     });
     this.resourceMeshes.clear();
   }

@@ -262,6 +262,9 @@ export class GameEngine {
   private frameId: number = 0;
   private loopTickFn: ((timestamp?: number) => void) | null = null;
   private lastRenderedFramePerfTime: number = 0;
+  private smoothedDelta: number = 0.0167;
+  private lastLoopErrorLogMs: number = 0;
+  private shadowRefreshCooldown: number = 0;
   private shadowMapDirty: boolean = true;
   private lastShadowSunPos = new THREE.Vector3(-9999, -9999, -9999);
   private lastShadowTargetPos = new THREE.Vector3(-9999, -9999, -9999);
@@ -398,6 +401,7 @@ export class GameEngine {
 
   // Software WebGL & context-loss state
   public isSoftwareGl: boolean = false;
+  public isDisposed: boolean = false;
   private isContextLost: boolean = false;
   private onWebGLContextLost: ((e: Event) => void) | null = null;
   private onWebGLContextRestored: (() => void) | null = null;
@@ -514,6 +518,7 @@ export class GameEngine {
       if (this.dirLight) this.dirLight.castShadow = false;
     };
     this.onWebGLContextRestored = () => {
+      if (this.isDisposed) return;
       this.isContextLost = false;
       console.info('WebGL context restored — reinitializing safe render pipeline');
       this.graphicsManager.handleContextRestored();
@@ -929,6 +934,7 @@ export class GameEngine {
   }
 
   private onVisibilityChange = () => {
+    if (this.isDisposed) return;
     if (document.hidden) {
       this.graphicsManager.cancelScheduledFrame();
       this.clock.reset();
@@ -943,7 +949,7 @@ export class GameEngine {
   };
 
   public setPaused(paused: boolean) {
-    if (this.isPaused === paused) return;
+    if (this.isDisposed || this.isPaused === paused) return;
     this.isPaused = paused;
     if (paused) {
       this.graphicsManager.cancelScheduledFrame();
@@ -977,30 +983,29 @@ export class GameEngine {
   }
 
   public setBaseFov(fov: number) {
-    this.baseFov = THREE.MathUtils.clamp(fov, 55, 100);
+    const safeFov = Number.isFinite(fov) ? fov : 70;
+    this.baseFov = THREE.MathUtils.clamp(safeFov, 55, 100);
     const w = this.lastWidth || Math.max(this.container?.clientWidth || window.innerWidth, 280);
     const h = this.lastHeight || Math.max(this.container?.clientHeight || window.innerHeight, 240);
     this.updateCameraProjection(w, h);
   }
 
   private onOrientationChange = () => {
-    window.setTimeout(() => this.onResize(), 60);
-    window.setTimeout(() => this.onResize(), 220);
+    window.setTimeout(() => { if (!this.isDisposed) this.onResize(); }, 60);
+    window.setTimeout(() => { if (!this.isDisposed) this.onResize(); }, 220);
   };
 
   public onResize = () => {
-    if (!this.container) return;
+    if (this.isDisposed || !this.container) return;
     const w = Math.max(this.container.clientWidth || window.innerWidth, 280);
     const h = Math.max(this.container.clientHeight || window.innerHeight, 240);
     if (w === this.lastWidth && h === this.lastHeight) return;
     this.lastWidth = w;
     this.lastHeight = h;
     this.updateCameraProjection(w, h);
-    this.applySafePixelRatio();
     this.renderer.setSize(w, h);
-    if (this.composer) {
-      this.applySafePixelRatio();
-    }
+    const eff = this.graphicsManager.getEffectiveTarget(window.devicePixelRatio || 1, Boolean(this.composer));
+    this.applySafePixelRatio(eff.dynamicResolutionScale, eff.dynamicResolutionEnabled);
   };
 
   private targetDesiredDpr: number = 1.0;
@@ -1050,7 +1055,12 @@ export class GameEngine {
       this.composer.setPixelRatio(this.renderer.getPixelRatio());
       this.composer.setSize(w, h);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.18, 0.38, 0.91);
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.round(w * 0.5)), Math.max(1, Math.round(h * 0.5))),
+        0.18,
+        0.38,
+        0.91
+      );
       this.composer.addPass(this.bloomPass);
       this.cinematicPass = new ShaderPass(CinematicPostShader);
       this.composer.addPass(this.cinematicPass);
@@ -1084,8 +1094,8 @@ export class GameEngine {
         this.composer.setSize(w, h);
         if (this.bloomPass) {
           this.bloomPass.resolution.set(
-            Math.max(1, Math.round(w * internalDpr)),
-            Math.max(1, Math.round(h * internalDpr))
+            Math.max(1, Math.round(w * internalDpr * 0.5)),
+            Math.max(1, Math.round(h * internalDpr * 0.5))
           );
         }
       }
@@ -1151,6 +1161,7 @@ export class GameEngine {
   }
 
   public applyGraphicsConfiguration(forceChunkSync = false) {
+    if (this.isDisposed) return;
     const rawDpr = window.devicePixelRatio || 1;
     const probe = this.graphicsManager.getEffectiveTarget(rawDpr, true);
     const wantsComposer = !this.isSoftwareGl && probe.postProcessingEnabled;
@@ -1220,17 +1231,25 @@ export class GameEngine {
       this.cinematicPass.uniforms.uSunShaftIntensity.value = effective.sunShaftIntensity;
     }
     if (this.upscalePass) {
-      this.upscalePass.enabled = this.usePostProcessing && effective.dynamicResolutionEnabled && effective.upscaleSharpening > 0.01;
+      this.upscalePass.enabled = this.usePostProcessing && effective.upscaleSharpening > 0.01;
       this.upscalePass.uniforms.uSharpness.value = effective.upscaleSharpening;
     }
 
     // Particles, Anisotropy, Texture Resolution & Chunk Streaming
+    const can1024Tex =
+      !this.isSoftwareGl &&
+      !this.graphicsManager.caps.isMobile &&
+      this.graphicsManager.caps.deviceMemoryGb >= 6 &&
+      (this.activeQualityMode === 'ultra_5x' || this.activeQualityMode === 'absolute_realism') &&
+      this.graphicsManager.governorLevel === 0;
     const targetTexMax =
       this.activeQualityMode === 'performance' || effective.chunkQuality === 'low' || this.isSoftwareGl
         ? 128
-        : this.activeQualityMode === 'balanced'
+        : this.activeQualityMode === 'balanced' || this.graphicsManager.caps.isMobile
           ? 256
-          : Math.min(512, this.maxTextureDim);
+          : can1024Tex
+            ? Math.min(1024, this.maxTextureDim)
+            : Math.min(512, this.maxTextureDim);
     configureProceduralTextureQuality({
       maxDim: targetTexMax,
       maxAnisotropy: effective.anisotropy,
@@ -1366,28 +1385,38 @@ export class GameEngine {
 
       const workStart = performance.now();
 
-      // Strict bounded timestep (max 0.05s = 50ms) prevents physics tunneling / simulation death
-      this.clock.update(now);
-      const delta = Math.min(0.05, this.clock.getDelta());
-      this.update(delta, rawElapsed);
+      try {
+        // Strict bounded & smoothed timestep (max 0.05s = 50ms) eliminates jitter & prevents physics tunneling
+        this.clock.update(now);
+        const rawDelta = Math.min(0.05, Math.max(0.001, this.clock.getDelta()));
+        this.smoothedDelta = rawDelta > 0.035 ? rawDelta : THREE.MathUtils.lerp(this.smoothedDelta, rawDelta, 0.55);
+        const delta = Math.min(0.05, Math.max(0.001, this.smoothedDelta));
+        this.shadowRefreshCooldown = Math.max(0, this.shadowRefreshCooldown - rawElapsed);
+        this.update(delta, rawElapsed);
 
-      // Single per-frame camera matrix update shared by frustum culling and renderer
-      this.camera.updateMatrixWorld();
-      this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
+        // Single per-frame camera matrix update shared by frustum culling and renderer
+        this.camera.updateMatrixWorld();
+        this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
 
-      this.updateLocalLightBudget(false, delta);
-      this.updateWorldFrustumCulling();
-      if (this.usePostProcessing && this.composer) {
-        try {
-          this.composer.render();
-        } catch (err) {
-          console.warn('Post-processing render failed — falling back to direct WebGL renderer:', err);
-          this.usePostProcessing = false;
-          this.atmosphericSky?.setPostProcessingActive(false);
+        this.updateLocalLightBudget(false, delta);
+        this.updateWorldFrustumCulling();
+        if (this.usePostProcessing && this.composer) {
+          try {
+            this.composer.render();
+          } catch (err) {
+            console.warn('Post-processing render failed — falling back to direct WebGL renderer:', err);
+            this.usePostProcessing = false;
+            this.atmosphericSky?.setPostProcessingActive(false);
+            this.renderer.render(this.scene, this.camera);
+          }
+        } else {
           this.renderer.render(this.scene, this.camera);
         }
-      } else {
-        this.renderer.render(this.scene, this.camera);
+      } catch (loopErr) {
+        if (now - this.lastLoopErrorLogMs > 3000) {
+          this.lastLoopErrorLogMs = now;
+          console.error('Recovered from frame execution error:', loopErr);
+        }
       }
 
       const frameWorkMs = performance.now() - workStart;
@@ -1410,7 +1439,7 @@ export class GameEngine {
         this.applyGraphicsConfiguration(false);
       }
 
-      if (this.isRunning && !document.hidden && !this.isPaused) {
+      if (this.isRunning && !document.hidden && !this.isPaused && !this.isContextLost) {
         this.graphicsManager.scheduleNextFrame(tick, this.renderer, false);
       }
     };
@@ -1683,7 +1712,13 @@ export class GameEngine {
           THREE.MathUtils.clamp(sy, -0.5, 1.5)
         );
         const baseShaft =
-          this.activeQualityMode === 'ultra_5x' ? 0.24 : this.activeQualityMode === 'quality' ? 0.18 : 0.10;
+          this.activeQualityMode === 'absolute_realism'
+            ? 0.28
+            : this.activeQualityMode === 'ultra_5x'
+              ? 0.24
+              : this.activeQualityMode === 'quality'
+                ? 0.18
+                : 0.10;
         const dayVis = this.isNight ? 0.28 : 1.0;
         const overcastAtten = Math.max(0, 1.0 - wx.overcast * 0.65);
         this.cinematicPass.uniforms.uSunShaftIntensity.value =
@@ -2000,10 +2035,7 @@ export class GameEngine {
       this.chunkManager.activeChunks.has('-1_0') &&
       this.chunkManager.activeChunks.has('0_-1') &&
       this.chunkManager.activeChunks.has('-1_-1');
-    const showStarterTerrain =
-      !originChunksLoaded ||
-      distanceFromStarter <= 180 ||
-      Math.hypot(this.player.position.x, this.player.position.z) <= 180;
+    const showStarterTerrain = !originChunksLoaded;
     this.terrain.mesh.visible = showStarterTerrain;
     this.terrain.waterMesh.visible = showStarterTerrain;
     if (this.terrain.grassMeadow) this.terrain.grassMeadow.visible = showStarterTerrain;
@@ -2376,14 +2408,20 @@ export class GameEngine {
       }
     );
 
-    // Companion combat assist against attacking zombies
+    // Companion combat assist against attacking zombies (zero-alloc scan)
     if (this.wildlifeManager.companionState && this.wildlifeManager.companionState.state !== 'stay') {
-      const nearestZombie = this.zombieMgr.zombies.find((z) => {
-        const d = Math.hypot(z.position[0] - this.player.position.x, z.position[2] - this.player.position.z);
-        return d < 10.0 && z.state !== 'dead';
-      });
-      if (nearestZombie) {
-        this.zombieMgr.damageZombie(nearestZombie.id, 25 * delta, 1.0);
+      const zList = this.zombieMgr.zombies;
+      const px = this.player.position.x;
+      const pz = this.player.position.z;
+      for (let zi = 0; zi < zList.length; zi++) {
+        const z = zList[zi];
+        if (z.state === 'dead') continue;
+        const dx = z.position[0] - px;
+        const dz = z.position[2] - pz;
+        if (dx * dx + dz * dz < 100) {
+          this.zombieMgr.damageZombie(z.id, 25 * delta, 1.0);
+          break;
+        }
       }
     }
 
@@ -2463,10 +2501,22 @@ export class GameEngine {
         this.callbacks.onTimeChange(displayMinute, this.dayCount, this.isNight, this.isDusk);
       }
 
-      // Boss health bar telemetry (diff-checked)
-      const activeBoss = this.zombieMgr.zombies.find(
-        (z) => z.isBoss && z.state !== 'dead' && Math.hypot(z.position[0] - this.player.position.x, z.position[2] - this.player.position.z) < 75
-      );
+      // Boss health bar telemetry (diff-checked, zero-alloc scan)
+      let activeBoss: typeof this.zombieMgr.zombies[number] | null = null;
+      const zAll = this.zombieMgr.zombies;
+      const px = this.player.position.x;
+      const pz = this.player.position.z;
+      for (let zi = 0; zi < zAll.length; zi++) {
+        const z = zAll[zi];
+        if (z.isBoss && z.state !== 'dead') {
+          const dx = z.position[0] - px;
+          const dz = z.position[2] - pz;
+          if (dx * dx + dz * dz < 75 * 75) {
+            activeBoss = z;
+            break;
+          }
+        }
+      }
       const bossKey = activeBoss
         ? `${activeBoss.bossTitle || 'Alpha Mutant'}|${Math.round(activeBoss.health)}|${Math.round(activeBoss.maxHealth)}`
         : 'none';
@@ -2758,15 +2808,20 @@ export class GameEngine {
         (apt.garageShutterOpen ? 8 : 0)
       : 0;
     const isCinematicShadowMode = Boolean(this.prologueManager?.cinematicCam?.isCinematicActive);
-    const moveThresholdSq = isCinematicShadowMode ? 196 : 2.25;
+    const moveThresholdSq = isCinematicShadowMode
+      ? 196
+      : Boolean(this.vehicleManager?.activeVehicleId)
+        ? 12.25
+        : 4.0;
     const playerMovedSq = shadowAnchor.distanceToSquared(this.lastShadowTargetPos);
     const sunMovedSq = GameEngine._tmpVecA.distanceToSquared(this.lastShadowSunPos);
-    const shouldRefreshShadows =
+    const urgentShadowChange =
       this.shadowMapDirty ||
-      playerMovedSq >= moveThresholdSq ||
-      sunMovedSq >= 0.64 ||
       structCount !== this.lastShadowStructCount ||
       doorMask !== this.lastShadowDoorMask;
+    const shouldRefreshShadows =
+      urgentShadowChange ||
+      (this.shadowRefreshCooldown <= 0 && (playerMovedSq >= moveThresholdSq || sunMovedSq >= 0.9));
 
     if (shouldRefreshShadows) {
       this.dirLight.position.copy(GameEngine._tmpVecA);
@@ -2777,6 +2832,7 @@ export class GameEngine {
       this.lastShadowStructCount = structCount;
       this.lastShadowDoorMask = doorMask;
       this.shadowMapDirty = false;
+      this.shadowRefreshCooldown = urgentShadowChange ? 0.04 : 0.14;
       if (this.renderer.shadowMap.enabled) {
         this.renderer.shadowMap.needsUpdate = true;
       }
@@ -5254,6 +5310,9 @@ export class GameEngine {
     this.player.avatarGroup.visible = this.player.cameraView !== 'first';
     this.player.position.x = vPos[0] + 2.2;
     this.player.position.z = vPos[2];
+    const exitTerrainY = getTerrainHeight(this.player.position.x, this.player.position.z, this.player.worldSeed);
+    this.player.position.y = Math.max(vPos[1] + 0.15, exitTerrainY);
+    this.player.velocity.set(0, 0, 0);
     this.player.yaw = vRotY + Math.PI;
     this.player.pitch = THREE.MathUtils.clamp(this.player.pitch, -0.5, 0.5);
     this.player.snapCameraToCurrentAngles();
@@ -5820,6 +5879,7 @@ export class GameEngine {
       }
       const saveData = buildSaveForSlot(slotId, resolvedName);
       void this.enqueueCheckpointSave(saveData).then(() => {
+        if (this.isDisposed) return;
         this.callbacks.onCareerEvent?.({ type: 'save_created', count: 1 });
         this.callbacks.onAutoSaved?.({ slotId, timestamp: saveData.metadata.timestamp, dayCount: effectiveDay, timeString: formattedTime });
       }).catch((error: unknown) => console.error('Manual checkpoint failed:', error));
@@ -5829,6 +5889,7 @@ export class GameEngine {
     // Automatic / Checkpoint Save: always update 'autosave' AND conserve progress in the active slot if loaded/saved
     const autoSaveData = buildSaveForSlot('autosave', 'Autosave Slot');
     void this.enqueueCheckpointSave(autoSaveData).then(() => {
+      if (this.isDisposed) return;
       this.callbacks.onCareerEvent?.({ type: 'save_created', count: 1 });
       this.callbacks.onAutoSaved?.({ slotId: this.activeSaveSlotId || 'autosave', timestamp: autoSaveData.metadata.timestamp, dayCount: effectiveDay, timeString: formattedTime });
     }).catch((error: unknown) => console.error('Autosave failed:', error));
@@ -5842,6 +5903,8 @@ export class GameEngine {
   }
 
   public dispose() {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
     this.isRunning = false;
     this.graphicsManager?.cancelScheduledFrame();
     cancelAnimationFrame(this.frameId);

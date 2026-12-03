@@ -17,24 +17,45 @@ export interface RoadSegment {
 }
 
 let cachedHighwayTex: THREE.CanvasTexture | null = null;
+function roadHash(a: number, b: number): number {
+  const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
 function getHighwayMarkingTexture(): THREE.CanvasTexture {
   if (cachedHighwayTex) return cachedHighwayTex;
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
   // Dark weathered asphalt aggregate base
-  ctx.fillStyle = '#25282e';
+  ctx.fillStyle = '#24272d';
   ctx.fillRect(0, 0, size, size);
-  for (let i = 0; i < 4200; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const v = 32 + Math.floor(Math.random() * 28);
+  for (let i = 0; i < 9500; i++) {
+    const x = roadHash(i, 1.3) * size;
+    const y = roadHash(i, 7.9) * size;
+    const v = 30 + Math.floor(roadHash(i, 13.7) * 30);
+    const sz = roadHash(i, 21.1) > 0.78 ? 2 : 1.5;
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-    ctx.fillRect(x, y, 2, 2);
+    ctx.fillRect(x, y, sz, sz);
   }
+  // Subtle wheel-track wear bands
+  const leftTrack = ctx.createLinearGradient(size * 0.18, 0, size * 0.42, 0);
+  leftTrack.addColorStop(0, 'rgba(18,20,24,0)');
+  leftTrack.addColorStop(0.5, 'rgba(16,18,22,0.28)');
+  leftTrack.addColorStop(1, 'rgba(18,20,24,0)');
+  ctx.fillStyle = leftTrack;
+  ctx.fillRect(size * 0.18, 0, size * 0.24, size);
+
+  const rightTrack = ctx.createLinearGradient(size * 0.58, 0, size * 0.82, 0);
+  rightTrack.addColorStop(0, 'rgba(18,20,24,0)');
+  rightTrack.addColorStop(0.5, 'rgba(16,18,22,0.28)');
+  rightTrack.addColorStop(1, 'rgba(18,20,24,0)');
+  ctx.fillStyle = rightTrack;
+  ctx.fillRect(size * 0.58, 0, size * 0.24, size);
+
   // Subtle gravel shoulders at outer 8% edges (u ~ 0 and u ~ 1)
   const leftGrad = ctx.createLinearGradient(0, 0, size * 0.1, 0);
   leftGrad.addColorStop(0, '#4b453b');
@@ -49,19 +70,22 @@ function getHighwayMarkingTexture(): THREE.CanvasTexture {
   ctx.fillRect(size * 0.9, 0, size * 0.1, size);
 
   // Crisp edge lines
-  ctx.fillStyle = 'rgba(225, 226, 222, 0.72)';
-  ctx.fillRect(size * 0.085, 0, 5, size);
-  ctx.fillRect(size * 0.915 - 5, 0, 5, size);
+  ctx.fillStyle = 'rgba(225, 226, 222, 0.78)';
+  ctx.fillRect(size * 0.085, 0, 9, size);
+  ctx.fillRect(size * 0.915 - 9, 0, 9, size);
 
   // Dashed yellow centerline
-  ctx.fillStyle = 'rgba(232, 185, 48, 0.85)';
-  ctx.fillRect(size * 0.5 - 3, 18, 6, 92);
-  ctx.fillRect(size * 0.5 - 3, 146, 6, 92);
+  ctx.fillStyle = 'rgba(232, 185, 48, 0.88)';
+  ctx.fillRect(size * 0.5 - 5, 36, 10, 184);
+  ctx.fillRect(size * 0.5 - 5, 292, 10, 184);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = 8;
   cachedHighwayTex = tex;
   return tex;
