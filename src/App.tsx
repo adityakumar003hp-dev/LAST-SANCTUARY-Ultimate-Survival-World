@@ -82,6 +82,8 @@ import type { NexusDashboardSnapshot } from './engine/nexus/NexusSystems';
 import { SecurityCommandCenterModal } from './components/SecurityCommandCenterModal';
 import { LandmarkTerminalModal } from './components/LandmarkTerminalModal';
 import type { LandmarkTerminalSnapshot } from './engine/landmarks/LandmarkTypes';
+import { Orion9TerminalModal } from './components/Orion9TerminalModal';
+import type { Orion9TerminalSnapshot } from './engine/world/Orion9Types';
 import { CornerMinimap } from './components/CornerMinimap';
 import { ArmoryCatalogItem } from './data/armoryCatalog';
 import { loadGameFromSlot, getAllSaveSlots } from './utils/storage';
@@ -282,6 +284,7 @@ export default function App() {
   const [nexusSnapshot, setNexusSnapshot] = useState<NexusDashboardSnapshot | null>(null);
   const [isSecurityCommandCenterOpen, setIsSecurityCommandCenterOpen] = useState(false);
   const [landmarkTerminalSnapshot, setLandmarkTerminalSnapshot] = useState<LandmarkTerminalSnapshot | null>(null);
+  const [orion9TerminalSnapshot, setOrion9TerminalSnapshot] = useState<Orion9TerminalSnapshot | null>(null);
   const [isRailwayNetworkMapOpen, setIsRailwayNetworkMapOpen] = useState(false);
   const [isBaseDashboardOpen, setIsBaseDashboardOpen] = useState(false);
   const [liveBaseState, setLiveBaseState] = useState<BaseState | null>(null);
@@ -845,6 +848,7 @@ export default function App() {
             prev && engineRef.current ? engineRef.current.getLandmarkTerminalSnapshot(prev.landmarkId) : prev
           );
         },
+        onOpenOrion9Modal: (snapshot: Orion9TerminalSnapshot) => setOrion9TerminalSnapshot(snapshot),
         onTrainChange: (data: any | null) => setTrainHUDData(data),
         onOpenFriendModal: (friend: StoryCompanion) => setActiveFriendModal(friend),
         onGetInventory: () => inventoryRef.current,
@@ -1293,6 +1297,7 @@ export default function App() {
     !!nexusDepartmentState ||
     isSecurityCommandCenterOpen ||
     !!landmarkTerminalSnapshot ||
+    !!orion9TerminalSnapshot ||
     isRailwayNetworkMapOpen ||
     isBaseDashboardOpen ||
     isMediaDashboardOpen ||
@@ -1613,6 +1618,7 @@ export default function App() {
           !!nexusDepartmentState ||
           isSecurityCommandCenterOpen ||
           !!landmarkTerminalSnapshot ||
+          !!orion9TerminalSnapshot ||
           isRailwayNetworkMapOpen ||
           isBaseDashboardOpen ||
           isMediaDashboardOpen ||
@@ -1649,6 +1655,7 @@ export default function App() {
           setNexusDepartmentState(null);
           setIsSecurityCommandCenterOpen(false);
           setLandmarkTerminalSnapshot(null);
+          setOrion9TerminalSnapshot(null);
           setIsRailwayNetworkMapOpen(false);
           setIsBaseDashboardOpen(false);
           setIsMediaDashboardOpen(false);
@@ -3745,6 +3752,22 @@ export default function App() {
               }
             }}
             onClose={() => setLandmarkTerminalSnapshot(null)}
+          />
+
+          {/* ORION-9 Expedition Complex Interior Blueprint, Telemetry & Fleet Terminal */}
+          <Orion9TerminalModal
+            snapshot={orion9TerminalSnapshot}
+            onExecuteAction={(actionId, payload) => {
+              const eng = engineRef.current;
+              if (!eng) return;
+              eng.executeOrion9Action(actionId, payload);
+              setOrion9TerminalSnapshot((prev) =>
+                prev
+                  ? eng.getOrion9TerminalSnapshot(prev.activeBuildingId, prev.activeStationId, prev.activeTab)
+                  : null
+              );
+            }}
+            onClose={() => setOrion9TerminalSnapshot(null)}
           />
 
           {/* Apex Sanctuary Central Terminal Dashboard [O] */}

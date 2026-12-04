@@ -850,6 +850,7 @@ export interface FullGameSave {
   nexusState?: import('../engine/nexus/NexusSystems').NexusSaveState;
   mediaState?: MediaSaveData;
   landmarkState?: import('../engine/landmarks/LandmarkTypes').LandmarkSaveState;
+  orion9State?: import('../engine/world/Orion9Types').Orion9SaveState;
 }
 
 export type RailwayPassengerClass =

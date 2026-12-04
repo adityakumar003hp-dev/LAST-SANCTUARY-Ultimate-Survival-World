@@ -11,6 +11,7 @@ import { getWoodPBR, getMetalPBR, getFabricPBR, getSkinPBR } from '../utils/proc
 import type { InteriorStreamingManager } from './world/InteriorStreamingManager';
 import type { MediaTowerBuilder } from './media/MediaTowerBuilder';
 import type { LandmarkManager } from './landmarks/LandmarkManager';
+import type { Orion9ComplexManager } from './world/Orion9ComplexManager';
 import {
   AURELION_ATRIUM_VOID,
   AURELION_ELEVATOR_CONFIGS,
@@ -120,6 +121,7 @@ export class PlayerController {
   public interiorStreamingManager?: InteriorStreamingManager;
   public mediaTower?: MediaTowerBuilder | null = null;
   public landmarkManager?: LandmarkManager | null = null;
+  public orion9Complex?: Orion9ComplexManager | null = null;
   public aurelionElevatorsSnapshot?: Record<'main' | 'service' | 'private', { currentY: number; stops: readonly string[] }>;
   public nexusElevatorsSnapshot?: Record<NexusElevatorId, { currentY: number }>;
 
@@ -1131,6 +1133,15 @@ export class PlayerController {
       }
     }
 
+    // ORION-9 Expedition Complex (4 Multi-Floor Buildings, Stairwells & Compound Pad)
+    if (!inStreamedInterior && !inLandmarkInterior && this.orion9Complex) {
+      const orionFloor = this.orion9Complex.getFloorElevationAt(this.position.x, this.position.y, this.position.z);
+      if (orionFloor !== null) {
+        effectiveGroundY = orionFloor;
+        inLandmarkInterior = true;
+      }
+    }
+
     // Water level check: natural water and the bounded rooftop swimming pool.
     const naturalWaterDepth = 0.0 - terrainY;
     const inNaturalWater = !inStreamedInterior && !inLandmarkInterior && naturalWaterDepth > 1.6 && this.position.y < 0.2 && effectiveGroundY >= terrainY;
@@ -1706,13 +1717,17 @@ export class PlayerController {
       const lmEnv = !inStreamedInterior && this.landmarkManager
         ? this.landmarkManager.getInteriorEnvelopeAt(this.position.x, this.position.y, this.position.z)
         : null;
+      const orion9Env = !inStreamedInterior && !lmEnv && this.orion9Complex
+        ? this.orion9Complex.getInteriorEnvelopeAt(this.position.x, this.position.y, this.position.z)
+        : null;
       const inAnyLift = Boolean(activeElevatorCfg || activeNexusLiftCfg || lmEnv?.inElevator);
       const isTightInterior =
         inAnyLift ||
         (insideAurelionEnvelope && Boolean(aurelionLvl && !aurelionLvl.isOutdoorCrown)) ||
         (insideNexusEnvelope && !isNexusRoof) ||
         inStreamedInterior ||
-        Boolean(lmEnv);
+        Boolean(lmEnv) ||
+        Boolean(orion9Env);
 
       const targetNear = isTightInterior ? 0.06 : 0.1;
       if (Math.abs(this.camera.near - targetNear) > 0.005) {
@@ -1736,8 +1751,8 @@ export class PlayerController {
         desiredDistance = Math.min(desiredDistance, isNexusRoof ? 3.6 : 2.65);
       } else if (inStreamedInterior) {
         desiredDistance = Math.min(desiredDistance, 2.85);
-      } else if (lmEnv) {
-        desiredDistance = Math.min(desiredDistance, 2.75);
+      } else if (lmEnv || orion9Env) {
+        desiredDistance = Math.min(desiredDistance, 2.65);
       }
 
       const minCamDist = inAnyLift ? 0.30 : 0.40;
@@ -1829,6 +1844,17 @@ export class PlayerController {
             testZ <= lmEnv.bounds.minZ ||
             testZ >= lmEnv.bounds.maxZ;
           if (hitLmWall || testY >= lmEnv.ceilingY - 0.28 || testY <= lmEnv.floorY + 0.26) {
+            safeDistance = Math.max(minCamDist, testDist - 0.28);
+            break;
+          }
+        } else if (orion9Env) {
+          const hitOrionWall =
+            testX <= orion9Env.bounds.minX ||
+            testX >= orion9Env.bounds.maxX ||
+            testZ <= orion9Env.bounds.minZ ||
+            testZ >= orion9Env.bounds.maxZ;
+          const hitOrionSlab = !orion9Env.inStairwell && (testY >= orion9Env.ceilingY - 0.28 || testY <= orion9Env.floorY + 0.26);
+          if (hitOrionWall || hitOrionSlab) {
             safeDistance = Math.max(minCamDist, testDist - 0.28);
             break;
           }
@@ -1967,6 +1993,14 @@ export class PlayerController {
         targetX = THREE.MathUtils.clamp(targetX, lmEnv.bounds.minX, lmEnv.bounds.maxX);
         targetZ = THREE.MathUtils.clamp(targetZ, lmEnv.bounds.minZ, lmEnv.bounds.maxZ);
         targetY = THREE.MathUtils.clamp(targetY, lmEnv.floorY + 0.30, lmEnv.ceilingY - 0.30);
+      } else if (orion9Env) {
+        targetX = THREE.MathUtils.clamp(targetX, orion9Env.bounds.minX, orion9Env.bounds.maxX);
+        targetZ = THREE.MathUtils.clamp(targetZ, orion9Env.bounds.minZ, orion9Env.bounds.maxZ);
+        if (!orion9Env.inStairwell) {
+          targetY = THREE.MathUtils.clamp(targetY, orion9Env.floorY + 0.30, orion9Env.ceilingY - 0.30);
+        } else {
+          targetY = Math.max(targetY, orion9Env.floorY + 0.30);
+        }
       } else if (inStreamedInterior && this.interiorStreamingManager) {
         const floorAwareCeilY = this.interiorStreamingManager.getInteriorCeilingY(this.position.y);
         if (streamedBounds) {
@@ -2056,6 +2090,14 @@ export class PlayerController {
         this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, lmEnv.bounds.minX, lmEnv.bounds.maxX);
         this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, lmEnv.bounds.minZ, lmEnv.bounds.maxZ);
         this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, lmEnv.floorY + 0.30, lmEnv.ceilingY - 0.30);
+      } else if (orion9Env) {
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, orion9Env.bounds.minX, orion9Env.bounds.maxX);
+        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, orion9Env.bounds.minZ, orion9Env.bounds.maxZ);
+        if (!orion9Env.inStairwell) {
+          this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, orion9Env.floorY + 0.30, orion9Env.ceilingY - 0.30);
+        } else {
+          this.camera.position.y = Math.max(this.camera.position.y, orion9Env.floorY + 0.30);
+        }
       } else if (streamedBounds) {
         const floorAwareCeilY = this.interiorStreamingManager
           ? this.interiorStreamingManager.getInteriorCeilingY(this.position.y)

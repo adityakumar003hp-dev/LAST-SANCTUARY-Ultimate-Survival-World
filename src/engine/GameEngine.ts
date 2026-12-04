@@ -63,6 +63,7 @@ import { MediaWorldScreens } from './media/MediaWorldScreens';
 import type { GlobalMediaSnapshot, MediaChannelId, MediaWorldInputContext } from './media/MediaTypes';
 import { AurelionSixthCrystal } from './world/AurelionSixthCrystal';
 import { Orion9ComplexManager } from './world/Orion9ComplexManager';
+import type { Orion9BuildingId, Orion9TerminalSnapshot, Orion9TerminalTab } from './world/Orion9Types';
 import { RailwayRestorationComplex } from './world/RailwayRestorationComplex';
 import { LostSettlementManager } from './world/LostSettlementManager';
 import { CampaignCinematicDirector } from './campaign/CampaignCinematicDirector';
@@ -139,6 +140,7 @@ export interface GameEngineCallbacks {
   onOpenEndingModal?: () => void;
   onOpenLandmarkTerminal?: (snapshot: LandmarkTerminalSnapshot) => void;
   onLandmarkUpdate?: () => void;
+  onOpenOrion9Modal?: (snapshot: Orion9TerminalSnapshot) => void;
 }
 
 export class GameEngine {
@@ -739,12 +741,14 @@ export class GameEngine {
 
     // Instantiate functional 20-day campaign world structures before StorylineCheckpointManager syncs state
     this.aurelionSixthCrystal = new AurelionSixthCrystal(this.scene);
-    this.orion9Complex = new Orion9ComplexManager(this.scene);
+    this.orion9Complex = new Orion9ComplexManager(this.scene, initialSave?.orion9State);
+    this.player.orion9Complex = this.orion9Complex;
     this.railwayRestorationComplex = new RailwayRestorationComplex(this.scene);
     this.lostSettlement = new LostSettlementManager(this.scene);
     this.landmarkManager = new LandmarkManager(this.scene, initialSave?.landmarkState);
     this.player.landmarkManager = this.landmarkManager;
-    this.zombieMgr.floorElevationResolver = (x, y, z) => this.landmarkManager.getFloorElevationAt(x, y, z);
+    this.zombieMgr.floorElevationResolver = (x, y, z) =>
+      this.landmarkManager.getFloorElevationAt(x, y, z) ?? this.orion9Complex?.getFloorElevationAt(x, y, z) ?? null;
     this.cinematicDirector = new CampaignCinematicDirector(this);
 
     // Storyline Checkpoint Manager (Handles all 200 missions and exact checkpoint restoration)
@@ -815,8 +819,9 @@ export class GameEngine {
         const nearStationX = Math.abs(px - Math.round(px / 1200) * 1200) <= 95;
         const inStation = nearStationX && pz >= 135 && pz <= 360;
         const nearLandmark = (this.landmarkManager?.getFloorElevationAt(px, py, pz) ?? null) !== null;
+        const inOrion9 = (this.orion9Complex?.getFloorElevationAt(px, py, pz) ?? null) !== null;
         const inStreamedInterior = (this.interiorStreamingManager?.getFloorElevationAt(px, py, pz) ?? null) !== null;
-        if (!inAurelion && !inNexus && !inMediaTower && !inBunker && !inStation && !nearLandmark && !inStreamedInterior && py > -35) {
+        if (!inAurelion && !inNexus && !inMediaTower && !inBunker && !inStation && !nearLandmark && !inOrion9 && !inStreamedInterior && py > -35) {
           const terrainY = getTerrainHeight(px, pz, this.terrain.seed);
           const onStructure = this.buildingMgr.structures.some(
             (s) => Math.abs(px - s.position[0]) <= 4.5 && Math.abs(pz - s.position[2]) <= 4.5 && Math.abs(py - s.position[1]) <= 6.5
@@ -2162,7 +2167,7 @@ export class GameEngine {
     this.prologueManager.update(delta);
     this.cinematicDirector?.update(delta);
     this.aurelionSixthCrystal?.update(delta, this.player.position);
-    this.orion9Complex?.update(this.player.position, delta);
+    this.orion9Complex?.update(this.player.position, delta, this);
     this.railwayRestorationComplex?.update(delta, this.player.position);
     this.lostSettlement?.update(delta, this.player.position);
     this.landmarkManager?.update(delta, this.player.position, this.playerStats, this.zombieMgr, this.getLandmarkCallbacks());
@@ -5799,6 +5804,22 @@ export class GameEngine {
     }
   }
 
+  public getOrion9TerminalSnapshot(
+    buildingId?: Orion9BuildingId,
+    stationId?: string,
+    tab?: Orion9TerminalTab
+  ): Orion9TerminalSnapshot | null {
+    return this.orion9Complex?.getTerminalSnapshot(buildingId, stationId, tab, this) ?? null;
+  }
+
+  public executeOrion9Action(actionId: string, payload?: string): boolean {
+    const ok = this.orion9Complex?.executeAction(actionId, payload, this) ?? false;
+    if (ok) {
+      this.storylineManager?.notifyMissionInteraction(this.player.position, 1);
+    }
+    return ok;
+  }
+
   public triggerAutoSave(slotId?: string, slotName?: string) {
     const isStory = this.gameMode === 'story';
     const storyData = isStory ? this.storylineManager?.exportCheckpoint() : undefined;
@@ -5867,6 +5888,7 @@ export class GameEngine {
         nexusState: this.prologueManager?.townMgr?.apartmentBuilding?.exportNexusState(),
         mediaState: this.globalMediaManager?.exportSaveData(),
         landmarkState: this.landmarkManager?.exportSaveData(),
+        orion9State: this.orion9Complex?.exportSaveData(),
       };
     };
 
