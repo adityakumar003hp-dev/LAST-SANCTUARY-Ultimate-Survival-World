@@ -25,5 +25,5 @@
     "noEmit": true
   },
   "include": ["src"],
-  "exclude": ["dist", "ls_dev", "latest_working_source", "original_reference_archives", "node_modules"]
+  "exclude": ["dist", "node_modules"]
 }
