@@ -25,10 +25,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'LAST SANCTUARY: Ultimate Survival World',
+          name: 'LAST SANCTUARY: REBIRTH',
           short_name: 'LAST SANCTUARY',
           description:
-            'Explore a 3D open-world survival game with zombie threats, wildlife, vehicles, sanctuary building and defence, survivor interactions, and railway travel.',
+            '3D open-world survival RPG featuring a 20-day 200-mission campaign, 37 biomes, 35 wildlife species, 38 explorable landmarks, The Aurelion & The Nexus compound, and AI-operated trains.',
           theme_color: '#09090b',
           background_color: '#09090b',
           display: 'standalone',
@@ -41,7 +41,7 @@ export default defineConfig(() => {
               sizes: '1200x630',
               type: 'image/jpeg',
               form_factor: 'wide',
-              label: 'LAST SANCTUARY: Ultimate Survival World — 3D open-world survival game',
+              label: 'LAST SANCTUARY: REBIRTH — 3D open-world survival RPG',
             },
           ],
           icons: [

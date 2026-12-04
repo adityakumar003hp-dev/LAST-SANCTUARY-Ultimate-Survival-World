@@ -1,54 +1,100 @@
-# LAST SANCTUARY — Complete Survival Expansion
+# LAST SANCTUARY: REBIRTH
 
-This is the updated Google AI Studio project ZIP, based on the original `deadzone-craft (1).zip` repository.
+**LAST SANCTUARY: REBIRTH** is a browser-based 3D open-world zombie survival RPG built with **React**, **TypeScript**, **Three.js**, and **Tailwind CSS**. Set across a procedural and Real-Earth-indexed landscape, players survive an evolving outbreak, fortify the multi-structure Player Compound (**The Aurelion** & **The Nexus**), explore **38 multi-floor landmarks**, traverse **37 biomes**, study **35 wildlife species**, drive vehicles, and travel aboard a **6-line AI-operated railway network**.
 
-## Current campaign — LAST SANCTUARY: REBIRTH (November 2026)
+---
 
-The active campaign catalogue and in-game Chronicle have been upgraded to **12 days / 96 missions (8 per day)**, followed by permanent Free Exploration. This replaces the former campaign structure. See `CAMPAIGN_12_DAY_IMPLEMENTATION.md` for the active storyline, four companion roles, cinematic milestones, branching endings and continuity rules. The research POI is upgraded into the Apex Biomedical Research Complex containment campus.
+## Technology Stack
 
-## Quick start
-1. Open/import the complete project in Google AI Studio.
-2. Install dependencies with `npm install`.
-3. Start the development server with `npm run dev`.
-4. Run `npm run build` before publishing.
+- **UI & State:** React `19.0.1`, React DOM `19.0.1`, TypeScript `7.0.2`, Tailwind CSS `4.3.3`, Motion `12.23.24`, Lucide Icons `0.546.0`, D3 `7.9.2`
+- **3D Engine & Rendering:** Three.js `0.187.0` (`WebGLRenderer`, custom `GraphicsManager` quality tiers, post-processing, dynamic day/night & weather, LOD & chunk streaming)
+- **Build & PWA:** Vite `8.3.0`, `@vitejs/plugin-react` `6.1.1`, `vite-plugin-pwa` `2.0.0` (Workbox offline asset caching & installable manifest)
+- **Server / Environment Support:** `@google/genai` `2.4.0`, `express` `4.21.2`, `tsx` `4.21.0`
 
-## New integrated systems
-- Expanded biome generation and chunk streaming through the existing chunk manager.
-- Wildlife species manager for mammals, birds, dinosaurs, aquatic species and rare creatures.
-- Survivor rescue manager with dialogue and persistent rescued state.
-- Conversation modal and E-key survivor interaction.
+---
 
-Read `IMPLEMENTATION_UPDATE.md` for the exact implementation scope and known limitations. Read `public/assets/aistudio/LAST_SANCTUARY_REALISM_AND_WORLD_EXPANSION_MASTER_PROMPT.md` for the next-stage Google AI Studio instructions to upgrade procedural placeholders into high-realism assets and deeper simulation.
+## Active Application Entry Chain
 
-**Honest status:** this package contains integrated gameplay foundations and procedural placeholder models. It is not a photorealistic finished release. A complete build and mobile play-test should be run in Google AI Studio after import.
+The active web application builds and runs from the repository root:
 
+```text
+index.html
+  └─ <div id="root"></div> + <script type="module" src="/src/main.tsx">
+       └─ src/main.tsx (PWA registerSW + ErrorBoundary + src/index.css)
+            └─ src/App.tsx
+                 ├─ src/components/* (MainMenu, HUD, 45+ interactive modals & terminals)
+                 └─ src/engine/GameEngine.ts (Three.js world, player, AI, physics, persistence)
+```
 
-## Earlier campaign notes (historical)
-The six-day and eight-day campaign documents are retained only as historical design records. The active campaign is the 12-day / 96-mission catalogue in `src/data/lastSanctuaryCampaign.ts`.
+> **Note on stored reference assets:** Historical screenshots, reference folders, and markdown notes inside `public/assets/` and root `*.md`/`*.txt` reports are preserved as project documentation/reference material and are not loaded as runtime entry points.
 
+---
 
-## Updated source delivery
+## Implemented Gameplay Systems
 
-For the updated project, use the root `package.json` and root `src/` directory as the active application. See `COMPOUND_IMPLEMENTATION_REPORT.md` for the latest five-gate, twenty-turret Player Mansion / Rebirth Compound implementation and its validation limits. Run `npm run validate:compound` for the source-level compound checks. See `IMPLEMENTATION_DELIVERY_REPORT.md` for broader implemented code changes and `IMPLEMENTATION_TRACEABILITY.md` for the subsystem-to-source map.
+- **Story Campaign (`src/data/lastSanctuaryCampaign.ts`):** Canonical **20-day / 200-mission** (`10` missions per day) **LAST SANCTUARY: REBIRTH** campaign featuring an interactive Prologue, companion roles (`Explorer`, `Doctor`, `Saviour`, `Armoury & Tactical`), cinematic sequences (`CinematicOverlay`), ORION-9, Crystal 6 resonance, 3 branching endings (*Rebirth of Oakridge & Aurelion*, *The Continental Lifeline*, *Horizon Signal Expedition*), and permanent Free Exploration after Mission 200.
+- **Game Modes & Difficulty (`src/components/MainMenu.tsx`):**
+  - Story Campaign (`story`)
+  - Open-World Survival Sandbox (`survival`)
+  - Creative Builder (`creative`)
+  - Configurable Sandbox settings (`lootMultiplier`, `zombieDensity`, `dayLengthMultiplier`, `weatherIntensity`, `friendlyFire`, `permadeath`, `infinitePower`)
+- **Player Sanctuary Compound (`src/engine/aurelion/`, `src/engine/nexus/`, `src/engine/prologue/`):**
+  - **The Aurelion:** 9-level flagship residence and command tower (`B2` Infrastructure, `B1` Private Operations & Railway Level, `F1`–`F6` interiors, and `F7` open rooftop crown) with interactive elevators, cinema/documents, and Crystal 6 systems.
+  - **The Nexus:** 8-floor Grand Railway Intelligence, Compound Surveillance & Outbreak Headquarters (`liftA`/`liftB` dual elevators, 15 Floor-1 zones, departmental floors, and 189 screen slots).
+  - **Perimeter Defense & Utilities:** 5 compound gates, Security Garage, farm/water systems, and **20 automated perimeter turrets** targeting hostiles.
+- **38 Explorable Multi-Floor Landmarks (`src/engine/landmarks/LandmarkCatalog.ts`):** Procedural multi-storey facilities across medical, military, industrial, civic, and research sectors with keycard locks, power/water links, hazards, lootable interactables, infected encounters, and survivor rescues.
+- **37 Biomes & Chunk Streaming (`src/engine/world/BiomeGenerator.ts`, `ChunkManager.ts`, `LODManager.ts`):** Forest, grassland, urban ruins, settlement, wetland, desert, snow/glacial, volcanic, cavern, and dinosaur biomes with dynamic terrain, roads, vegetation, and POIs.
+- **35 Wildlife Species & Ecosystem AI (`src/engine/WildlifeManager.ts`):** Mammals, birds, dinosaurs, aquatic creatures, reptiles, amphibians, insects, and rare species with hunger, thirst, herding, predator-prey hunting, reproduction, evolutionary traits, bio-scanning, and companion taming.
+- **Infected & Combat Systems (`src/engine/ZombieManager.ts`, `src/engine/combat/`):** Day/night threat scaling, Blood Moon horde events, melee/ranged combat, weapon mods, floating damage numbers, and turret defenses.
+- **AI-Operated 6-Line Railway Network (`src/engine/world/AITrainManager.ts`, `MegaStationArchitecture.ts`, `RailwayNPCManager.ts`):** Shared multi-level Mega-Station and 6 regional lines (`F1`, `F2`, `F3`, `B1`, `B2`, `B3`) with persistent railway NPCs, multilingual announcements, ticket booking, and live dispatch terminals. Trains run under **100% autonomous AI control**; players board passenger coaches, move through carriages, and ride in the locomotive cab observer seat.
+- **Real-Earth Projection & OSM Integration (`src/engine/geo/`):** Selectable real-world starting regions (`EarthProjection.ts`, `RealWorldCities.ts`, `RealEarthDataset.ts`), optional Overpass OSM building/feature fetching (`OsmTileFetcher.ts`), and Web Worker terrain generation (`terrain.worker.ts`).
+- **Global Outbreak & Media Network (`src/engine/world/GlobalOutbreakSimulator.ts`, `src/engine/media/`):** Real-time biome/region outbreak telemetry (`GlobalOutbreakDashboard`) plus broadcast channels, media towers, reporter NPCs, and in-world live screens (`GlobalMediaDashboard`).
+- **Crafting, Building, Farming, Fishing & Vehicles:** `39` items, `27` crafting recipes, `36` placeable structures, drivable vehicles, fishing mini-game, storage chests/fridges, and repair/upgrade stations.
+- **Persistence, Controls & Accessibility:**
+  - Local multi-slot IndexedDB saves with automatic recovery and JSON export/import (`src/utils/storage.ts`).
+  - Keyboard/Mouse (customizable keybinds), Mobile Dual-Joystick Touch HUD (`MobileControls.tsx`), and Gamepad support (`useGamepad.ts`).
 
-## Railway basement dispatch control centre (November 2026)
-The apartment now contains a dedicated underground railway dispatch room. The former upper-floor command desk has been removed and the new room is accessed by walking down to basement level and pressing **E** at the dispatch console. It includes one wide operations board, four auxiliary monitors, a keyboard desk, six-line railway map, six-service arrival/departure board, condition, speed, distance and next-stop details. Keyboard controls are listed in `RAILWAY_BASEMENT_CONTROL_CENTER_UPDATE.md`.
+---
 
-**Railway AI and station architecture update (November 2026):** the root source now builds one shared eight-platform, three-floor terminal for the six AI train lines, with separate arrival/departure gates, platform canopies, service rooms, waiting areas, four animated lift cabins with E-key floor selection, an overhead footbridge, parking and station amenities. The railway population contains 72 persistent identities spanning passengers, children, teenagers, senior citizens, wheelchair users, tourists, family/couple travellers, railway operations, security, vendors and emergency staff. The walkable floor and stair elevations are handled directly in `src/engine/PlayerController.ts`; station geometry, lift/gate automation and collision bounds are implemented in `src/engine/world/AITrainManager.ts`; passenger identities, character variants and platform seat placement are implemented in `src/engine/world/RailwayNPCManager.ts`; lift interaction is wired into `src/engine/GameEngine.ts`. The basement dispatch room continues to read live six-train telemetry and station-AI operations.
+## Running & Building Locally
 
+### Prerequisites
+- Node.js `20+` (with `npm`)
 
-## Five-floor apartment correction (November 2026)
-The root `src/` application now contains the active five-level apartment implementation: Floor 1 living suite, Floor 2 medical centre, Floor 3 armory, Floor 4 survival farm/utilities, and Floor 5 open rooftop swimming-pool terrace, plus the retained basement operations room. The exterior shell is four enclosed storeys with the fifth level exposed as the rooftop deck so the pool terrace is visible from outside. Four ascending staircase flights connect Floors 1–5, with a separate basement access flight. The rooftop pool rim colliders and player floor-height handling are aligned to the fifth-floor elevation.
+### Launch Development Server
+```bash
+npm install
+npm run dev
+```
+The Vite development server listens on **http://localhost:3000** (`vite --port=3000 --host=0.0.0.0`).
 
-**Import note:** import this archive from its root. The active application is the root `package.json` and root `src/` directory.
+### TypeScript Validation & Production Build
+```bash
+npm run lint      # Runs tsc --noEmit across src/
+npm run build     # Builds production bundle and PWA precache into dist/
+npm run preview   # Serves the production build locally
+```
 
+### Verification Scripts
+```bash
+npm run validate:global-outbreak   # Validates GlobalOutbreakSimulator integration
+npm run validate:compound          # Legacy regex check against early compound files
+```
 
-## Large solid farm infrastructure and prop collision update (November 2026)
-The active root `src/engine/prologue/ApartmentBuilding.ts` now builds a large industrial water-treatment plant with multiple filter vessels, membrane housings, pumps, control cabinet and pipe manifolds; two large steel water-storage tanks with access ladders, inspection gauges and valves; and a full-size emergency generator with radiator, exhaust, service panel and adjacent fuel reservoir. These are actual Three.js meshes in the playable Floor 4 survival-farm room, not overlay art or a separate demo.
+---
 
-The active apartment physics registration now includes blocking colliders for the large utility equipment, both water tanks, crop planters, farm crates, medical beds/equipment/cabinets, armory lockers/crates/vault/terminal, and basement server racks/command desk/crates. The IV bags are opaque solid props. Intentional transparency is limited to actual glass and water surfaces; the equipment and structural props use opaque materials and cast/receive shadows.
+## Implementation Status & Known Limitations
 
-## Outpost 7 Military Research & Science Complex (November 2026)
-The military compound now includes an authored 3D research campus inside the protected Outpost 7 footprint. Its ten facilities are Biology Laboratory, Medical Research Center, Meteor Research Lab, Infection Testing Chambers, Genetics Laboratory, Underground Sample Storage, Research Command Center, Scientist Quarters, Quarantine Ward and a Secret Underground Laboratory. The campus includes perimeter walls, a controlled access gate, signage, floodlights and a visible underground access hatch. The active 12-day campaign places the Outpost 7 research sequence on Day 9 (Missions 65–72). See `MILITARY_RESEARCH_COMPLEX_IMPLEMENTATION.md`.
+### Implemented (Verified in Active `src/` Codebase)
+- Complete 3D survival loop, HUD, menus, inventory, crafting, building, combat, vehicles, fishing, and save slots.
+- 20-day / 200-mission `LAST SANCTUARY: REBIRTH` campaign, branching endings, Prologue cinematics, and companion interactions.
+- Player Compound with The Aurelion, The Nexus, perimeter gates, and 20 automated turrets.
+- 38 multi-floor landmarks, 37 biomes, 35 wildlife species, AI 6-line railway + Mega-Station, Global Outbreak simulator, and Global Media network.
+- PWA service worker & manifest (`vite-plugin-pwa`) for offline asset caching.
 
-**Scope note:** this update adds the physical facility layout and the Day 9 journal/story-intel linkage. It does not claim bespoke interactive lab experiments, vaccine crafting, or fully simulated containment systems unless separately implemented in the gameplay systems.
+### Known Limitations & Clarifications
+- **Client-Side Persistence & Simulation:** Player progress, saves, leaderboard entries, and world states are stored locally in the browser (`IndexedDB` / `localStorage`) with JSON export/import rather than a remote multiplayer backend.
+- **Procedural & Streamed Geometry:** World buildings, landmarks, vehicles, and creatures use procedural Three.js geometry/textures and optional client-side OpenStreetMap fetches rather than pre-baked photogrammetry assets.
+- **Autonomous Railway Control:** All 6 train lines are operated exclusively by `AITrainManager`; the locomotive cab provides an observer/passenger viewpoint rather than manual train throttling.
+- **Device Requirements:** 3D WebGL performance, shadow resolution, and active chunk count depend on client GPU/browser WebGL support (`GraphicsManager` presets allow scaling down on mobile or integrated GPUs).
+- **Legacy Compound Validator:** `npm run validate:compound` (`scripts/validate-compound.mjs`) still asserts pre-Aurelion/Nexus compound string patterns from an earlier architecture revision and reports partial legacy mismatches despite active gameplay working normally.
