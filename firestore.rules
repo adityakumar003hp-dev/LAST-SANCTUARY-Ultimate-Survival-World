@@ -1,0 +1,143 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedOwner() {
+      return isEmailVerified() && request.auth.token.email == 'adityakumar003hp@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedOwner() || (
+        isEmailVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Pillar 2: Strict Entity Validation Helpers
+    function isValidOwnerVault(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'ownerLabel', 'projectName', 'saltB64', 'ivB64',
+          'ciphertextB64', 'kdfIterations', 'schemaVersion', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'ownerLabel', 'projectName', 'saltB64', 'ivB64',
+          'ciphertextB64', 'kdfIterations', 'schemaVersion', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string &&
+        data.ownerUid == request.auth.uid &&
+        data.ownerUid.size() <= 128 &&
+        data.ownerUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerLabel is string &&
+        data.ownerLabel.size() >= 1 &&
+        data.ownerLabel.size() <= 64 &&
+        data.projectName is string &&
+        data.projectName.size() >= 1 &&
+        data.projectName.size() <= 120 &&
+        data.saltB64 is string &&
+        data.saltB64.size() >= 16 &&
+        data.saltB64.size() <= 128 &&
+        data.ivB64 is string &&
+        data.ivB64.size() >= 12 &&
+        data.ivB64.size() <= 64 &&
+        data.ciphertextB64 is string &&
+        data.ciphertextB64.size() >= 16 &&
+        data.ciphertextB64.size() <= 32768 &&
+        data.kdfIterations is int &&
+        data.kdfIterations >= 100000 &&
+        data.kdfIterations <= 1000000 &&
+        data.schemaVersion is int &&
+        data.schemaVersion >= 1 &&
+        data.schemaVersion <= 10 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 160 &&
+        data.role is string &&
+        data.role == 'owner_admin' &&
+        data.createdAt is timestamp;
+    }
+
+    // Encrypted Owner Vault Records (Zero-Trust Isolated to Verified Owner/Admin)
+    match /ownerVaults/{vaultId} {
+      allow get: if isValidId(vaultId) && isAdmin() && (
+        resource == null ||
+        existing().ownerUid == request.auth.uid ||
+        isBootstrappedOwner()
+      );
+      allow list: if isBootstrappedOwner() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(vaultId) &&
+        isAdmin() &&
+        isValidOwnerVault(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(vaultId) &&
+        isAdmin() &&
+        isValidOwnerVault(incoming()) &&
+        (existing().ownerUid == request.auth.uid || isBootstrappedOwner()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerLabel', 'projectName', 'saltB64', 'ivB64',
+          'ciphertextB64', 'kdfIterations', 'schemaVersion', 'updatedAt'
+        ]);
+      allow delete: if isValidId(vaultId) && isAdmin() && (
+        existing().ownerUid == request.auth.uid ||
+        isBootstrappedOwner()
+      );
+    }
+
+    // Admin Allowlist (Read/Write Locked to Bootstrapped Verified Owner)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isEmailVerified() && (
+        request.auth.uid == userId ||
+        isBootstrappedOwner()
+      );
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isBootstrappedOwner() &&
+        isValidAdminRole(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isBootstrappedOwner();
+    }
+
+    // Startup Connectivity Probe
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, create, update, delete: if false;
+    }
+  }
+}

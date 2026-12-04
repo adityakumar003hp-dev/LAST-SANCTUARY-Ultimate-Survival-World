@@ -1,0 +1,124 @@
+{
+  "entities": {
+    "OwnerVault": {
+      "title": "OwnerVault",
+      "description": "AES-256-GCM client-encrypted Playduochess / Multi-Gaming-Hub owner vault record owned by the verified project owner.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the vault owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerLabel": {
+          "type": "string",
+          "description": "Public owner display tag (e.g., OWNER-ADITYA, MADE IN INDIA).",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "projectName": {
+          "type": "string",
+          "description": "Associated project label (e.g., The Playduochess Website).",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "saltB64": {
+          "type": "string",
+          "description": "Base64 PBKDF2 random salt.",
+          "minLength": 16,
+          "maxLength": 128
+        },
+        "ivB64": {
+          "type": "string",
+          "description": "Base64 AES-GCM initialization vector.",
+          "minLength": 12,
+          "maxLength": 64
+        },
+        "ciphertextB64": {
+          "type": "string",
+          "description": "Base64 AES-256-GCM encrypted vault payload.",
+          "minLength": 16,
+          "maxLength": 32768
+        },
+        "kdfIterations": {
+          "type": "integer",
+          "description": "PBKDF2 SHA-256 iteration count."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Encrypted vault schema version."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-modified timestamp."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "ownerLabel",
+        "projectName",
+        "saltB64",
+        "ivB64",
+        "ciphertextB64",
+        "kdfIterations",
+        "schemaVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Explicit Firestore admin allowlist document bootstrapped strictly by verified project owner.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner_admin"],
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "ConnectionProbe": {
+      "title": "ConnectionProbe",
+      "description": "Health check document for Firestore online verification.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "maxLength": 32
+        }
+      },
+      "required": ["status"]
+    }
+  },
+  "firestore": {
+    "/ownerVaults/{vaultId}": {
+      "schema": { "$ref": "#/entities/OwnerVault" },
+      "description": "Password-encrypted Owner Vault records strictly isolated to the verified project owner."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Owner admin allowlist records."
+    },
+    "/test/connection": {
+      "schema": { "$ref": "#/entities/ConnectionProbe" },
+      "description": "Startup Firestore connectivity probe document."
+    }
+  }
+}

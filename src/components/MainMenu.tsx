@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, FolderOpen, HelpCircle, Shield, Award, Sparkles, X, Trash2, AlertTriangle, Database, Download, Upload, BookMarked, Sliders, Trophy, Globe } from 'lucide-react';
+import { Play, FolderOpen, HelpCircle, Shield, Award, Sparkles, X, Trash2, AlertTriangle, Database, Download, Upload, BookMarked, Sliders, Trophy, Globe, Lock } from 'lucide-react';
 import { Difficulty, EarthOriginConfig, GameMode, SandboxSettings, SaveSlotMetadata } from '../types/game';
 import { REAL_WORLD_START_REGIONS, EarthProjection } from '../engine/geo/EarthProjection';
 import { getAllSaveSlots, deleteSaveSlot, downloadSaveSlotJson, validateAndImportSaveJson } from '../utils/storage';
@@ -8,6 +8,7 @@ import { soundEngine } from '../utils/audio';
 import { seedAllVerificationTestSaves } from '../utils/checkpointTestSaves';
 import { PWAInstallButton } from './PWAInstallButton';
 import { MoreLikeThisSection } from './MoreLikeThisSection';
+import { OwnerVaultModal } from './OwnerVaultModal';
 
 interface MainMenuProps {
   onStartNewGame: (config: {
@@ -44,6 +45,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const [showControlsModal, setShowControlsModal] = useState(false);
   const [showHallOfFame, setShowHallOfFame] = useState(false);
   const [showSandboxDrawer, setShowSandboxDrawer] = useState(false);
+  const [showOwnerVault, setShowOwnerVault] = useState(false);
   const [leaderboardRuns, setLeaderboardRuns] = useState<LeaderboardEntry[]>([]);
   const [saveSlots, setSaveSlots] = useState<SaveSlotMetadata[]>([]);
   const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<SaveSlotMetadata | null>(null);
@@ -111,14 +113,24 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <h2 className="text-lg sm:text-2xl md:text-3xl [@media(max-height:500px)]:text-lg font-extrabold tracking-widest text-amber-500 mt-1 uppercase">
             REBIRTH
           </h2>
-          <div className="mt-2.5 sm:mt-3 inline-flex items-center gap-2 rounded-lg border border-amber-500/35 bg-neutral-900/90 px-3 sm:px-3.5 py-1 text-[10px] sm:text-[11px] font-mono font-bold tracking-[0.18em] text-neutral-100 shadow-lg">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUIClick();
+              setShowOwnerVault(true);
+            }}
+            aria-label="Open Owner Aditya Encrypted Vault"
+            title="Open Owner Vault (Password Protected)"
+            className="mt-2.5 sm:mt-3 inline-flex items-center gap-2 rounded-lg border border-amber-500/35 bg-neutral-900/90 hover:border-amber-400/75 hover:bg-neutral-800/90 px-3 sm:px-3.5 py-1 text-[10px] sm:text-[11px] font-mono font-bold tracking-[0.18em] text-neutral-100 shadow-lg transition-all cursor-pointer active:scale-95"
+          >
             <span className="inline-flex h-2.5 w-4 overflow-hidden rounded-[2px] border border-white/20 shrink-0 flex-col">
               <span className="h-1/3 w-full bg-[#FF9933]" />
               <span className="h-1/3 w-full bg-white" />
               <span className="h-1/3 w-full bg-[#138808]" />
             </span>
             <span className="text-amber-400">OWNER-ADITYA, MADE IN INDIA</span>
-          </div>
+            <Lock className="h-3 w-3 text-amber-400/80 shrink-0" />
+          </button>
           <p className="mt-3 sm:mt-4 max-w-lg text-xs sm:text-sm text-neutral-400 leading-relaxed [@media(max-height:460px)]:hidden">
             Harvest wild resources, establish defensive perimeters, construct fortified shelters, and defend humanity’s final haven against nightly zombie hordes.
           </p>
@@ -262,7 +274,18 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
         {/* Footer Details (In flow so short viewports never overlap buttons) */}
         <div className="mt-5 sm:mt-8 pb-2 flex flex-col items-center gap-1.5 text-xs font-mono text-neutral-500 px-4 text-center">
-          <span className="text-amber-400/90 font-bold tracking-widest">OWNER-ADITYA, MADE IN INDIA</span>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUIClick();
+              setShowOwnerVault(true);
+            }}
+            className="inline-flex items-center gap-1.5 text-amber-400/90 hover:text-amber-300 font-bold tracking-widest transition-colors cursor-pointer"
+            title="Open Owner Vault (Password Protected)"
+          >
+            <Lock className="h-3 w-3 text-amber-400/75" />
+            <span>OWNER-ADITYA, MADE IN INDIA</span>
+          </button>
           <div className="flex flex-wrap items-center justify-center gap-2 text-[10px] sm:text-[11px] text-neutral-500">
             <span>Three.js 3D Engine</span>
             <span aria-hidden="true">·</span>
@@ -852,6 +875,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           </div>
         </div>
       )}
+      {/* --- Owner Encrypted Vault Modal --- */}
+      <OwnerVaultModal isOpen={showOwnerVault} onClose={() => setShowOwnerVault(false)} />
     </div>
   );
 };
