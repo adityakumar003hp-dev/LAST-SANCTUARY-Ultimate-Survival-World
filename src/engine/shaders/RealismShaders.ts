@@ -128,12 +128,32 @@ export function enhanceTerrainMaterialWithRealism(mat: THREE.MeshStandardMateria
         }`
       )
       .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        // Screen-space micro-relief perturbation from multi-octave world noise (zero extra texture fetch)
+        if (nearDetailFade > 0.02) {
+          float microBump = (rMid - 0.5) * 0.08 + (rMicro - 0.5) * 0.05;
+          vec3 dpdx = dFdx(vViewPosition);
+          vec3 dpdy = dFdy(vViewPosition);
+          float dbdx = dFdx(microBump);
+          float dbdy = dFdy(microBump);
+          vec3 surfCrossX = cross(normal, dpdy);
+          vec3 surfCrossY = cross(dpdx, normal);
+          float det = dot(dpdx, surfCrossX);
+          if (abs(det) > 1e-6) {
+            vec3 bumpPerturb = sign(det) * (dbdx * surfCrossX + dbdy * surfCrossY);
+            float perturbStrength = mix(0.28, 0.05, puddleMask) * nearDetailFade;
+            normal = normalize(abs(det) * normal - perturbStrength * bumpPerturb);
+          }
+        }`
+      )
+      .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor + (0.5 - rMicro) * 0.10 * nearDetailFade, 0.05, 1.0);
+        roughnessFactor = clamp(roughnessFactor + (0.5 - rMicro) * 0.11 * nearDetailFade, 0.05, 1.0);
         if (uWetness > 0.01) {
-          roughnessFactor = mix(roughnessFactor, 0.36, uWetness * 0.58);
-          roughnessFactor = mix(roughnessFactor, 0.04, puddleMask);
+          roughnessFactor = mix(roughnessFactor, 0.30, uWetness * 0.62);
+          roughnessFactor = mix(roughnessFactor, 0.035, puddleMask);
         }`
       );
   };
@@ -424,33 +444,39 @@ export const CinematicPostShader = {
       vec2 toCenter = baseUv - 0.5;
       float radialDist = length(toCenter);
 
-      // Subtle edge-weighted optical chromatic dispersion
-      vec2 caOffset = clamp(toCenter * radialDist * uChromatic, vec2(-0.012), vec2(0.012));
-      float r = texture2D(tDiffuse, clamp(baseUv + caOffset, vec2(0.001), vec2(0.999))).r;
-      float g = texture2D(tDiffuse, baseUv).g;
-      float b = texture2D(tDiffuse, clamp(baseUv - caOffset, vec2(0.001), vec2(0.999))).b;
-      vec3 col = sanitizeHdr(vec3(r, g, b));
+      // Subtle edge-weighted optical chromatic dispersion (fast single fetch when uChromatic <= 0.00015)
+      vec3 centerSample = texture2D(tDiffuse, baseUv).rgb;
+      vec3 col = centerSample;
+      if (uChromatic > 0.00015) {
+        vec2 caOffset = clamp(toCenter * radialDist * uChromatic, vec2(-0.012), vec2(0.012));
+        float r = texture2D(tDiffuse, clamp(baseUv + caOffset, vec2(0.001), vec2(0.999))).r;
+        float b = texture2D(tDiffuse, clamp(baseUv - caOffset, vec2(0.001), vec2(0.999))).b;
+        col = vec3(r, centerSample.g, b);
+      }
+      col = sanitizeHdr(col);
 
-      // Volumetric radial sun-shaft scattering (10 smooth samples when sun is in front of camera)
+      // Interleaved dither dot for smooth radial rays & zero gradient banding
+      float frameDither = fract(sin(dot(baseUv * 800.0 + mod(uTime, 120.0) * 7.0, vec2(12.9898, 78.233))) * 43758.5453);
+
+      // Volumetric radial sun-shaft scattering (8 interleaved samples when sun is in front of camera)
       bool sunPosValid =
         (uSunScreenPos.x >= -1.2 && uSunScreenPos.x <= 2.2) &&
         (uSunScreenPos.y >= -1.2 && uSunScreenPos.y <= 2.2);
       if (uSunShaftIntensity > 0.005 && sunPosValid) {
-        vec2 deltaUv = (baseUv - uSunScreenPos) * (1.0 / 10.0) * 0.74;
-        vec2 sampleUv = baseUv;
+        vec2 deltaUv = (baseUv - uSunScreenPos) * (1.0 / 8.0) * 0.74;
+        vec2 sampleUv = baseUv - deltaUv * (frameDither * 0.45);
         float decay = 1.0;
         vec3 godRay = vec3(0.0);
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 8; i++) {
           sampleUv -= deltaUv;
           vec3 sCol = sanitizeHdr(texture2D(tDiffuse, clamp(sampleUv, 0.002, 0.998)).rgb);
           float lum = dot(sCol, vec3(0.299, 0.587, 0.114));
-          // Only bright sky/sun pixels cast atmospheric shafts
           float skyMask = smoothstep(0.76, 1.35, lum);
           godRay += min(sCol, vec3(1.5)) * skyMask * decay;
-          decay *= 0.85;
+          decay *= 0.82;
         }
         float sunFade = smoothstep(1.25, 0.25, length(uSunScreenPos - 0.5));
-        col += clamp(godRay * uSunColor * (min(uSunShaftIntensity, 0.35) * 0.092 * sunFade), vec3(0.0), vec3(0.42));
+        col += clamp(godRay * uSunColor * (min(uSunShaftIntensity, 0.35) * 0.11 * sunFade), vec3(0.0), vec3(0.42));
       }
 
       // Linear-HDR soft shoulder + micro-contrast around mid-grey (0.18) prevents highlight clipping & black crush
@@ -465,8 +491,7 @@ export const CinematicPostShader = {
       col *= mix(clamp(1.0 - uVignette, 0.35, 1.0), 1.0, vig);
 
       // Ultra-subtle film dither eliminates sky/fog gradient banding
-      float grain = fract(sin(dot(baseUv * 800.0 + mod(uTime, 120.0) * 7.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-      col += grain * 0.008;
+      col += (frameDither - 0.5) * 0.008;
 
       gl_FragColor = vec4(sanitizeHdr(col), 1.0);
     }

@@ -434,6 +434,7 @@ export class GraphicsManager {
   public combatActionActive: boolean = false;
   private drsStepTimer: number = 0;
   private drsRecoverTimer: number = 0;
+  private drsDownscaleHoldTimer: number = 0;
 
   // Frame pacing telemetry
   public rollingFps: number = 60;
@@ -583,6 +584,7 @@ export class GraphicsManager {
     this.dynamicResolutionScale = 1.0;
     this.drsStepTimer = 0;
     this.drsRecoverTimer = 0;
+    this.drsDownscaleHoldTimer = 0;
     this.lowHeatRecoveryTimer = 0;
     this.combatActionActive = false;
     this.lowFpsTimer = 0;
@@ -817,6 +819,8 @@ export class GraphicsManager {
     let changed = false;
     let emergencyTrimRequested = false;
 
+    this.drsDownscaleHoldTimer = Math.max(0, this.drsDownscaleHoldTimer - rawElapsedSec);
+
     // 1. Low Heat / Mobile Saver & Combat-Aware Dynamic Resolution Scaling
     if (this.config.lowHeatSaver && !this.caps.isSoftwareGl) {
       // Drop to 0.75x immediately if frame work exceeds 22ms to curb GPU heat
@@ -824,11 +828,17 @@ export class GraphicsManager {
         this.lowHeatRecoveryTimer = 0;
         if (this.dynamicResolutionScale > 0.755) {
           this.dynamicResolutionScale = 0.75;
+          this.drsDownscaleHoldTimer = 2.0;
           changed = true;
         }
-      } else if (this.dynamicResolutionScale < 0.99 && frameWorkMs < 15.5 && this.avgFrameTimeMs < 17) {
+      } else if (
+        this.dynamicResolutionScale < 0.99 &&
+        this.drsDownscaleHoldTimer <= 0 &&
+        frameWorkMs < 15.5 &&
+        this.avgFrameTimeMs < 17
+      ) {
         this.lowHeatRecoveryTimer += rawElapsedSec;
-        if (this.lowHeatRecoveryTimer >= 2.8) {
+        if (this.lowHeatRecoveryTimer >= 3.5) {
           this.lowHeatRecoveryTimer = 0;
           this.dynamicResolutionScale = Math.min(1.0, this.dynamicResolutionScale + 0.12);
           changed = true;
@@ -881,10 +891,16 @@ export class GraphicsManager {
           const nextTier = getTier(nextIdx);
           if (Math.abs(nextTier - this.dynamicResolutionScale) > 0.015) {
             this.dynamicResolutionScale = nextTier;
+            this.drsDownscaleHoldTimer = 1.8;
             changed = true;
           }
         }
-      } else if (!needsDownscale && currIdx > 0 && !(this.config.lowHeatSaver && frameWorkMs > 18)) {
+      } else if (
+        !needsDownscale &&
+        currIdx > 0 &&
+        this.drsDownscaleHoldTimer <= 0 &&
+        !(this.config.lowHeatSaver && frameWorkMs > 18)
+      ) {
         this.drsStepTimer = 0;
         const hasHeadroom =
           this.rollingFps >= targetFps * 0.95 &&
@@ -892,7 +908,7 @@ export class GraphicsManager {
           combatIntensity < 0.35;
         if (hasHeadroom) {
           this.drsRecoverTimer += rawElapsedSec;
-          if (this.drsRecoverTimer >= 2.2) {
+          if (this.drsRecoverTimer >= 3.6) {
             this.drsRecoverTimer = 0;
             const nextIdx = Math.max(0, currIdx - 1);
             const nextTier = getTier(nextIdx);

@@ -17,6 +17,8 @@ export interface RoadSegment {
 }
 
 let cachedHighwayTex: THREE.CanvasTexture | null = null;
+let cachedRoadMaterial: THREE.MeshStandardMaterial | null = null;
+
 function roadHash(a: number, b: number): number {
   const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453123;
   return n - Math.floor(n);
@@ -87,8 +89,28 @@ function getHighwayMarkingTexture(): THREE.CanvasTexture {
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = 8;
+  tex.userData.__sharedResource = true;
   cachedHighwayTex = tex;
   return tex;
+}
+
+function getPooledRoadMaterial(): THREE.MeshStandardMaterial {
+  if (cachedRoadMaterial) return cachedRoadMaterial;
+  const asphaltPBR = getAsphaltPBR();
+  const mat = new THREE.MeshStandardMaterial({
+    map: getHighwayMarkingTexture(),
+    normalMap: asphaltPBR.normal,
+    roughnessMap: asphaltPBR.roughness,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughness: 0.84,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  mat.userData.__sharedResource = true;
+  cachedRoadMaterial = mat;
+  return mat;
 }
 
 export class RoadGenerator {
@@ -242,20 +264,7 @@ export class RoadGenerator {
     geom.computeBoundingBox();
     geom.computeBoundingSphere();
 
-    const asphaltPBR = getAsphaltPBR();
-    const mat = new THREE.MeshStandardMaterial({
-      map: getHighwayMarkingTexture(),
-      normalMap: asphaltPBR.normal,
-      roughnessMap: asphaltPBR.roughness,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      roughness: 0.86,
-      metalness: 0.04,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-
-    const mesh = new THREE.Mesh(geom, mat);
+    const mesh = new THREE.Mesh(geom, getPooledRoadMaterial());
     mesh.receiveShadow = true;
     return mesh;
   }

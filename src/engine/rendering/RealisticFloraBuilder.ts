@@ -274,7 +274,6 @@ export function buildRealisticTree(biomeId?: string, variationSeed = 1): THREE.G
     const b3 = new THREE.Mesh(geos.pineBough3, leafMat);
     b3.position.y = 4.85;
     b3.rotation.y = 1.7;
-    b3.castShadow = true;
 
     group.add(b1, b2, b3);
 
@@ -302,7 +301,6 @@ export function buildRealisticRock(): THREE.Group {
   const sub1 = new THREE.Mesh(geos.rockSub, mat);
   sub1.position.set(0.82, 0, 0.36);
   sub1.rotation.y = 1.1;
-  sub1.castShadow = true;
 
   const sub2 = new THREE.Mesh(geos.rockSub, mat);
   sub2.position.set(-0.75, 0, -0.42);

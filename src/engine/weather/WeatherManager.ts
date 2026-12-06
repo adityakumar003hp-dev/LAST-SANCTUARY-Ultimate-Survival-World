@@ -243,8 +243,15 @@ export class WeatherManager {
     this.lightningLight.position.set(startX * 0.4 + playerPos.x * 0.6, playerPos.y + 42, startZ * 0.4 + playerPos.z * 0.6);
   }
 
-  public update(delta: number, playerPos: THREE.Vector3, biomeId: BiomeType, isSubmerged = false): WeatherTelemetry {
+  public update(
+    delta: number,
+    playerPos: THREE.Vector3,
+    biomeId: BiomeType,
+    isSubmerged = false,
+    isIndoors = false
+  ): WeatherTelemetry {
     this.animPhase += delta;
+    const hideParticles = isSubmerged || isIndoors;
 
     if (this.forcedWeather) {
       if (this.currentWeather !== this.forcedWeather) {
@@ -285,7 +292,7 @@ export class WeatherManager {
     const isRainType = this.currentWeather === 'rain' || this.currentWeather === 'thunderstorm';
 
     // Update Rain Streak Lines
-    if (isRainType && !isSubmerged && this.intensityMultiplier > 0.05) {
+    if (isRainType && !hideParticles && this.intensityMultiplier > 0.05) {
       this.rainLines.visible = true;
       this.rainLines.position.set(playerPos.x, playerPos.y, playerPos.z);
 
@@ -330,7 +337,7 @@ export class WeatherManager {
     }
 
     // Update Textured Snow / Sand / Spore Clouds
-    if (!isRainType && this.currentWeather !== 'clear' && !isSubmerged && this.intensityMultiplier > 0.05) {
+    if (!isRainType && this.currentWeather !== 'clear' && !hideParticles && this.intensityMultiplier > 0.05) {
       this.particles.visible = true;
       this.particles.position.set(playerPos.x, playerPos.y, playerPos.z);
 

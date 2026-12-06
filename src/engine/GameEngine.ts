@@ -354,11 +354,17 @@ export class GameEngine {
   private static readonly _tmpVecA = new THREE.Vector3();
   private static readonly _tmpVecB = new THREE.Vector3();
   private static readonly _tmpVecC = new THREE.Vector3();
+  private static readonly _tmpVecD = new THREE.Vector3();
+  private static readonly _tmpVecE = new THREE.Vector3();
   private static readonly _sunScreenVec = new THREE.Vector3();
   private static readonly _sunColor = new THREE.Color();
   private static readonly _frustum = new THREE.Frustum();
   private static readonly _projScreenMatrix = new THREE.Matrix4();
   private static readonly _cullSphere = new THREE.Sphere();
+  private static readonly _tmpBox3 = new THREE.Box3();
+  private static readonly _tmpSphere = new THREE.Sphere();
+  private static readonly _tmpPointer2 = new THREE.Vector2();
+  private lastSubsystemErrorLog: Record<string, number> = {};
   private _livingTargetsBuffer: Array<{ id: string; kind: 'citizen' | 'survivor' | 'settlement' | 'wildlife' | 'regional_npc'; position: [number, number, number] }> = [];
 
   // Input State (Supports both digital key flags and 360-degree analog touch)
@@ -1244,9 +1250,9 @@ export class GameEngine {
     const can1024Tex =
       !this.isSoftwareGl &&
       !this.graphicsManager.caps.isMobile &&
-      this.graphicsManager.caps.deviceMemoryGb >= 6 &&
+      this.graphicsManager.caps.deviceMemoryGb >= 4 &&
       (this.activeQualityMode === 'ultra_5x' || this.activeQualityMode === 'absolute_realism') &&
-      this.graphicsManager.governorLevel === 0;
+      this.graphicsManager.governorLevel <= 1;
     const targetTexMax =
       this.activeQualityMode === 'performance' || effective.chunkQuality === 'low' || this.isSoftwareGl
         ? 128
@@ -1477,8 +1483,8 @@ export class GameEngine {
         const distSq = dx * dx + dz * dz;
         let cullRadius = mesh.userData.__cullRadius as number | undefined;
         if (cullRadius === undefined) {
-          const box = new THREE.Box3().setFromObject(mesh);
-          const sphere = box.getBoundingSphere(new THREE.Sphere());
+          const box = GameEngine._tmpBox3.setFromObject(mesh);
+          const sphere = box.getBoundingSphere(GameEngine._tmpSphere);
           cullRadius = Math.max(6.0, (Number.isFinite(sphere.radius) ? sphere.radius : 6.0) + 2.5);
           mesh.userData.__cullRadius = cullRadius;
           mesh.userData.__cullCenterY = Number.isFinite(sphere.center.y) ? sphere.center.y - mesh.position.y : 1.5;
@@ -1575,8 +1581,61 @@ export class GameEngine {
     }
   }
 
+  private safeSubsystemTick(name: string, fn: () => void) {
+    try {
+      fn();
+    } catch (err) {
+      const now = performance.now();
+      const prev = this.lastSubsystemErrorLog[name] || 0;
+      if (now - prev >= 5000) {
+        this.lastSubsystemErrorLog[name] = now;
+        console.warn(`[EngineSafety] Recovered subsystem "${name}" after exception:`, err);
+      }
+    }
+  }
+
+  private sanitizeRuntimeState() {
+    if (this.player) {
+      const p = this.player.position;
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) {
+        const sx = Number.isFinite(p.x) ? p.x : -29.8;
+        const sz = Number.isFinite(p.z) ? p.z : 41.8;
+        const sy = getTerrainHeight(sx, sz, this.terrain.seed) + 0.25;
+        p.set(sx, sy, sz);
+        this.player.velocity.set(0, 0, 0);
+      }
+      if (!Number.isFinite(this.player.velocity.x)) this.player.velocity.x = 0;
+      if (!Number.isFinite(this.player.velocity.y)) this.player.velocity.y = 0;
+      if (!Number.isFinite(this.player.velocity.z)) this.player.velocity.z = 0;
+      if (!Number.isFinite(this.player.yaw)) this.player.yaw = 0;
+      if (!Number.isFinite(this.player.pitch)) this.player.pitch = 0;
+    }
+    if (
+      !Number.isFinite(this.camera.position.x) ||
+      !Number.isFinite(this.camera.position.y) ||
+      !Number.isFinite(this.camera.position.z)
+    ) {
+      this.camera.position.set(
+        this.player.position.x,
+        this.player.position.y + 2.0,
+        this.player.position.z + 4.0
+      );
+    }
+    const st = this.playerStats;
+    if (!Number.isFinite(st.health)) st.health = st.maxHealth || 100;
+    if (!Number.isFinite(st.stamina)) st.stamina = st.maxStamina || 100;
+    if (!Number.isFinite(st.hunger)) st.hunger = 100;
+    if (!Number.isFinite(st.thirst)) st.thirst = 100;
+    if (!Number.isFinite(st.oxygen)) st.oxygen = st.maxOxygen || 100;
+    if (!Number.isFinite(st.temperature)) st.temperature = 21;
+  }
+
   // --- Core Game Update ---
   private update(delta: number, realElapsedSec: number = delta) {
+    if (!Number.isFinite(delta) || delta <= 0) delta = 0.0167;
+    if (!Number.isFinite(realElapsedSec) || realElapsedSec <= 0) realElapsedSec = delta;
+    this.sanitizeRuntimeState();
+
     // 1. Advance Game Time (1 real sec = 2 game mins scaled by sandbox dayLengthMultiplier)
     const dayScale = Math.max(0.25, this.sandboxSettings.dayLengthMultiplier || 1.0);
     this.gameTimeMinutes += (delta * 2.0) / dayScale;
@@ -1598,8 +1657,28 @@ export class GameEngine {
       this.callbacks.onBiomeChange?.(currentBiome.id, currentBiome.name);
     }
 
+    const px = this.player.position.x;
+    const py = this.player.position.y;
+    const pz = this.player.position.z;
+    const inAurelionCovered =
+      Math.abs(px + 26) < 16 && Math.abs(pz - 38) < 14 && py >= -8.0 && py < 25.5;
+    const inNexusCovered =
+      Math.abs(px + 74) < 12.5 && Math.abs(pz - 62) < 10.5 && py >= -0.5 && py < 30.6;
+    const isIndoorsForWeather =
+      Boolean(this.interiorStreamingManager?.isInsideInterior(py)) ||
+      inAurelionCovered ||
+      inNexusCovered ||
+      Boolean(this.landmarkManager?.getInteriorEnvelopeAt(px, py, pz)) ||
+      Boolean(this.orion9Complex?.getInteriorEnvelopeAt(px, py, pz));
+
     // Dynamic Biome Weather update
-    const wx = this.weatherManager.update(delta, this.player.position, currentBiomeId, this.player.isSubmerged);
+    const wx = this.weatherManager.update(
+      delta,
+      this.player.position,
+      currentBiomeId,
+      this.player.isSubmerged,
+      isIndoorsForWeather
+    );
     this.lastWeatherTelemetry = wx;
     this.weatherFogMultiplier = wx.fogDensityMultiplier;
     this.playerStats.weatherType = wx.weather;
@@ -1629,7 +1708,9 @@ export class GameEngine {
       ? this.camera.position
       : this.player.position;
     this.soundscapeManager.update(delta, this.gameTimeMinutes, activeViewFocusPos, this.player.yaw, currentBiomeId, wx.weather, wx.intensity);
-    this.aiTrainManager.update(delta, this.player.position, this.gameTimeMinutes, this.dayCount, this.camera.position);
+    this.safeSubsystemTick('aiTrainManager', () => {
+      this.aiTrainManager.update(delta, this.player.position, this.gameTimeMinutes, this.dayCount, this.camera.position);
+    });
 
     // Dusk warning
     if (this.isDusk && !this.duskWarningFired) {
@@ -2016,7 +2097,9 @@ export class GameEngine {
     }
 
     // 2c. Dynamic Movable Props Physics Update (Gravity, Player Push, Wall Collisions)
-    this.dynamicPropPhysics.update(delta, this.player.position, this.player.velocity);
+    this.safeSubsystemTick('dynamicPropPhysics', () => {
+      this.dynamicPropPhysics.update(delta, this.player.position, this.player.velocity);
+    });
 
     // If active waypoint destination is reached, synchronize narrative chapter transition
     if (navState.isAtDestination) {
@@ -2048,31 +2131,33 @@ export class GameEngine {
       this.graphicsManager.shouldAllowChunkBuild() &&
       (!isCinematicCamActive || this.chunkManager.activeChunks.size < 5 || this.graphicsManager.lastFrameWorkMs < 22);
     this.chunkManager.updatePlayerPosition(chunkFocusPos, false, allowCinematicChunkBuild);
-    this.wildlifeManager.update(
-      delta,
-      this.player.position,
-      (x, z) => this.chunkManager.getCurrentBiome(x, z).id,
-      this.isNight,
-      this.player.yaw,
-      hour,
-      (convertedAgent) => {
-        if (!this.zombieMgr.isOutbreakActive) return;
-        const zType =
-          convertedAgent.species.scale >= 1.5
-            ? 'brute'
-            : convertedAgent.species.speed >= 5.2
-              ? 'runner'
-              : convertedAgent.species.kind === 'dinosaur'
-                ? 'stalker'
-                : 'walker';
-        const spawned = this.zombieMgr.spawnZombie(
-          zType,
-          [convertedAgent.group.position.x, convertedAgent.group.position.y, convertedAgent.group.position.z],
-          true
-        );
-        if (spawned) spawned.state = 'chase';
-      }
-    );
+    this.safeSubsystemTick('wildlifeManager', () => {
+      this.wildlifeManager.update(
+        delta,
+        this.player.position,
+        (x, z) => this.chunkManager.getCurrentBiome(x, z).id,
+        this.isNight,
+        this.player.yaw,
+        hour,
+        (convertedAgent) => {
+          if (!this.zombieMgr.isOutbreakActive) return;
+          const zType =
+            convertedAgent.species.scale >= 1.5
+              ? 'brute'
+              : convertedAgent.species.speed >= 5.2
+                ? 'runner'
+                : convertedAgent.species.kind === 'dinosaur'
+                  ? 'stalker'
+                  : 'walker';
+          const spawned = this.zombieMgr.spawnZombie(
+            zType,
+            [convertedAgent.group.position.x, convertedAgent.group.position.y, convertedAgent.group.position.z],
+            true
+          );
+          if (spawned) spawned.state = 'chase';
+        }
+      );
+    });
 
     // Dynamic Ecosystem Scanner & Real-Time Metrics Update (throttled to ~5Hz + diff-checked)
     this.scannerTimer += delta;
@@ -2134,23 +2219,27 @@ export class GameEngine {
       const spawned = this.zombieMgr.spawnZombie('walker', convertedPos, true);
       if (spawned) spawned.state = 'chase';
     });
-    this.globalOutbreakSimulator.update(
-      delta,
-      this.player.position,
-      this.zombieMgr.isOutbreakActive,
-      this.dayCount,
-      this.isNight,
-      this.zombieMgr,
-      this.sandboxSettings.dayLengthMultiplier
-    );
+    this.safeSubsystemTick('globalOutbreakSimulator', () => {
+      this.globalOutbreakSimulator.update(
+        delta,
+        this.player.position,
+        this.zombieMgr.isOutbreakActive,
+        this.dayCount,
+        this.isNight,
+        this.zombieMgr,
+        this.sandboxSettings.dayLengthMultiplier
+      );
+    });
     this.chunkManager.setApocalypticSeverity(this.globalOutbreakSimulator.apocalypticSeverity);
-    this.interiorStreamingManager.update(
-      delta,
-      this.player.position,
-      this.chunkManager.getActiveEnterableBuildings(),
-      this.globalOutbreakSimulator.powerGridStability,
-      this.activeLocalLightLimit
-    );
+    this.safeSubsystemTick('interiorStreamingManager', () => {
+      this.interiorStreamingManager.update(
+        delta,
+        this.player.position,
+        this.chunkManager.getActiveEnterableBuildings(),
+        this.globalOutbreakSimulator.powerGridStability,
+        this.activeLocalLightLimit
+      );
+    });
     const aurApt = this.prologueManager?.townMgr?.apartmentBuilding;
     if (aurApt) {
       aurApt.setEnvironmentState(this.gameTimeMinutes, this.lastReportedWeather);
@@ -2164,14 +2253,16 @@ export class GameEngine {
     if (this.prologueManager?.townMgr) {
       this.prologueManager.townMgr.gridPowerFactor = this.globalOutbreakSimulator.powerGridStability;
     }
-    this.prologueManager.update(delta);
-    this.cinematicDirector?.update(delta);
-    this.aurelionSixthCrystal?.update(delta, this.player.position);
-    this.orion9Complex?.update(this.player.position, delta, this);
-    this.railwayRestorationComplex?.update(delta, this.player.position);
-    this.lostSettlement?.update(delta, this.player.position);
-    this.landmarkManager?.update(delta, this.player.position, this.playerStats, this.zombieMgr, this.getLandmarkCallbacks());
-    this.updateMediaEcosystem(delta, wx);
+    this.safeSubsystemTick('prologueManager', () => this.prologueManager.update(delta));
+    this.safeSubsystemTick('cinematicDirector', () => this.cinematicDirector?.update(delta));
+    this.safeSubsystemTick('aurelionSixthCrystal', () => this.aurelionSixthCrystal?.update(delta, this.player.position));
+    this.safeSubsystemTick('orion9Complex', () => this.orion9Complex?.update(this.player.position, delta, this));
+    this.safeSubsystemTick('railwayRestorationComplex', () => this.railwayRestorationComplex?.update(delta, this.player.position));
+    this.safeSubsystemTick('lostSettlement', () => this.lostSettlement?.update(delta, this.player.position));
+    this.safeSubsystemTick('landmarkManager', () => {
+      this.landmarkManager?.update(delta, this.player.position, this.playerStats, this.zombieMgr, this.getLandmarkCallbacks());
+    });
+    this.safeSubsystemTick('mediaEcosystem', () => this.updateMediaEcosystem(delta, wx));
     this.storylineManager?.updateLocationProgress(this.player.position);
     const rescuedNow = this.rescueManager.update(
       delta,
@@ -2373,62 +2464,68 @@ export class GameEngine {
 
     // Tactical Combat Effects (Sentry Turrets, Traps, Molotovs, Flares, Pipe Bombs, Spitter Acid)
     const turretDmgMult = this.hasPerk('perk_turret_overclock') ? 1.35 : 1.0;
-    this.combatEffects.update(
-      delta,
-      this.player.position,
-      this.zombieMgr.zombies,
-      this.buildingMgr.structures,
-      this.buildingMgr.structureMeshes,
-      basePowered,
-      turretDmgMult,
-      (zId, dmg, kbVec, isTurret) => {
-        const res = this.zombieMgr.damageZombie(zId, dmg, kbVec ? kbVec.length() : 0.8);
-        if (res?.killed) {
-          this.handleZombieKilledEffects(zId, res.xp, false, false, isTurret);
-        }
-      },
-      (dmg) => this.damagePlayer(dmg),
-      (uid) => this.buildingMgr.damageStructure(uid, 9999)
-    );
+    this.safeSubsystemTick('combatEffects', () => {
+      this.combatEffects.update(
+        delta,
+        this.player.position,
+        this.zombieMgr.zombies,
+        this.buildingMgr.structures,
+        this.buildingMgr.structureMeshes,
+        basePowered,
+        turretDmgMult,
+        (zId, dmg, kbVec, isTurret) => {
+          const res = this.zombieMgr.damageZombie(zId, dmg, kbVec ? kbVec.length() : 0.8);
+          if (res?.killed) {
+            this.handleZombieKilledEffects(zId, res.xp, false, false, isTurret);
+          }
+        },
+        (dmg) => this.damagePlayer(dmg),
+        (uid) => this.buildingMgr.damageStructure(uid, 9999)
+      );
+    });
 
     // World Events (Supply Drops, Alpha Bosses, Extraction Holdout)
-    this.worldEventsManager.update(
-      delta,
-      this.player.position,
-      this.dayCount,
-      (bossPos) => {
-        if (!this.prologueManager.isCompleted) return;
-        const alreadyBoss = this.zombieMgr.zombies.some((z) => z.isBoss && z.state !== 'dead');
-        if (!alreadyBoss) {
-          this.zombieMgr.spawnZombie('alpha_boss', [bossPos.x, bossPos.y, bossPos.z]);
-          this.callbacks.onInteractionPrompt('ALERT: Mutated Alpha Bio-Boss detected nearby!');
+    this.safeSubsystemTick('worldEventsManager', () => {
+      this.worldEventsManager.update(
+        delta,
+        this.player.position,
+        this.dayCount,
+        (bossPos) => {
+          if (!this.prologueManager.isCompleted) return;
+          const alreadyBoss = this.zombieMgr.zombies.some((z) => z.isBoss && z.state !== 'dead');
+          if (!alreadyBoss) {
+            this.zombieMgr.spawnZombie('alpha_boss', [bossPos.x, bossPos.y, bossPos.z]);
+            this.callbacks.onInteractionPrompt('ALERT: Mutated Alpha Bio-Boss detected nearby!');
+          }
+        },
+        () => {
+          this.zombieMgr.spawnHordeWave(this.player.position, 5);
+        },
+        () => {
+          this.callbacks.onInteractionPrompt('EXTRACTION SIGNAL CONFIRMED — Rebirth Rescue Ready!');
+          this.callbacks.onExtractionVictory?.();
         }
-      },
-      () => {
-        this.zombieMgr.spawnHordeWave(this.player.position, 5);
-      },
-      () => {
-        this.callbacks.onInteractionPrompt('EXTRACTION SIGNAL CONFIRMED — Rebirth Rescue Ready!');
-        this.callbacks.onExtractionVictory?.();
-      }
-    );
+      );
+    });
 
     // Companion combat assist against attacking zombies (zero-alloc scan)
     if (this.wildlifeManager.companionState && this.wildlifeManager.companionState.state !== 'stay') {
       const zList = this.zombieMgr.zombies;
-      const px = this.player.position.x;
-      const pz = this.player.position.z;
+      const cpx = this.player.position.x;
+      const cpz = this.player.position.z;
       for (let zi = 0; zi < zList.length; zi++) {
         const z = zList[zi];
         if (z.state === 'dead') continue;
-        const dx = z.position[0] - px;
-        const dz = z.position[2] - pz;
+        const dx = z.position[0] - cpx;
+        const dz = z.position[2] - cpz;
         if (dx * dx + dz * dz < 100) {
           this.zombieMgr.damageZombie(z.id, 25 * delta, 1.0);
           break;
         }
       }
     }
+
+    this.sanitizeRuntimeState();
 
     if (shouldSyncHud) {
       this.hudHeartbeatTimer += this.uiSyncTimer;
@@ -2948,7 +3045,12 @@ export class GameEngine {
       this.combatActionPulse = 1.0;
       const hitPos = GameEngine._tmpVecA.set(z.position[0], z.position[1] + (isHeadshot ? 1.55 : 1.15), z.position[2]);
       this.combatEffects.spawnImpactBurst(hitPos, 'blood', isHeadshot ? 12 : 8);
-      this.spawnWorldDamageNumber(new THREE.Vector3(z.position[0], z.position[1] + 1.75, z.position[2]), finalDmg, isHeadshot, isStealth);
+      this.spawnWorldDamageNumber(
+        GameEngine._tmpVecD.set(z.position[0], z.position[1] + 1.75, z.position[2]),
+        finalDmg,
+        isHeadshot,
+        isStealth
+      );
 
       const res = this.zombieMgr.damageZombie(z.id, finalDmg, knockback);
       if (res) {
@@ -2962,15 +3064,15 @@ export class GameEngine {
 
     // Check harvestable resources
     let nearestRes: HarvestableResource | null = null;
-    let minResDist = 3.5;
+    let minResDistSq = 3.5 * 3.5;
 
     for (const r of this.terrain.resources) {
       const dx = r.position[0] - this.player.position.x;
       const dz = r.position[2] - this.player.position.z;
-      const d = Math.hypot(dx, dz);
-      if (d < minResDist) {
+      const dSq = dx * dx + dz * dz;
+      if (dSq < minResDistSq) {
         nearestRes = r;
-        minResDist = d;
+        minResDistSq = dSq;
       }
     }
 
@@ -3016,10 +3118,11 @@ export class GameEngine {
 
     // Check for structure repair with hammer
     if (this.activeSlotItem?.toolType === 'hammer') {
+      const maxRepairSq = 3.2 * 3.2;
       for (const s of this.buildingMgr.structures) {
         const dx = s.position[0] - this.player.position.x;
         const dz = s.position[2] - this.player.position.z;
-        if (Math.hypot(dx, dz) < 3.2) {
+        if (dx * dx + dz * dz < maxRepairSq) {
           if (this.buildingMgr.repairStructure(s.uid, 250)) {
             soundEngine.playBuildSnap();
             this.combatEffects.spawnImpactBurst(
@@ -3042,7 +3145,7 @@ export class GameEngine {
     this.camera.getWorldDirection(lookDir);
 
     this.player.triggerRecoilKick(1.0);
-    const muzzleOrigin = this.camera.position.clone().addScaledVector(lookDir, 0.9);
+    const muzzleOrigin = GameEngine._tmpVecD.copy(this.camera.position).addScaledVector(lookDir, 0.9);
     this.combatEffects.spawnImpactBurst(muzzleOrigin, 'muzzle', 4);
 
     // Visual tracer bolt
@@ -3065,11 +3168,12 @@ export class GameEngine {
       this.globalOutbreakSimulator.alertNearSound(this.player.position, 52);
     }
 
-    // Check line-of-fire zombie alignment
+    // Check line-of-fire zombie alignment (zero allocation)
     let bestHit: { z: ZombieEntity; dist: number; hitHeight: number } | null = null;
+    const toZ = GameEngine._tmpVecE;
     for (const z of this.zombieMgr.zombies) {
       if (z.state === 'dead') continue;
-      const toZ = new THREE.Vector3(
+      toZ.set(
         z.position[0] - this.camera.position.x,
         z.position[1] + 1.15 - this.camera.position.y,
         z.position[2] - this.camera.position.z
@@ -3105,7 +3209,12 @@ export class GameEngine {
         'blood',
         isHeadshot ? 14 : 9
       );
-      this.spawnWorldDamageNumber(new THREE.Vector3(z.position[0], z.position[1] + 1.8, z.position[2]), finalDmg, isHeadshot, isStealth);
+      this.spawnWorldDamageNumber(
+        GameEngine._tmpVecD.set(z.position[0], z.position[1] + 1.8, z.position[2]),
+        finalDmg,
+        isHeadshot,
+        isStealth
+      );
 
       const res = this.zombieMgr.damageZombie(z.id, finalDmg, 3.0);
       if (res) {
@@ -3994,8 +4103,9 @@ export class GameEngine {
           soundEngine.playGateToggle(isOpen);
           return;
         } else if (struct.typeId === 'survivor_bed') {
-          const returnP = new THREE.Vector3(struct.position[0] + 1.2, struct.position[1], struct.position[2]);
-          this.executeBedSleep(returnP);
+          this.executeBedSleep(
+            new THREE.Vector3(struct.position[0] + 1.2, struct.position[1], struct.position[2])
+          );
           return;
         } else if (struct.typeId === 'notice_board') {
           soundEngine.playUIClick();
@@ -4050,8 +4160,9 @@ export class GameEngine {
     // Check Active World Supply Drop
     const activeDrop = this.worldEventsManager.getActiveSupplyDrop();
     if (activeDrop && activeDrop.landed && !activeDrop.looted) {
-      const dDrop = Math.hypot(activeDrop.position[0] - this.player.position.x, activeDrop.position[2] - this.player.position.z);
-      if (dDrop < 4.2 && this.worldEventsManager.markSupplyDropLooted()) {
+      const ddx = activeDrop.position[0] - this.player.position.x;
+      const ddz = activeDrop.position[2] - this.player.position.z;
+      if (ddx * ddx + ddz * ddz < 4.2 * 4.2 && this.worldEventsManager.markSupplyDropLooted()) {
         soundEngine.playBuildSnap();
         this.callbacks.onItemCollected('medkit', 2);
         this.callbacks.onItemCollected('crossbow_bolts', 18);
@@ -4066,7 +4177,7 @@ export class GameEngine {
 
     // Check Corpse Death Bag recovery
     const bagPos = this.combatEffects.getDeathBagPosition();
-    if (bagPos && this.deathBagData && this.player.position.distanceTo(bagPos) < 3.6) {
+    if (bagPos && this.deathBagData && this.player.position.distanceToSquared(bagPos) < 3.6 * 3.6) {
       for (const slot of this.deathBagData.items) {
         if (slot) this.callbacks.onItemCollected(slot.item.id, slot.count);
       }
@@ -4082,7 +4193,7 @@ export class GameEngine {
     if (crate) {
       const dx = crate.position[0] - this.player.position.x;
       const dz = crate.position[2] - this.player.position.z;
-      if (Math.hypot(dx, dz) < range) {
+      if (dx * dx + dz * dz < range * range) {
         this.terrain.damageResource(crate.id, 100);
         soundEngine.playBuildSnap();
         this.callbacks.onItemCollected('canned_beans', 3);
@@ -4093,7 +4204,7 @@ export class GameEngine {
     }
 
     // Check movable dynamic physics props (Chairs, Stools, Crates, Barrels, Barriers, Rubble)
-    const lookDir = new THREE.Vector3(-Math.sin(this.player.yaw), 0, -Math.cos(this.player.yaw));
+    const lookDir = GameEngine._tmpVecD.set(-Math.sin(this.player.yaw), 0, -Math.cos(this.player.yaw));
     if (this.dynamicPropPhysics.kickNearbyProp(this.player.position, lookDir)) {
       this.callbacks.onInteractionPrompt('Kicked physical object!');
       return;
@@ -4104,17 +4215,21 @@ export class GameEngine {
   public tryOpenFriendInteraction(clientX: number, clientY: number): boolean {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (!rect.width || !rect.height) return false;
-    const pointer = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(pointer, this.camera);
+    const pointer = GameEngine._tmpPointer2.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(pointer, this.camera);
     const candidates: Array<{ id: 'marcus' | 'chloe' | 'maya' | 'rohan'; distance: number }> = [];
     this.prologueManager.companionMgr.companionMeshes.forEach((mesh, id) => {
       const knownFriend = this.prologueManager.isCompleted || this.prologueManager.friendsMet[id];
       if (!knownFriend || !mesh.visible) return;
-      const hits = raycaster.intersectObject(mesh, true);
+      const dx = mesh.position.x - this.player.position.x;
+      const dz = mesh.position.z - this.player.position.z;
+      if (dx * dx + dz * dz > 49) return;
+      const hits = this.raycaster.intersectObject(mesh, true);
       if (!hits.length) return;
-      const d = Math.hypot(mesh.position.x - this.player.position.x, mesh.position.z - this.player.position.z);
-      if (d <= 7) candidates.push({ id, distance: hits[0].distance });
+      candidates.push({ id, distance: hits[0].distance });
     });
     const selected = candidates.sort((a, b) => a.distance - b.distance)[0];
     if (!selected) return false;
@@ -5089,10 +5204,11 @@ export class GameEngine {
       this.emitInteractionPrompt(`[E] Talk to ${nearbySurvivor.name} · ${nearbySurvivor.role}`);
       return;
     }
+    const rangeSq = range * range;
     for (const struct of this.buildingMgr.structures) {
       const dx = struct.position[0] - this.player.position.x;
       const dz = struct.position[2] - this.player.position.z;
-      if (Math.hypot(dx, dz) < range) {
+      if (dx * dx + dz * dz < rangeSq) {
         if (this.activeSlotItem?.toolType === 'hammer' && struct.currentHealth < struct.maxHealth) {
           const name = struct.typeId === 'wooden_wall' ? 'Fortified Palisade Wall' : struct.typeId === 'wooden_gate' ? 'Perimeter Gate' : 'Structure';
           this.emitInteractionPrompt(`[Left-Click] Repair ${name} (${Math.round(struct.currentHealth)}/${struct.maxHealth} HP)`);
@@ -5157,13 +5273,15 @@ export class GameEngine {
     // Supply Drop & Death Bag Prompts
     const activeDropPrompt = this.worldEventsManager.getActiveSupplyDrop();
     if (activeDropPrompt && activeDropPrompt.landed && !activeDropPrompt.looted) {
-      if (Math.hypot(activeDropPrompt.position[0] - this.player.position.x, activeDropPrompt.position[2] - this.player.position.z) < 4.2) {
+      const ddx = activeDropPrompt.position[0] - this.player.position.x;
+      const ddz = activeDropPrompt.position[2] - this.player.position.z;
+      if (ddx * ddx + ddz * ddz < 4.2 * 4.2) {
         this.emitInteractionPrompt('[E] Loot Skyline Air-Drop Supply Crate');
         return;
       }
     }
     const bagPosPrompt = this.combatEffects.getDeathBagPosition();
-    if (bagPosPrompt && this.player.position.distanceTo(bagPosPrompt) < 3.6) {
+    if (bagPosPrompt && this.player.position.distanceToSquared(bagPosPrompt) < 3.6 * 3.6) {
       this.emitInteractionPrompt('[E] Recover Loot from Corpse Backpack');
       return;
     }
@@ -5172,7 +5290,7 @@ export class GameEngine {
     for (const res of this.terrain.resources) {
       const dx = res.position[0] - this.player.position.x;
       const dz = res.position[2] - this.player.position.z;
-      if (Math.hypot(dx, dz) < 3.2) {
+      if (dx * dx + dz * dz < 3.2 * 3.2) {
         if (res.type === 'tree') {
           this.emitInteractionPrompt('[Left-Click] Fell Timber Pine (Equip Axe)');
           return;
@@ -5206,7 +5324,7 @@ export class GameEngine {
     // Project ray forward 4.5 meters in front of the player onto terrain
     const forwardX = -Math.sin(this.player.yaw) * 4.5;
     const forwardZ = -Math.cos(this.player.yaw) * 4.5;
-    return new THREE.Vector3(
+    return GameEngine._tmpVecD.set(
       this.player.position.x + forwardX,
       0,
       this.player.position.z + forwardZ
@@ -5571,7 +5689,7 @@ export class GameEngine {
     const lx = this.player.position.x + dir.x * dist;
     const lz = this.player.position.z + dir.z * dist;
     const ly = getTerrainHeight(lx, lz, this.terrain.seed);
-    this.combatEffects.spawnThrowableEffect(kind, new THREE.Vector3(lx, ly, lz));
+    this.combatEffects.spawnThrowableEffect(kind, GameEngine._tmpVecD.set(lx, ly, lz));
   }
 
   public attemptFishing() {
@@ -5609,7 +5727,7 @@ export class GameEngine {
   }
 
   private spawnWorldDamageNumber(worldPos: THREE.Vector3, amount: number, isHeadshot?: boolean, isStealth?: boolean) {
-    const projected = worldPos.clone().project(this.camera);
+    const projected = GameEngine._tmpVecE.copy(worldPos).project(this.camera);
     if (projected.z > 1) return;
     const screenX = Math.max(10, Math.min(90, (projected.x * 0.5 + 0.5) * 100));
     const screenY = Math.max(12, Math.min(82, (-projected.y * 0.5 + 0.5) * 100));

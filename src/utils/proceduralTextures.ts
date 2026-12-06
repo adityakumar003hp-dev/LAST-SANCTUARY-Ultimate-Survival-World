@@ -95,15 +95,26 @@ function getInitialTexSize(requested: number): number {
   return Math.max(64, Math.min(requested, configuredMaxDim, configuredMaxDim >= 512 ? 256 : 128));
 }
 
-function pumpLazyQueue() {
+function pumpLazyQueue(deadline?: { timeRemaining?: () => number; didTimeout?: boolean }) {
   lazyTimerId = null;
   if (lazyTaskQueue.length === 0) return;
-  const task = lazyTaskQueue.shift();
-  if (task) {
-    try {
-      task();
-    } catch {}
-  }
+
+  // Run one micro-task per idle slice (or up to ~6ms burst) so main-thread frame pacing stays silky smooth
+  const start = performance.now();
+  do {
+    const task = lazyTaskQueue.shift();
+    if (task) {
+      try {
+        task();
+      } catch {}
+    }
+    if (lazyTaskQueue.length === 0) break;
+    const idleLeft = typeof deadline?.timeRemaining === 'function' ? deadline.timeRemaining() : 0;
+    if (idleLeft <= 2.5 || performance.now() - start >= 5.5) {
+      break;
+    }
+  } while (lazyTaskQueue.length > 0);
+
   if (lazyTaskQueue.length > 0) {
     scheduleLazyPump();
   }
@@ -111,26 +122,38 @@ function pumpLazyQueue() {
 
 function scheduleLazyPump() {
   if (lazyTimerId !== null) return;
-  const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+  const ric = (window as unknown as {
+    requestIdleCallback?: (cb: (deadline: { timeRemaining: () => number; didTimeout: boolean }) => void, opts?: { timeout: number }) => number;
+  }).requestIdleCallback;
   if (typeof ric === 'function') {
     lazyTimerId = window.setTimeout(() => {
-      ric(() => pumpLazyQueue(), { timeout: 220 });
-    }, 45);
+      ric((deadline) => pumpLazyQueue(deadline), { timeout: 240 });
+    }, 36);
   } else {
-    lazyTimerId = window.setTimeout(pumpLazyQueue, 55);
+    lazyTimerId = window.setTimeout(() => pumpLazyQueue(), 48);
   }
 }
 
-function enqueueLazyPBRUpgrade(
+/**
+ * Splits a heavy hi-res PBR upgrade (albedo compute -> normal upload -> roughness upload)
+ * across separate idle frames so 512/1024 textures never cause a frame hitch.
+ */
+function enqueueSplitPBRUpgrade(
   key: string,
   initialSize: number,
   requestedMaxSize: number,
-  upgradeFn: (targetSize: number) => void
+  stepsFactory: (targetSize: number) => Array<() => void>
 ) {
   const reg: UpgradeRegistration = {
     currentSize: initialSize,
     requestedMaxSize,
-    upgradeFn,
+    upgradeFn: (latestTarget: number) => {
+      const steps = stepsFactory(latestTarget);
+      for (let i = steps.length - 1; i >= 0; i--) {
+        lazyTaskQueue.unshift(steps[i]);
+      }
+      scheduleLazyPump();
+    },
   };
   upgradeRegistry.set(key, reg);
 
@@ -144,7 +167,7 @@ function enqueueLazyPBRUpgrade(
     const latestTarget = getTargetTexSize(requestedMaxSize);
     if (latestTarget > reg.currentSize && (textureCache[key + '_a'] || textureCache[key])) {
       reg.currentSize = latestTarget;
-      upgradeFn(latestTarget);
+      reg.upgradeFn(latestTarget);
     }
   });
   scheduleLazyPump();
@@ -365,21 +388,22 @@ export function getTerrainPBR(): PBRTextureSet {
       for (let x = 0; x < size; x++) {
         const u = x / size;
         const macro = tileFBM(u, v, 5, 4, 11);
-        const micro = tileFBM(u, v, 28, 3, 29);
+        const micro = tileFBM(u, v, 32, 3, 29);
         const blade = tileNoise(u * 1.4, v * 0.6, 64, 41);
+        const pebble = tileNoise(u, v, 48, 59);
         const grit = hash2D(x, y, 53);
-        const hVal = macro * 0.46 + micro * 0.32 + blade * 0.14 + grit * 0.08;
+        const hVal = macro * 0.42 + micro * 0.30 + blade * 0.14 + pebble * 0.08 + grit * 0.06;
         heights[y * size + x] = hVal;
 
-        const mossMix = Math.max(0, Math.min(1, (macro - 0.34) * 2.45));
-        const aoCrevice = 0.84 + hVal * 0.24;
-        const soilR = (58 + micro * 28 + grit * 11) * aoCrevice;
-        const soilG = (48 + micro * 22 + grit * 8) * aoCrevice;
-        const soilB = (32 + micro * 16 + grit * 6) * aoCrevice;
+        const mossMix = Math.max(0, Math.min(1, (macro - 0.34) * 2.55));
+        const aoCrevice = 0.80 + hVal * 0.28;
+        const soilR = (56 + micro * 30 + pebble * 14 + grit * 10) * aoCrevice;
+        const soilG = (46 + micro * 24 + pebble * 11 + grit * 8) * aoCrevice;
+        const soilB = (31 + micro * 16 + pebble * 8 + grit * 6) * aoCrevice;
 
-        const grassR = (48 + micro * 34 + blade * 16 + grit * 10) * aoCrevice;
-        const grassG = (82 + micro * 48 + blade * 20 + grit * 12) * aoCrevice;
-        const grassB = (34 + micro * 22 + blade * 10 + grit * 6) * aoCrevice;
+        const grassR = (46 + micro * 36 + blade * 18 + grit * 9) * aoCrevice;
+        const grassG = (84 + micro * 50 + blade * 22 + grit * 11) * aoCrevice;
+        const grassB = (33 + micro * 22 + blade * 10 + grit * 6) * aoCrevice;
 
         const idx = (y * size + x) * 4;
         d[idx] = clampByte(soilR + (grassR - soilR) * mossMix);
@@ -387,7 +411,7 @@ export function getTerrainPBR(): PBRTextureSet {
         d[idx + 2] = clampByte(soilB + (grassB - soilB) * mossMix);
         d[idx + 3] = 255;
 
-        roughs[y * size + x] = 0.74 + (1.0 - mossMix) * 0.18 - grit * 0.06;
+        roughs[y * size + x] = 0.70 + (1.0 - mossMix) * 0.20 + (pebble > 0.78 ? -0.14 : 0) - grit * 0.05;
       }
     }
   };
@@ -396,19 +420,21 @@ export function getTerrainPBR(): PBRTextureSet {
   const heights = new Float32Array(initSize * initSize);
   const roughs = new Float32Array(initSize * initSize);
   const albedo = makeCanvasTexture(initSize, initSize, true, (_ctx, w, _h, img) => buildTerrainFields(w, heights, roughs, img), true);
-  const normal = heightFieldToNormalTexture(heights, initSize, 3.2);
+  const normal = heightFieldToNormalTexture(heights, initSize, 3.6);
   const roughness = heightFieldToRoughnessTexture(roughs, initSize);
 
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
 
-  enqueueLazyPBRUpgrade(key, initSize, 1024, (hiSize) => {
+  enqueueSplitPBRUpgrade(key, initSize, 1024, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
     const hiR = new Float32Array(hiSize * hiSize);
-    refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildTerrainFields(w, hiH, hiR, img), true);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.2, img), true);
-    refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildTerrainFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.6, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
   });
 
   return { albedo, normal, roughness };
@@ -468,35 +494,36 @@ export function getGrassPBR(groundColor: number = 0x3d7036): PBRTextureSet {
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
 
-  enqueueLazyPBRUpgrade(key, initSize, 1024, (hiSize) => {
+  enqueueSplitPBRUpgrade(key, initSize, 1024, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
     const hiR = new Float32Array(hiSize * hiSize);
-    refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildGrassFields(w, hiH, hiR, img), true);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.3, img), true);
-    refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildGrassFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.6, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
   });
 
   return { albedo, normal, roughness };
 }
 
 export function getGrassTuftAlphaTexture(): THREE.CanvasTexture {
-  const key = 'grass_tuft_alpha_v2';
+  const key = 'grass_tuft_alpha_v3';
   if (textureCache[key]) return textureCache[key];
-  const size = getTargetTexSize(256);
-  const tex = makeCanvasTexture(size, size, true, (ctx, w, h) => {
+  const drawGrassTuft = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     ctx.clearRect(0, 0, w, h);
     const scale = w / 256;
-    // Draw 16 organic overlapping curved grass blades with warm sunlit tips & root shadow AO
-    for (let i = 0; i < 16; i++) {
-      const bx = (i / 15) * (w * 0.80) + w * 0.10 + (hash2D(i, 1, 7) - 0.5) * 12 * scale;
+    // Draw 18 organic overlapping curved grass blades with warm sunlit tips, central rib vein & root shadow AO
+    for (let i = 0; i < 18; i++) {
+      const bx = (i / 17) * (w * 0.82) + w * 0.09 + (hash2D(i, 1, 7) - 0.5) * 11 * scale;
       const bh = h * (0.48 + hash2D(i, 2, 7) * 0.48);
       const lean = (hash2D(i, 3, 7) - 0.5) * 68 * scale;
-      const bw = (9 + hash2D(i, 4, 7) * 7) * scale;
+      const bw = (8.5 + hash2D(i, 4, 7) * 6.5) * scale;
       const grad = ctx.createLinearGradient(bx, h, bx + lean, h - bh);
-      grad.addColorStop(0, '#364f21');
+      grad.addColorStop(0, '#30491c');
       grad.addColorStop(0.35, '#598236');
-      grad.addColorStop(0.75, '#86b54f');
-      grad.addColorStop(1, '#b6dc75');
+      grad.addColorStop(0.75, '#8ab952');
+      grad.addColorStop(1, '#bee27b');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.moveTo(bx - bw * 0.5, h);
@@ -504,30 +531,42 @@ export function getGrassTuftAlphaTexture(): THREE.CanvasTexture {
       ctx.quadraticCurveTo(bx + lean * 0.4 + bw * 0.24, h - bh * 0.52, bx + bw * 0.5, h);
       ctx.closePath();
       ctx.fill();
+
+      // Subtle central blade midrib highlight for crisp close-up realism
+      ctx.strokeStyle = 'rgba(220, 245, 165, 0.22)';
+      ctx.lineWidth = Math.max(0.8, scale * 0.9);
+      ctx.beginPath();
+      ctx.moveTo(bx, h);
+      ctx.quadraticCurveTo(bx + lean * 0.38, h - bh * 0.53, bx + lean * 0.96, h - bh * 0.94);
+      ctx.stroke();
     }
-  });
+  };
+  const initSize = getInitialTexSize(512);
+  const tex = makeCanvasTexture(initSize, initSize, true, (ctx, w, h) => drawGrassTuft(ctx, w, h));
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   textureCache[key] = tex;
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => [
+    () => refreshExistingTexture(tex, hiSize, hiSize, true, (ctx, w, h) => drawGrassTuft(ctx, w, h)),
+  ]);
   return tex;
 }
 
 export function getFoliageTexture(tintHex = 0x264d24): THREE.CanvasTexture {
-  const key = `foliage_leaf_v2_${tintHex}`;
+  const key = `foliage_leaf_v3_${tintHex}`;
   if (textureCache[key]) return textureCache[key];
   const [r, g, b] = hexToRgb(tintHex);
-  const size = getTargetTexSize(256);
-  const tex = makeCanvasTexture(size, size, true, (ctx, w, h) => {
+  const drawFoliage = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     const scale = w / 256;
-    ctx.fillStyle = `rgb(${Math.round(r * 0.58)}, ${Math.round(g * 0.58)}, ${Math.round(b * 0.58)})`;
+    ctx.fillStyle = `rgb(${Math.round(r * 0.54)}, ${Math.round(g * 0.54)}, ${Math.round(b * 0.54)})`;
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 520; i++) {
+    for (let i = 0; i < 620; i++) {
       const lx = hash2D(i, 1, 91) * w;
       const ly = hash2D(i, 2, 91) * h;
       const ang = hash2D(i, 3, 91) * Math.PI * 2;
-      const rx = (5 + hash2D(i, 4, 91) * 9) * scale;
-      const ry = (2.4 + hash2D(i, 5, 91) * 4.5) * scale;
-      const shade = 0.68 + hash2D(i, 6, 91) * 0.68;
+      const rx = (4.8 + hash2D(i, 4, 91) * 8.5) * scale;
+      const ry = (2.2 + hash2D(i, 5, 91) * 4.2) * scale;
+      const shade = 0.66 + hash2D(i, 6, 91) * 0.7;
       ctx.save();
       ctx.translate(lx, ly);
       ctx.rotate(ang);
@@ -535,10 +574,22 @@ export function getFoliageTexture(tintHex = 0x264d24): THREE.CanvasTexture {
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
+      // Fine central leaf vein highlight
+      ctx.strokeStyle = `rgba(${clampByte(r * (shade + 0.18))}, ${clampByte(g * (shade + 0.22))}, ${clampByte(b * (shade + 0.12))}, 0.35)`;
+      ctx.lineWidth = Math.max(0.6, scale * 0.65);
+      ctx.beginPath();
+      ctx.moveTo(-rx * 0.72, 0);
+      ctx.lineTo(rx * 0.72, 0);
+      ctx.stroke();
       ctx.restore();
     }
-  });
+  };
+  const initSize = getInitialTexSize(512);
+  const tex = makeCanvasTexture(initSize, initSize, true, (ctx, w, h) => drawFoliage(ctx, w, h));
   textureCache[key] = tex;
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => [
+    () => refreshExistingTexture(tex, hiSize, hiSize, true, (ctx, w, h) => drawFoliage(ctx, w, h)),
+  ]);
   return tex;
 }
 
@@ -602,12 +653,14 @@ export function getWoodPBR(): PBRTextureSet {
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
 
-  enqueueLazyPBRUpgrade(key, initSize, 1024, (hiSize) => {
+  enqueueSplitPBRUpgrade(key, initSize, 1024, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
     const hiR = new Float32Array(hiSize * hiSize);
-    refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildWoodFields(w, hiH, hiR, img), true);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.5, img), true);
-    refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildWoodFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.8, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
   });
 
   return { albedo, normal, roughness };
@@ -634,22 +687,23 @@ export function getStonePBR(): PBRTextureSet {
       for (let x = 0; x < size; x++) {
         const u = x / size;
         const broad = tileFBM(u, v, 6, 4, 101);
-        const fine = tileFBM(u, v, 28, 3, 109);
+        const fine = tileFBM(u, v, 32, 3, 109);
         const grain = hash2D(x, y, 113);
         const crack = Math.abs(tileFBM(u, v, 5, 3, 127) - 0.5);
         const isCrack = crack < 0.022;
-        let hVal = broad * 0.55 + fine * 0.35 + grain * 0.1;
-        if (isCrack) hVal *= 0.22;
+        let hVal = broad * 0.52 + fine * 0.36 + grain * 0.12;
+        if (isCrack) hVal *= 0.18;
         heights[y * size + x] = hVal;
 
-        const base = isCrack ? 48 : 94 + hVal * 64;
+        const micaSpec = grain > 0.94 ? 14 : 0;
+        const base = isCrack ? 42 : 90 + hVal * 68 + micaSpec;
         const idx = (y * size + x) * 4;
         d[idx] = clampByte(base * 1.01);
         d[idx + 1] = clampByte(base * 1.0);
         d[idx + 2] = clampByte(base * 1.03);
         d[idx + 3] = 255;
 
-        roughs[y * size + x] = isCrack ? 0.96 : 0.70 + (1 - hVal) * 0.24;
+        roughs[y * size + x] = isCrack ? 0.96 : grain > 0.94 ? 0.30 : 0.68 + (1 - hVal) * 0.25;
       }
     }
   };
@@ -658,19 +712,21 @@ export function getStonePBR(): PBRTextureSet {
   const heights = new Float32Array(initSize * initSize);
   const roughs = new Float32Array(initSize * initSize);
   const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildStoneFields(w, heights, roughs, img), true);
-  const normal = heightFieldToNormalTexture(heights, initSize, 3.6);
+  const normal = heightFieldToNormalTexture(heights, initSize, 3.8);
   const roughness = heightFieldToRoughnessTexture(roughs, initSize);
 
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
 
-  enqueueLazyPBRUpgrade(key, initSize, 1024, (hiSize) => {
+  enqueueSplitPBRUpgrade(key, initSize, 1024, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
     const hiR = new Float32Array(hiSize * hiSize);
-    refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildStoneFields(w, hiH, hiR, img), true);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.6, img), true);
-    refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildStoneFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.8, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
   });
 
   return { albedo, normal, roughness };
@@ -681,7 +737,7 @@ export function getStoneTexture(): THREE.CanvasTexture {
 }
 
 export function getMetalPBR(): PBRTextureSet {
-  const key = 'metal_scrap_pbr_v2';
+  const key = 'metal_scrap_pbr_v3';
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -689,54 +745,60 @@ export function getMetalPBR(): PBRTextureSet {
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(256);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
+  const buildMetalFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    for (let y = 0; y < w; y++) {
+      const v = y / w;
+      for (let x = 0; x < w; x++) {
+        const u = x / w;
+        const brush = tileFBM(u * 0.5, v * 4.0, 12, 3, 211);
+        const microScratch = tileNoise(u * 2.0, v * 0.5, 48, 229);
+        const rustMask = tileFBM(u, v, 5, 4, 223);
+        const isRust = rustMask > 0.62;
+        const rustAmt = isRust ? Math.min(1, (rustMask - 0.62) * 4.0) : 0;
 
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      for (let y = 0; y < w; y++) {
-        const v = y / w;
-        for (let x = 0; x < w; x++) {
-          const u = x / w;
-          const brush = tileFBM(u * 0.5, v * 4.0, 12, 3, 211);
-          const rustMask = tileFBM(u, v, 5, 4, 223);
-          const isRust = rustMask > 0.62;
-          const rustAmt = isRust ? Math.min(1, (rustMask - 0.62) * 4.0) : 0;
+        const hVal = brush * 0.34 + microScratch * 0.14 + 0.48 - rustAmt * 0.25;
+        heights[y * w + x] = hVal;
 
-          const hVal = brush * 0.4 + 0.5 - rustAmt * 0.25;
-          heights[y * w + x] = hVal;
+        const steelR = 88 + brush * 46 + microScratch * 10;
+        const steelG = 94 + brush * 48 + microScratch * 10;
+        const steelB = 102 + brush * 50 + microScratch * 11;
+        const rustR = 132 + brush * 26;
+        const rustG = 66 + brush * 18;
+        const rustB = 34 + brush * 12;
 
-          const steelR = 88 + brush * 46;
-          const steelG = 94 + brush * 48;
-          const steelB = 102 + brush * 50;
-          const rustR = 132 + brush * 26;
-          const rustG = 66 + brush * 18;
-          const rustB = 34 + brush * 12;
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(steelR + (rustR - steelR) * rustAmt);
+        d[idx + 1] = clampByte(steelG + (rustG - steelG) * rustAmt);
+        d[idx + 2] = clampByte(steelB + (rustB - steelB) * rustAmt);
+        d[idx + 3] = 255;
 
-          const idx = (y * w + x) * 4;
-          d[idx] = clampByte(steelR + (rustR - steelR) * rustAmt);
-          d[idx + 1] = clampByte(steelG + (rustG - steelG) * rustAmt);
-          d[idx + 2] = clampByte(steelB + (rustB - steelB) * rustAmt);
-          d[idx + 3] = 255;
-
-          roughs[y * w + x] = 0.34 + rustAmt * 0.58 + (1 - brush) * 0.14;
-        }
+        roughs[y * w + x] = 0.32 + rustAmt * 0.58 + (1 - brush) * 0.14;
       }
-    },
-    true
-  );
+    }
+  };
 
-  const normal = heightFieldToNormalTexture(heights, size, 2.2);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildMetalFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 2.3);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildMetalFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.3, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
+  });
+
   return { albedo, normal, roughness };
 }
 
@@ -745,7 +807,7 @@ export function getMetalScrapTexture(): THREE.CanvasTexture {
 }
 
 export function getBrushedMetalPBR(baseHex = 0x7a8594): PBRTextureSet {
-  const key = `brushed_metal_${baseHex}`;
+  const key = `brushed_metal_v3_${baseHex}`;
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -753,44 +815,49 @@ export function getBrushedMetalPBR(baseHex = 0x7a8594): PBRTextureSet {
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(256);
   const [br, bg, bb] = hexToRgb(baseHex);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
-
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      for (let y = 0; y < w; y++) {
-        const v = y / w;
-        const streak = tileNoise(0.25, v, 64, 307);
-        for (let x = 0; x < w; x++) {
-          const u = x / w;
-          const micro = tileNoise(u, v * 3, 16, 311);
-          const hVal = streak * 0.65 + micro * 0.35;
-          heights[y * w + x] = hVal;
-          const shade = 0.85 + hVal * 0.26;
-          const idx = (y * w + x) * 4;
-          d[idx] = clampByte(br * shade);
-          d[idx + 1] = clampByte(bg * shade);
-          d[idx + 2] = clampByte(bb * shade);
-          d[idx + 3] = 255;
-          roughs[y * w + x] = 0.22 + (1 - hVal) * 0.16;
-        }
+  const buildBrushedFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    for (let y = 0; y < w; y++) {
+      const v = y / w;
+      const streak = tileNoise(0.25, v, 64, 307);
+      for (let x = 0; x < w; x++) {
+        const u = x / w;
+        const micro = tileNoise(u, v * 3, 24, 311);
+        const hVal = streak * 0.65 + micro * 0.35;
+        heights[y * w + x] = hVal;
+        const shade = 0.85 + hVal * 0.26;
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(br * shade);
+        d[idx + 1] = clampByte(bg * shade);
+        d[idx + 2] = clampByte(bb * shade);
+        d[idx + 3] = 255;
+        roughs[y * w + x] = 0.21 + (1 - hVal) * 0.16;
       }
-    },
-    true
-  );
+    }
+  };
 
-  const normal = heightFieldToNormalTexture(heights, size, 1.4);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildBrushedFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 1.5);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildBrushedFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 1.5, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
+  });
+
   return { albedo, normal, roughness };
 }
 
@@ -859,12 +926,14 @@ export function getBrickPBR(brickHex = 0x8a4234): PBRTextureSet {
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
 
-  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
     const hiR = new Float32Array(hiSize * hiSize);
-    refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildBrickFields(w, hiH, hiR, img), true);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.4, img), true);
-    refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildBrickFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.5, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
   });
 
   return { albedo, normal, roughness };
@@ -919,12 +988,14 @@ export function getConcretePBR(baseHex = 0xc5ccd4): PBRTextureSet {
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
 
-  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
     const hiR = new Float32Array(hiSize * hiSize);
-    refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildConcreteFields(w, hiH, hiR, img), true);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.1, img), true);
-    refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildConcreteFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.2, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
   });
 
   return { albedo, normal, roughness };
@@ -954,14 +1025,14 @@ export function getAsphaltPBR(): PBRTextureSet {
         const hVal = isCrack ? 0.12 : grit * 0.45 + aggregate * 0.3 + wear * 0.25;
         heights[y * w + x] = hVal;
 
-        const micaGlint = grit > 0.965 ? 14 : 0;
-        const base = isCrack ? 20 : 32 + grit * 20 + aggregate * 14 + wear * 12 + micaGlint;
+        const micaGlint = grit > 0.965 ? 16 : 0;
+        const base = isCrack ? 18 : 30 + grit * 22 + aggregate * 15 + wear * 12 + micaGlint;
         const idx = (y * w + x) * 4;
         d[idx] = clampByte(base);
         d[idx + 1] = clampByte(base + 1);
         d[idx + 2] = clampByte(base + 4);
         d[idx + 3] = 255;
-        roughs[y * w + x] = isCrack ? 0.46 : 0.72 + grit * 0.22;
+        roughs[y * w + x] = isCrack ? 0.44 : grit > 0.965 ? 0.45 : 0.70 + grit * 0.24;
       }
     }
   };
@@ -970,26 +1041,28 @@ export function getAsphaltPBR(): PBRTextureSet {
   const heights = new Float32Array(initSize * initSize);
   const roughs = new Float32Array(initSize * initSize);
   const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildAsphaltFields(w, heights, roughs, img), true);
-  const normal = heightFieldToNormalTexture(heights, initSize, 2.8);
+  const normal = heightFieldToNormalTexture(heights, initSize, 3.0);
   const roughness = heightFieldToRoughnessTexture(roughs, initSize);
 
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
 
-  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
     const hiR = new Float32Array(hiSize * hiSize);
-    refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildAsphaltFields(w, hiH, hiR, img), true);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.8, img), true);
-    refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildAsphaltFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.0, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
   });
 
   return { albedo, normal, roughness };
 }
 
 export function getSandstonePBR(baseHex = 0x9e382b): PBRTextureSet {
-  const key = `sandstone_v2_${baseHex}`;
+  const key = `sandstone_v3_${baseHex}`;
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -997,59 +1070,66 @@ export function getSandstonePBR(baseHex = 0x9e382b): PBRTextureSet {
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(256);
   const [br, bg, bb] = hexToRgb(baseHex);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
+  const buildSandstoneFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    const rowUnit = w / 6;
+    const colUnit = w / 3;
+    const jointW = Math.max(1.4, w / 140);
+    for (let y = 0; y < w; y++) {
+      const blockY = Math.floor(y / rowUnit);
+      const isHJoint = y % Math.max(8, Math.round(rowUnit)) < jointW;
+      for (let x = 0; x < w; x++) {
+        const offset = (blockY % 2) * Math.round(colUnit * 0.5);
+        const sx = (x + offset) % w;
+        const blockX = Math.floor(sx / colUnit);
+        const isVJoint = sx % Math.max(12, Math.round(colUnit)) < jointW;
+        const strata = Math.sin((y / w) * 64.0 + tileFBM(x / w, y / w, 6, 3, 701) * 3.0) * 0.5 + 0.5;
+        const fineGrain = tileNoise(x / w, y / w, 40, 727);
+        const grit = hash2D(x, y, 709);
+        const blockShade = 0.91 + hash2D(blockX, blockY, 719) * 0.16;
 
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      const rowUnit = w / 6;
-      const colUnit = w / 3;
-      for (let y = 0; y < w; y++) {
-        const blockY = Math.floor(y / rowUnit);
-        const isHJoint = y % Math.max(8, Math.round(rowUnit)) < 1.8;
-        for (let x = 0; x < w; x++) {
-          const offset = (blockY % 2) * Math.round(colUnit * 0.5);
-          const sx = (x + offset) % w;
-          const blockX = Math.floor(sx / colUnit);
-          const isVJoint = sx % Math.max(12, Math.round(colUnit)) < 1.8;
-          const strata = Math.sin((y / w) * 64.0 + tileFBM(x / w, y / w, 6, 3, 701) * 3.0) * 0.5 + 0.5;
-          const grit = hash2D(x, y, 709);
-          const blockShade = 0.91 + hash2D(blockX, blockY, 719) * 0.16;
+        const joint = isHJoint || isVJoint;
+        const hVal = joint ? 0.22 : 0.54 + strata * 0.24 + fineGrain * 0.12 + grit * 0.1;
+        heights[y * w + x] = hVal;
 
-          const joint = isHJoint || isVJoint;
-          const hVal = joint ? 0.22 : 0.6 + strata * 0.25 + grit * 0.15;
-          heights[y * w + x] = hVal;
-
-          const shade = joint ? 0.65 : blockShade * (0.86 + strata * 0.16 + grit * 0.08);
-          const idx = (y * w + x) * 4;
-          d[idx] = clampByte(br * shade);
-          d[idx + 1] = clampByte(bg * shade);
-          d[idx + 2] = clampByte(bb * shade);
-          d[idx + 3] = 255;
-          roughs[y * w + x] = joint ? 0.92 : 0.72 + (1 - strata) * 0.16;
-        }
+        const shade = joint ? 0.65 : blockShade * (0.85 + strata * 0.16 + fineGrain * 0.06 + grit * 0.05);
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(br * shade);
+        d[idx + 1] = clampByte(bg * shade);
+        d[idx + 2] = clampByte(bb * shade);
+        d[idx + 3] = 255;
+        roughs[y * w + x] = joint ? 0.92 : 0.70 + (1 - strata) * 0.18;
       }
-    },
-    true
-  );
+    }
+  };
 
-  const normal = heightFieldToNormalTexture(heights, size, 2.3);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildSandstoneFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 2.4);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildSandstoneFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.4, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
+  });
+
   return { albedo, normal, roughness };
 }
 
 export function getMarbleTilePBR(baseHex = 0xe8edf2): PBRTextureSet {
-  const key = `marble_tile_${baseHex}`;
+  const key = `marble_tile_v3_${baseHex}`;
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -1057,46 +1137,53 @@ export function getMarbleTilePBR(baseHex = 0xe8edf2): PBRTextureSet {
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(256);
   const [br, bg, bb] = hexToRgb(baseHex);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
+  const buildMarbleFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    const tileStep = Math.max(16, w >> 2);
+    const groutW = Math.max(1.5, w / 160);
+    for (let y = 0; y < w; y++) {
+      const groutY = y % tileStep < groutW;
+      for (let x = 0; x < w; x++) {
+        const groutX = x % tileStep < groutW;
+        const veinNoise = Math.abs(tileFBM(x / w, y / w, 4, 4, 809) - 0.5);
+        const vein = veinNoise < 0.03 ? 0.84 : veinNoise < 0.055 ? 0.92 : 1.0;
+        const crystal = tileNoise(x / w, y / w, 20, 811);
+        const grout = groutX || groutY;
+        heights[y * w + x] = grout ? 0.2 : 0.92 + crystal * 0.08;
 
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      const tileStep = Math.max(16, w >> 2);
-      for (let y = 0; y < w; y++) {
-        const groutY = y % tileStep < 2;
-        for (let x = 0; x < w; x++) {
-          const groutX = x % tileStep < 2;
-          const vein = Math.abs(tileFBM(x / w, y / w, 4, 4, 809) - 0.5) < 0.03 ? 0.85 : 1.0;
-          const crystal = tileNoise(x / w, y / w, 16, 811);
-          const grout = groutX || groutY;
-          heights[y * w + x] = grout ? 0.2 : 0.92 + crystal * 0.08;
-
-          const shade = grout ? 0.62 : vein * (0.93 + crystal * 0.1);
-          const idx = (y * w + x) * 4;
-          d[idx] = clampByte(br * shade);
-          d[idx + 1] = clampByte(bg * shade);
-          d[idx + 2] = clampByte(bb * shade);
-          d[idx + 3] = 255;
-          roughs[y * w + x] = grout ? 0.85 : 0.22 + (1 - crystal) * 0.12;
-        }
+        const shade = grout ? 0.62 : vein * (0.93 + crystal * 0.1);
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(br * shade);
+        d[idx + 1] = clampByte(bg * shade);
+        d[idx + 2] = clampByte(bb * shade);
+        d[idx + 3] = 255;
+        roughs[y * w + x] = grout ? 0.85 : 0.18 + (1 - crystal) * 0.14;
       }
-    },
-    true
-  );
+    }
+  };
 
-  const normal = heightFieldToNormalTexture(heights, size, 1.5);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildMarbleFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 1.6);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildMarbleFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 1.6, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
+  });
+
   return { albedo, normal, roughness };
 }
 
@@ -1125,7 +1212,7 @@ export function getHazardStripeTexture(): THREE.CanvasTexture {
 // ============================================================================
 
 export function getSkinPBR(skinHex: number = 0xdeb887): PBRTextureSet {
-  const key = `skin_pbr_${skinHex}`;
+  const key = `skin_pbr_v2_${skinHex}`;
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -1133,41 +1220,47 @@ export function getSkinPBR(skinHex: number = 0xdeb887): PBRTextureSet {
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(128);
   const [br, bg, bb] = hexToRgb(skinHex);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
-
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      for (let y = 0; y < w; y++) {
-        for (let x = 0; x < w; x++) {
-          const pore = hash2D(x, y, 907);
-          const warmth = tileFBM(x / w, y / w, 6, 3, 911);
-          heights[y * w + x] = 0.5 + pore * 0.25 + warmth * 0.25;
-          const idx = (y * w + x) * 4;
-          const mod = 0.94 + warmth * 0.1 + pore * 0.04;
-          d[idx] = clampByte(br * mod + 4);
-          d[idx + 1] = clampByte(bg * (mod - 0.01));
-          d[idx + 2] = clampByte(bb * (mod - 0.02));
-          d[idx + 3] = 255;
-          roughs[y * w + x] = 0.52 + (1 - warmth) * 0.14;
-        }
+  const buildSkinFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    for (let y = 0; y < w; y++) {
+      for (let x = 0; x < w; x++) {
+        const pore = hash2D(x, y, 907);
+        const microCrease = tileNoise(x / w, y / w, 32, 919);
+        const warmth = tileFBM(x / w, y / w, 6, 3, 911);
+        heights[y * w + x] = 0.45 + pore * 0.2 + microCrease * 0.1 + warmth * 0.25;
+        const idx = (y * w + x) * 4;
+        const mod = 0.94 + warmth * 0.1 + pore * 0.04;
+        d[idx] = clampByte(br * mod + 4);
+        d[idx + 1] = clampByte(bg * (mod - 0.01));
+        d[idx + 2] = clampByte(bb * (mod - 0.02));
+        d[idx + 3] = 255;
+        roughs[y * w + x] = 0.50 + (1 - warmth) * 0.14;
       }
-    },
-    true
-  );
+    }
+  };
 
-  const normal = heightFieldToNormalTexture(heights, size, 0.55);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+  const initSize = getInitialTexSize(256);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildSkinFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 0.55);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueSplitPBRUpgrade(key, initSize, 256, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildSkinFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 0.6, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
+  });
+
   return { albedo, normal, roughness };
 }
 
@@ -1175,7 +1268,7 @@ export function getFabricPBR(
   clothHex: number,
   style: 'tactical' | 'denim' | 'wool' | 'leather' | 'uniform' = 'tactical'
 ): PBRTextureSet {
-  const key = `fabric_${clothHex}_${style}`;
+  const key = `fabric_v2_${clothHex}_${style}`;
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -1183,64 +1276,71 @@ export function getFabricPBR(
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(128);
   const [br, bg, bb] = hexToRgb(clothHex);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
-
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      for (let y = 0; y < w; y++) {
-        for (let x = 0; x < w; x++) {
-          let weave = 0.5;
-          if (style === 'tactical') {
-            const warp = ((x % 4 === 0) ? 0.35 : 0) + ((y % 4 === 0) ? 0.35 : 0);
-            const ripstop = (x % 16 === 0 || y % 16 === 0) ? 0.3 : 0;
-            weave = warp * 0.6 + ripstop * 0.4 + 0.3;
-          } else if (style === 'denim') {
-            const twill = Math.sin((x + y) * 1.1) * 0.3 + 0.5;
-            weave = twill * 0.7 + hash2D(x, y, 953) * 0.3;
-          } else if (style === 'leather') {
-            weave = tileFBM(x / w, y / w, 14, 3, 967);
-          } else {
-            weave = (Math.sin(x * 1.5) * Math.cos(y * 1.5)) * 0.22 + 0.6 + hash2D(x, y, 971) * 0.15;
-          }
-
-          heights[y * w + x] = weave;
-          const shade = 0.86 + weave * 0.24;
-          const idx = (y * w + x) * 4;
-          d[idx] = clampByte(br * shade);
-          d[idx + 1] = clampByte(bg * shade);
-          d[idx + 2] = clampByte(bb * shade);
-          d[idx + 3] = 255;
-
-          roughs[y * w + x] =
-            style === 'leather'
-              ? 0.42 + (1 - weave) * 0.2
-              : style === 'uniform'
-                ? 0.65 + (1 - weave) * 0.16
-                : 0.78 + (1 - weave) * 0.16;
+  const buildFabricFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    const step4 = Math.max(2, Math.round(w / 64));
+    const step16 = Math.max(8, Math.round(w / 16));
+    for (let y = 0; y < w; y++) {
+      for (let x = 0; x < w; x++) {
+        let weave = 0.5;
+        if (style === 'tactical') {
+          const warp = (x % step4 === 0 ? 0.35 : 0) + (y % step4 === 0 ? 0.35 : 0);
+          const ripstop = x % step16 === 0 || y % step16 === 0 ? 0.3 : 0;
+          weave = warp * 0.6 + ripstop * 0.4 + 0.3;
+        } else if (style === 'denim') {
+          const twill = Math.sin((x + y) * (256 / w) * 0.55) * 0.3 + 0.5;
+          weave = twill * 0.7 + hash2D(x, y, 953) * 0.3;
+        } else if (style === 'leather') {
+          weave = tileFBM(x / w, y / w, 16, 4, 967);
+        } else {
+          weave = Math.sin((x * 192) / w) * Math.cos((y * 192) / w) * 0.22 + 0.6 + hash2D(x, y, 971) * 0.15;
         }
-      }
-    },
-    true
-  );
 
-  const normal = heightFieldToNormalTexture(heights, size, style === 'leather' ? 1.4 : 1.1);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+        heights[y * w + x] = weave;
+        const shade = 0.86 + weave * 0.24;
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(br * shade);
+        d[idx + 1] = clampByte(bg * shade);
+        d[idx + 2] = clampByte(bb * shade);
+        d[idx + 3] = 255;
+
+        roughs[y * w + x] =
+          style === 'leather'
+            ? 0.40 + (1 - weave) * 0.2
+            : style === 'uniform'
+              ? 0.65 + (1 - weave) * 0.16
+              : 0.78 + (1 - weave) * 0.16;
+      }
+    }
+  };
+
+  const initSize = getInitialTexSize(256);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildFabricFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, style === 'leather' ? 1.5 : 1.15);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueSplitPBRUpgrade(key, initSize, 256, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildFabricFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, style === 'leather' ? 1.5 : 1.15, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
+  });
+
   return { albedo, normal, roughness };
 }
 
 export function getZombieFleshPBR(isBrute = false): PBRTextureSet {
-  const prefix = isBrute ? 'zombie_brute_v2' : 'zombie_normal_v2';
+  const prefix = isBrute ? 'zombie_brute_v3' : 'zombie_normal_v3';
   if (textureCache[prefix + '_a']) {
     return {
       albedo: textureCache[prefix + '_a'],
@@ -1248,60 +1348,65 @@ export function getZombieFleshPBR(isBrute = false): PBRTextureSet {
       roughness: textureCache[prefix + '_r'],
     };
   }
-  const size = getTargetTexSize(256);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
+  const buildZombieFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    const baseR = isBrute ? 74 : 96;
+    const baseG = isBrute ? 82 : 110;
+    const baseB = isBrute ? 68 : 88;
+    for (let y = 0; y < w; y++) {
+      for (let x = 0; x < w; x++) {
+        const rot = tileFBM(x / w, y / w, 6, 4, 1009);
+        const vein = Math.abs(tileFBM(x / w, y / w, 10, 3, 1013) - 0.5);
+        const isWound = rot > 0.66;
+        const isVein = vein < 0.032;
+        let hVal = 0.55 + tileFBM(x / w, y / w, 18, 3, 1019) * 0.35;
+        if (isWound) hVal *= 0.45;
+        heights[y * w + x] = hVal;
 
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      const baseR = isBrute ? 74 : 96;
-      const baseG = isBrute ? 82 : 110;
-      const baseB = isBrute ? 68 : 88;
-      for (let y = 0; y < w; y++) {
-        for (let x = 0; x < w; x++) {
-          const rot = tileFBM(x / w, y / w, 6, 4, 1009);
-          const vein = Math.abs(tileFBM(x / w, y / w, 10, 3, 1013) - 0.5);
-          const isWound = rot > 0.66;
-          const isVein = vein < 0.032;
-          let hVal = 0.55 + tileFBM(x / w, y / w, 16, 3, 1019) * 0.35;
-          if (isWound) hVal *= 0.45;
-          heights[y * w + x] = hVal;
-
-          let r = baseR * (0.85 + rot * 0.3);
-          let g = baseG * (0.85 + rot * 0.3);
-          let b = baseB * (0.85 + rot * 0.3);
-          if (isWound) {
-            r = 108;
-            g = 26;
-            b = 28;
-          } else if (isVein) {
-            r *= 0.62;
-            g *= 0.72;
-            b *= 0.75;
-          }
-          const idx = (y * w + x) * 4;
-          d[idx] = clampByte(r);
-          d[idx + 1] = clampByte(g);
-          d[idx + 2] = clampByte(b);
-          d[idx + 3] = 255;
-
-          roughs[y * w + x] = isWound ? 0.32 : 0.72;
+        let r = baseR * (0.85 + rot * 0.3);
+        let g = baseG * (0.85 + rot * 0.3);
+        let b = baseB * (0.85 + rot * 0.3);
+        if (isWound) {
+          r = 108;
+          g = 26;
+          b = 28;
+        } else if (isVein) {
+          r *= 0.62;
+          g *= 0.72;
+          b *= 0.75;
         }
-      }
-    },
-    true
-  );
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(r);
+        d[idx + 1] = clampByte(g);
+        d[idx + 2] = clampByte(b);
+        d[idx + 3] = 255;
 
-  const normal = heightFieldToNormalTexture(heights, size, 2.2);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+        roughs[y * w + x] = isWound ? 0.30 : 0.72;
+      }
+    }
+  };
+
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildZombieFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 2.3);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
   textureCache[prefix + '_a'] = albedo;
   textureCache[prefix + '_n'] = normal;
   textureCache[prefix + '_r'] = roughness;
+
+  enqueueSplitPBRUpgrade(prefix, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildZombieFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.3, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
+  });
+
   return { albedo, normal, roughness };
 }
 
@@ -1334,17 +1439,19 @@ export function getWaterRippleNormalMap(_time = 0): THREE.CanvasTexture {
   const normal = heightFieldToNormalTexture(heights, initSize, 2.4);
   textureCache[key] = normal;
 
-  enqueueLazyPBRUpgrade(key, initSize, 512, (hiSize) => {
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => {
     const hiH = new Float32Array(hiSize * hiSize);
-    buildRipples(hiSize, hiH);
-    refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.4, img), true);
+    return [
+      () => buildRipples(hiSize, hiH),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.5, img), true),
+    ];
   });
 
   return normal;
 }
 
 export function getBarkPBR(): PBRTextureSet {
-  const key = 'nature_bark_pbr_v2';
+  const key = 'nature_bark_pbr_v3';
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -1352,58 +1459,64 @@ export function getBarkPBR(): PBRTextureSet {
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(256);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
+  const buildBarkFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    for (let y = 0; y < w; y++) {
+      const v = y / w;
+      for (let x = 0; x < w; x++) {
+        const u = x / w;
+        const ridge = tileFBM(u * 2.5, v * 0.35, 16, 4, 1201);
+        const furrow = Math.sin(u * Math.PI * 2 * 14 + ridge * 5.0) * 0.5 + 0.5;
+        const moss = tileFBM(u, v, 5, 3, 1213);
+        const isMoss = moss > 0.68;
+        const hVal = furrow * 0.65 + ridge * 0.35;
+        heights[y * w + x] = hVal;
 
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      for (let y = 0; y < w; y++) {
-        const v = y / w;
-        for (let x = 0; x < w; x++) {
-          const u = x / w;
-          const ridge = tileFBM(u * 2.5, v * 0.35, 16, 4, 1201);
-          const furrow = Math.sin(u * Math.PI * 2 * 14 + ridge * 5.0) * 0.5 + 0.5;
-          const moss = tileFBM(u, v, 5, 3, 1213);
-          const isMoss = moss > 0.68;
-          const hVal = furrow * 0.65 + ridge * 0.35;
-          heights[y * w + x] = hVal;
-
-          let r = 54 + hVal * 52;
-          let g = 38 + hVal * 38;
-          let b = 26 + hVal * 26;
-          if (isMoss) {
-            r = r * 0.55 + 32;
-            g = g * 0.55 + 62;
-            b = b * 0.55 + 22;
-          }
-          const idx = (y * w + x) * 4;
-          d[idx] = clampByte(r);
-          d[idx + 1] = clampByte(g);
-          d[idx + 2] = clampByte(b);
-          d[idx + 3] = 255;
-          roughs[y * w + x] = 0.88 + (1 - hVal) * 0.1;
+        const creviceAo = 0.72 + hVal * 0.36;
+        let r = (52 + hVal * 54) * creviceAo;
+        let g = (37 + hVal * 40) * creviceAo;
+        let b = (25 + hVal * 27) * creviceAo;
+        if (isMoss) {
+          r = r * 0.55 + 32;
+          g = g * 0.55 + 64;
+          b = b * 0.55 + 22;
         }
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(r);
+        d[idx + 1] = clampByte(g);
+        d[idx + 2] = clampByte(b);
+        d[idx + 3] = 255;
+        roughs[y * w + x] = isMoss ? 0.82 : 0.86 + (1 - hVal) * 0.12;
       }
-    },
-    true
-  );
+    }
+  };
 
-  const normal = heightFieldToNormalTexture(heights, size, 3.6);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildBarkFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 3.8);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildBarkFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.8, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
+  });
+
   return { albedo, normal, roughness };
 }
 
 export function getRockPBR(): PBRTextureSet {
-  const key = 'granite_rock_pbr_v2';
+  const key = 'granite_rock_pbr_v3';
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -1411,55 +1524,62 @@ export function getRockPBR(): PBRTextureSet {
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(256);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
+  const buildRockFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    for (let y = 0; y < w; y++) {
+      for (let x = 0; x < w; x++) {
+        const macro = tileFBM(x / w, y / w, 5, 4, 1301);
+        const fine = tileFBM(x / w, y / w, 24, 3, 1327);
+        const mica = hash2D(x, y, 1307);
+        const lichen = tileFBM(x / w, y / w, 6, 3, 1319) > 0.7;
+        const hVal = macro * 0.58 + fine * 0.22 + mica * 0.20;
+        heights[y * w + x] = hVal;
 
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      for (let y = 0; y < w; y++) {
-        for (let x = 0; x < w; x++) {
-          const macro = tileFBM(x / w, y / w, 5, 4, 1301);
-          const mica = hash2D(x, y, 1307);
-          const lichen = tileFBM(x / w, y / w, 6, 3, 1319) > 0.7;
-          const hVal = macro * 0.72 + mica * 0.28;
-          heights[y * w + x] = hVal;
-
-          let r = 84 + hVal * 62;
-          let g = 88 + hVal * 62;
-          let b = 92 + hVal * 64;
-          if (lichen) {
-            r = r * 0.65 + 26;
-            g = g * 0.65 + 48;
-            b = b * 0.65 + 22;
-          }
-          const idx = (y * w + x) * 4;
-          d[idx] = clampByte(r);
-          d[idx + 1] = clampByte(g);
-          d[idx + 2] = clampByte(b);
-          d[idx + 3] = 255;
-          roughs[y * w + x] = mica > 0.92 ? 0.35 : 0.8 + (1 - macro) * 0.16;
+        const sparkle = mica > 0.93 ? 16 : 0;
+        let r = 82 + hVal * 64 + sparkle;
+        let g = 86 + hVal * 64 + sparkle;
+        let b = 90 + hVal * 66 + sparkle;
+        if (lichen) {
+          r = r * 0.65 + 26;
+          g = g * 0.65 + 48;
+          b = b * 0.65 + 22;
         }
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(r);
+        d[idx + 1] = clampByte(g);
+        d[idx + 2] = clampByte(b);
+        d[idx + 3] = 255;
+        roughs[y * w + x] = mica > 0.92 ? 0.30 : 0.78 + (1 - macro) * 0.18;
       }
-    },
-    true
-  );
+    }
+  };
 
-  const normal = heightFieldToNormalTexture(heights, size, 3.4);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildRockFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 3.6);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildRockFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 3.6, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
+  });
+
   return { albedo, normal, roughness };
 }
 
 export function getDinosaurSkinPBR(speciesId: string, baseHex: number): PBRTextureSet {
-  const key = `dino_v2_${speciesId}_${baseHex.toString(16)}`;
+  const key = `dino_v3_${speciesId}_${baseHex.toString(16)}`;
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -1467,52 +1587,57 @@ export function getDinosaurSkinPBR(speciesId: string, baseHex: number): PBRTextu
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(256);
   const [br, bg, bb] = hexToRgb(baseHex);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
+  const buildDinoFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    const cell = Math.max(7, Math.round((w / 256) * 14));
+    for (let y = 0; y < w; y++) {
+      for (let x = 0; x < w; x++) {
+        const cx = Math.floor(x / cell);
+        const cy = Math.floor(y / cell);
+        const jx = (hash2D(cx, cy, 1409) - 0.5) * 0.35;
+        const jy = (hash2D(cx, cy, 1423) - 0.5) * 0.35;
+        const lx = (x % cell) / cell - 0.5 + jx;
+        const ly = (y % cell) / cell - 0.5 + jy;
+        const dist = Math.hypot(lx, ly) * 2.0;
+        const scaleBump = Math.max(0, 1.0 - dist * dist);
 
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      const cell = Math.max(7, Math.round((w / 256) * 14));
-      for (let y = 0; y < w; y++) {
-        for (let x = 0; x < w; x++) {
-          const cx = Math.floor(x / cell);
-          const cy = Math.floor(y / cell);
-          const jx = (hash2D(cx, cy, 1409) - 0.5) * 0.35;
-          const jy = (hash2D(cx, cy, 1423) - 0.5) * 0.35;
-          const lx = (x % cell) / cell - 0.5 + jx;
-          const ly = (y % cell) / cell - 0.5 + jy;
-          const dist = Math.hypot(lx, ly) * 2.0;
-          const scaleBump = Math.max(0, 1.0 - dist * dist);
+        const stripe = Math.sin((y / w) * 28.0 + tileFBM(x / w, y / w, 4, 3, 1427) * 5.0) * 0.5 + 0.5;
+        const hVal = scaleBump * 0.75 + tileFBM(x / w, y / w, 8, 3, 1433) * 0.25;
+        heights[y * w + x] = hVal;
 
-          const stripe = Math.sin(y * 0.11 + tileFBM(x / w, y / w, 4, 3, 1427) * 5.0) * 0.5 + 0.5;
-          const hVal = scaleBump * 0.75 + tileFBM(x / w, y / w, 8, 3, 1433) * 0.25;
-          heights[y * w + x] = hVal;
-
-          const shade = (0.68 + scaleBump * 0.36) * (0.76 + stripe * 0.32);
-          const idx = (y * w + x) * 4;
-          d[idx] = clampByte(br * shade);
-          d[idx + 1] = clampByte(bg * shade);
-          d[idx + 2] = clampByte(bb * shade);
-          d[idx + 3] = 255;
-          roughs[y * w + x] = 0.48 + (1 - scaleBump) * 0.36;
-        }
+        const shade = (0.68 + scaleBump * 0.36) * (0.76 + stripe * 0.32);
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(br * shade);
+        d[idx + 1] = clampByte(bg * shade);
+        d[idx + 2] = clampByte(bb * shade);
+        d[idx + 3] = 255;
+        roughs[y * w + x] = 0.44 + (1 - scaleBump) * 0.38;
       }
-    },
-    true
-  );
+    }
+  };
 
-  const normal = heightFieldToNormalTexture(heights, size, 2.8);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+  const initSize = getInitialTexSize(512);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildDinoFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, 2.9);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueSplitPBRUpgrade(key, initSize, 512, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildDinoFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, 2.9, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
+  });
+
   return { albedo, normal, roughness };
 }
 
@@ -1520,7 +1645,7 @@ export function getFurPBR(
   baseHex: number,
   pattern: 'solid' | 'striped' | 'spotted' | 'wool' | 'feather' = 'solid'
 ): PBRTextureSet {
-  const key = `fur_v1_${baseHex.toString(16)}_${pattern}`;
+  const key = `fur_v2_${baseHex.toString(16)}_${pattern}`;
   if (textureCache[key + '_a']) {
     return {
       albedo: textureCache[key + '_a'],
@@ -1528,55 +1653,60 @@ export function getFurPBR(
       roughness: textureCache[key + '_r'],
     };
   }
-  const size = getTargetTexSize(128);
   const [br, bg, bb] = hexToRgb(baseHex);
-  const heights = new Float32Array(size * size);
-  const roughs = new Float32Array(size * size);
+  const buildFurFields = (w: number, heights: Float32Array, roughs: Float32Array, img: ImageData | null) => {
+    if (!img) return;
+    const d = img.data;
+    for (let y = 0; y < w; y++) {
+      for (let x = 0; x < w; x++) {
+        const u = x / w;
+        const v = y / w;
+        const strand =
+          pattern === 'wool'
+            ? tileFBM(u, v, 16, 3, 1511)
+            : tileNoise(u * 2.5, v * 0.4, 36, 1523) * 0.7 + tileFBM(u, v, 8, 2, 1531) * 0.3;
 
-  const albedo = makeCanvasTexture(
-    size,
-    size,
-    true,
-    (_ctx, w, _h, img) => {
-      if (!img) return;
-      const d = img.data;
-      for (let y = 0; y < w; y++) {
-        for (let x = 0; x < w; x++) {
-          const u = x / w;
-          const v = y / w;
-          const strand =
-            pattern === 'wool'
-              ? tileFBM(u, v, 16, 3, 1511)
-              : tileNoise(u * 2.5, v * 0.4, 32, 1523) * 0.7 + tileFBM(u, v, 8, 2, 1531) * 0.3;
-
-          let patMod = 1.0;
-          if (pattern === 'striped') {
-            const band = Math.sin(u * Math.PI * 10 + tileFBM(u, v, 4, 2, 1543) * 3.0);
-            if (band > 0.35) patMod = 0.25;
-          } else if (pattern === 'spotted') {
-            const sNoise = tileFBM(u, v, 8, 2, 1549);
-            if (sNoise > 0.64) patMod = 0.22;
-          }
-
-          heights[y * w + x] = strand;
-          const shade = (0.78 + strand * 0.35) * patMod;
-          const idx = (y * w + x) * 4;
-          d[idx] = clampByte(br * shade);
-          d[idx + 1] = clampByte(bg * shade);
-          d[idx + 2] = clampByte(bb * shade);
-          d[idx + 3] = 255;
-          roughs[y * w + x] = pattern === 'feather' ? 0.62 + (1 - strand) * 0.2 : 0.84 + (1 - strand) * 0.14;
+        let patMod = 1.0;
+        if (pattern === 'striped') {
+          const band = Math.sin(u * Math.PI * 10 + tileFBM(u, v, 4, 2, 1543) * 3.0);
+          if (band > 0.35) patMod = 0.25;
+        } else if (pattern === 'spotted') {
+          const sNoise = tileFBM(u, v, 8, 2, 1549);
+          if (sNoise > 0.64) patMod = 0.22;
         }
-      }
-    },
-    true
-  );
 
-  const normal = heightFieldToNormalTexture(heights, size, pattern === 'wool' ? 2.4 : 1.6);
-  const roughness = heightFieldToRoughnessTexture(roughs, size);
+        heights[y * w + x] = strand;
+        const shade = (0.78 + strand * 0.35) * patMod;
+        const idx = (y * w + x) * 4;
+        d[idx] = clampByte(br * shade);
+        d[idx + 1] = clampByte(bg * shade);
+        d[idx + 2] = clampByte(bb * shade);
+        d[idx + 3] = 255;
+        roughs[y * w + x] = pattern === 'feather' ? 0.60 + (1 - strand) * 0.2 : 0.84 + (1 - strand) * 0.14;
+      }
+    }
+  };
+
+  const initSize = getInitialTexSize(256);
+  const heights = new Float32Array(initSize * initSize);
+  const roughs = new Float32Array(initSize * initSize);
+  const albedo = makeCanvasTexture(initSize, initSize, true, (_c, w, _h, img) => buildFurFields(w, heights, roughs, img), true);
+  const normal = heightFieldToNormalTexture(heights, initSize, pattern === 'wool' ? 2.4 : 1.7);
+  const roughness = heightFieldToRoughnessTexture(roughs, initSize);
   textureCache[key + '_a'] = albedo;
   textureCache[key + '_n'] = normal;
   textureCache[key + '_r'] = roughness;
+
+  enqueueSplitPBRUpgrade(key, initSize, 256, (hiSize) => {
+    const hiH = new Float32Array(hiSize * hiSize);
+    const hiR = new Float32Array(hiSize * hiSize);
+    return [
+      () => refreshExistingTexture(albedo, hiSize, hiSize, true, (_c, w, _h, img) => buildFurFields(w, hiH, hiR, img), true),
+      () => refreshExistingTexture(normal, hiSize, hiSize, false, (_c, w, _h, img) => drawSobelNormals(hiH, w, pattern === 'wool' ? 2.4 : 1.7, img), true),
+      () => refreshExistingTexture(roughness, hiSize, hiSize, false, (_c, w, _h, img) => drawRoughnessField(hiR, w, img), true),
+    ];
+  });
+
   return { albedo, normal, roughness };
 }
 

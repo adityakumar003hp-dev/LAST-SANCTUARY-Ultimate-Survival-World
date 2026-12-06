@@ -1026,12 +1026,12 @@ export class WildlifeManager {
 
     // D. Courtship Rituals & Mating
     if (a.hunger > 60 && a.thirst > 50 && a.matingCooldown <= 0 && !a.isJuvenile && a.state !== 'flee' && a.state !== 'hunt' && a.state !== 'dead') {
-      // Find compatible mate of same species
-      if (!a.targetMateId) {
+      // Find compatible mate of same species (staggered search to prevent O(N^2) scans every tick)
+      if (!a.targetMateId && ((Math.floor(this.particleTimer * 8) + a.id.charCodeAt(0)) % 3 === 0)) {
         for (const other of this.agents.values()) {
           if (other.id !== a.id && other.species.id === a.species.id && !other.isJuvenile && other.matingCooldown <= 0 && other.gender !== a.gender) {
-            const d = a.group.position.distanceTo(other.group.position);
-            if (d < 26.0) {
+            const dSq = a.group.position.distanceToSquared(other.group.position);
+            if (dSq < 676.0) { // 26^2 = 676
               a.targetMateId = other.id;
               other.targetMateId = a.id;
               a.state = 'courtship';
@@ -1049,8 +1049,8 @@ export class WildlifeManager {
         const mate = this.agents.get(a.targetMateId);
         if (mate) {
           a.target.copy(mate.group.position);
-          const d = a.group.position.distanceTo(mate.group.position);
-          if (d < 2.5) {
+          const dSq = a.group.position.distanceToSquared(mate.group.position);
+          if (dSq < 6.25) { // 2.5^2 = 6.25
             // Mating Climax
             a.state = 'mating';
             mate.state = 'mating';
@@ -1101,8 +1101,8 @@ export class WildlifeManager {
     if (a.isJuvenile && a.parentAgentId) {
       const parent = this.agents.get(a.parentAgentId);
       if (parent) {
-        const d = a.group.position.distanceTo(parent.group.position);
-        if (d > 4.5) {
+        const dSq = a.group.position.distanceToSquared(parent.group.position);
+        if (dSq > 20.25) { // 4.5^2 = 20.25
           a.state = 'herd';
           a.target.copy(parent.group.position);
         } else if (a.stateTimer <= 0) {

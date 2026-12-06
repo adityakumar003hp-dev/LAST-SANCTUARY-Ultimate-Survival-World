@@ -35,6 +35,16 @@ export class PlayerController {
   private static readonly _tmpDesiredPos = new THREE.Vector3();
   private static readonly _camProbePivot = new THREE.Vector3();
   private static readonly _camProbeTarget = new THREE.Vector3();
+  private static readonly _nearbyCamStructs: Array<{
+    x: number;
+    y: number;
+    z: number;
+    halfWidth: number;
+    halfDepth: number;
+    height: number;
+    cosS: number;
+    sinS: number;
+  }> = [];
 
   private static normalizeAngle(a: number): number {
     let r = a;
@@ -1370,7 +1380,29 @@ export class PlayerController {
       }
     }
 
-    // Absolute safety clamp: Player is NEVER allowed beneath solid ground
+    // Absolute safety clamp: Player is NEVER allowed beneath solid ground or corrupted by NaN/Infinity
+    if (
+      !Number.isFinite(this.position.x) ||
+      !Number.isFinite(this.position.y) ||
+      !Number.isFinite(this.position.z)
+    ) {
+      const safeX = Number.isFinite(this.position.x) ? this.position.x : 0;
+      const safeZ = Number.isFinite(this.position.z) ? this.position.z : 0;
+      this.position.set(safeX, getTerrainHeight(safeX, safeZ, this.worldSeed) + 0.15, safeZ);
+      this.velocity.set(0, 0, 0);
+      this.smoothVelX = 0;
+      this.smoothVelZ = 0;
+    }
+    if (!Number.isFinite(this.velocity.x)) this.velocity.x = 0;
+    if (!Number.isFinite(this.velocity.y)) this.velocity.y = 0;
+    if (!Number.isFinite(this.velocity.z)) this.velocity.z = 0;
+    if (!Number.isFinite(this.yaw)) this.yaw = 0;
+    if (!Number.isFinite(this.pitch)) this.pitch = 0;
+    if (!Number.isFinite(this.camYaw)) this.camYaw = this.yaw;
+    if (!Number.isFinite(this.camPitch)) this.camPitch = this.pitch;
+    if (!Number.isFinite(this.eyeHeight)) this.eyeHeight = 1.7;
+    if (!Number.isFinite(this.currentCamDistance)) this.currentCamDistance = this.thirdPersonDistance;
+
     if (this.position.y < effectiveGroundY && !this.isHouseInteracting) {
       this.position.y = effectiveGroundY;
       this.velocity.y = Math.max(0, this.velocity.y);
@@ -1778,9 +1810,41 @@ export class PlayerController {
         }
       }
 
-      // 2. Dense ray march for interior slabs, outer shells, terrain elevation, and player-built structures
-      const stepCount = isTightInterior ? 16 : 12;
-      const hasStructures = buildingMgr.structures.length > 0;
+      // 2. Dense ray march for interior slabs, outer shells, terrain elevation, and nearby player-built structures
+      const stepCount = isTightInterior ? 16 : 9;
+      const nearbyCamStructs = PlayerController._nearbyCamStructs;
+      nearbyCamStructs.length = 0;
+      if (
+        buildingMgr.structures.length > 0 &&
+        !inStreamedInterior &&
+        !insideAurelionEnvelope &&
+        !insideNexusEnvelope
+      ) {
+        const cullRangeSq = (desiredDistance + 8) * (desiredDistance + 8);
+        for (let si = 0; si < buildingMgr.structures.length; si++) {
+          const s = buildingMgr.structures[si];
+          if (s.isOpen) continue;
+          const dxS = s.position[0] - headX;
+          const dzS = s.position[2] - headZ;
+          if (dxS * dxS + dzS * dzS > cullRangeSq) continue;
+          const def = STRUCTURES[s.typeId];
+          if (!def) continue;
+          const height = def.height || (s.typeId === 'starter_cabin' ? 4.0 : 3.0);
+          if (height < 0.65) continue;
+          nearbyCamStructs.push({
+            x: s.position[0],
+            y: s.position[1],
+            z: s.position[2],
+            halfWidth: (def.width || (s.typeId === 'starter_cabin' ? 6.4 : 3.2)) * 0.5 + 0.22,
+            halfDepth: (def.depth || (s.typeId === 'starter_cabin' ? 5.6 : 3.2)) * 0.5 + 0.22,
+            height,
+            cosS: s.rotationY ? Math.cos(-s.rotationY) : 1,
+            sinS: s.rotationY ? Math.sin(-s.rotationY) : 0,
+          });
+        }
+      }
+      const nearbyStructCount = nearbyCamStructs.length;
+
       for (let i = 1; i <= stepCount; i++) {
         const frac = i / stepCount;
         const testDist = frac * safeDistance;
@@ -1878,28 +1942,18 @@ export class PlayerController {
           }
         }
 
-        // Player-built structures collision check (OBB-aware + skips open doors)
-        if (hasStructures && !inStreamedInterior && !insideAurelionEnvelope && !insideNexusEnvelope) {
+        // Pre-filtered OBB check against nearby player-built structures
+        if (nearbyStructCount > 0) {
           let hitStructure = false;
-          for (const s of buildingMgr.structures) {
-            if (s.isOpen) continue;
-            const def = STRUCTURES[s.typeId];
-            if (!def) continue;
-            const height = def.height || (s.typeId === 'starter_cabin' ? 4.0 : 3.0);
-            if (height < 0.65) continue;
-            const sdy = testY - s.position[1];
-            if (sdy <= 0.05 || sdy >= height + 0.1) continue;
-
-            const halfWidth = (def.width || (s.typeId === 'starter_cabin' ? 6.4 : 3.2)) * 0.5 + 0.22;
-            const halfDepth = (def.depth || (s.typeId === 'starter_cabin' ? 5.6 : 3.2)) * 0.5 + 0.22;
-            const cosS = s.rotationY ? Math.cos(-s.rotationY) : 1;
-            const sinS = s.rotationY ? Math.sin(-s.rotationY) : 0;
-            const wdx = testX - s.position[0];
-            const wdz = testZ - s.position[2];
-            const ldx = wdx * cosS - wdz * sinS;
-            const ldz = wdx * sinS + wdz * cosS;
-
-            if (Math.abs(ldx) < halfWidth && Math.abs(ldz) < halfDepth) {
+          for (let si = 0; si < nearbyStructCount; si++) {
+            const s = nearbyCamStructs[si];
+            const sdy = testY - s.y;
+            if (sdy <= 0.05 || sdy >= s.height + 0.1) continue;
+            const wdx = testX - s.x;
+            const wdz = testZ - s.z;
+            const ldx = wdx * s.cosS - wdz * s.sinS;
+            const ldz = wdx * s.sinS + wdz * s.cosS;
+            if (Math.abs(ldx) < s.halfWidth && Math.abs(ldz) < s.halfDepth) {
               hitStructure = true;
               break;
             }
@@ -2107,6 +2161,20 @@ export class PlayerController {
         this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, streamedBounds.minY, Math.min(streamedBounds.maxY, floorAwareCeilY - 0.32));
       }
 
+      if (
+        !Number.isFinite(this.camera.position.x) ||
+        !Number.isFinite(this.camera.position.y) ||
+        !Number.isFinite(this.camera.position.z)
+      ) {
+        this.camera.position.set(headX, headY + 0.6, headZ + 2.4);
+      }
+      if (
+        !Number.isFinite(this._camLookTarget.x) ||
+        !Number.isFinite(this._camLookTarget.y) ||
+        !Number.isFinite(this._camLookTarget.z)
+      ) {
+        this._camLookTarget.set(headX, headY, headZ);
+      }
       this.camera.lookAt(this._camLookTarget);
     }
   }
