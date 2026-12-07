@@ -1452,8 +1452,15 @@ export class AITrainManager {
         train.currentStationIndex = null;
       }
 
-      // Animate AI Driver Arm slightly on the throttle lever
-      if (train.animatedDriverArm) {
+      const dxP = train.x - playerPosition.x;
+      const dzP = train.z - playerPosition.z;
+      const distToPlayerSq = dxP * dxP + dzP * dzP;
+      const isBoarded = train === this.activePassengerTrain;
+      const isTrainVisible = isBoarded || distToPlayerSq < 520 * 520;
+      train.group.visible = isTrainVisible;
+
+      // Animate AI Driver Arm slightly on the throttle lever (only when train is within visual range)
+      if (isTrainVisible && train.animatedDriverArm) {
         train.driverArmPhase += clampedDelta * 1.5;
         train.animatedDriverArm.rotation.x = Math.sin(train.driverArmPhase) * 0.18;
       }
@@ -1544,16 +1551,18 @@ export class AITrainManager {
       // Play pneumatic brake hiss once when decelerating below 10 m/s into station
       if (train.dwellRemaining <= 0 && !train.brakeSfxPlayed && distToStation < 140 && train.speed < 10.5 && train.speed > 2.0 && train.currentStationIndex !== nearestStation) {
         train.brakeSfxPlayed = true;
-        if (Math.hypot(train.x - playerPosition.x, train.z - playerPosition.z) < 90) {
+        if (distToPlayerSq < 8100) {
           soundEngine.playTrainBrakes();
         }
       }
 
-      // 2. Animate Sliding Doors
-      const targetDoorZ = train.doorsOpen ? 2.55 : 1.93;
-      for (const door of train.doors) {
-        const side = Number(door.userData.side);
-        door.position.z = THREE.MathUtils.damp(door.position.z, side * targetDoorZ, 8, clampedDelta);
+      // 2. Animate Sliding Doors (skip transforms for distant offscreen consists)
+      if (isTrainVisible) {
+        const targetDoorZ = train.doorsOpen ? 2.55 : 1.93;
+        for (const door of train.doors) {
+          const side = Number(door.userData.side);
+          door.position.z = THREE.MathUtils.damp(door.position.z, side * targetDoorZ, 8, clampedDelta);
+        }
       }
 
       // 3. Move Train Along Track + Track Cumulative Distance + Align Consist Pitch to Rail Grade
@@ -1569,8 +1578,8 @@ export class AITrainManager {
       train.group.rotation.y = train.direction === 1 ? 0 : Math.PI;
       train.group.rotation.z = trackPitch;
 
-      // 4. Gimbal-Free True Axle Wheel Rolling & Locomotive Coupling Rod Kinematics
-      if (Math.abs(train.speed) > 0.01) {
+      // 4. Gimbal-Free True Axle Wheel Rolling & Locomotive Coupling Rod Kinematics (visible trains only)
+      if (isTrainVisible && Math.abs(train.speed) > 0.01) {
         const wheelAngularStep = (train.speed * clampedDelta) / WHEEL_RADIUS;
         train.wheelAngle -= wheelAngularStep;
         for (const wheel of train.wheels) {
@@ -1584,17 +1593,15 @@ export class AITrainManager {
         }
       }
 
-      const isBoarded = train === this.activePassengerTrain;
       if (isBoarded) {
         train.group.updateMatrixWorld(true);
       }
 
       // 5. Cab & Headlight lighting strictly bounded to boarded / nearest active train
-      const distToPlayer = Math.hypot(train.x - playerPosition.x, train.z - playerPosition.z);
       if (train.cabinLight) {
         train.cabinLight.visible = isBoarded;
       }
-      const enableHeadlightSpot = train.headlightsOn && (isBoarded || distToPlayer < 160);
+      const enableHeadlightSpot = train.headlightsOn && (isBoarded || distToPlayerSq < 25600);
       const fwd = train.direction;
       for (let sIdx = 0; sIdx < train.spotlights.length; sIdx++) {
         const spot = train.spotlights[sIdx];
@@ -1618,7 +1625,11 @@ export class AITrainManager {
     }
 
     // Track audio: authentic dual-bogie rail-joint clack synced with rolling speed
-    const movingTrain = this.activePassengerTrain || this.trains.find((t) => Math.hypot(t.x - playerPosition.x, t.z - playerPosition.z) < 70);
+    const movingTrain = this.activePassengerTrain || this.trains.find((t) => {
+      const dx = t.x - playerPosition.x;
+      const dz = t.z - playerPosition.z;
+      return dx * dx + dz * dz < 4900;
+    });
     if (movingTrain && Math.abs(movingTrain.speed) > 1.0) {
       this.wheelAudioTimer += clampedDelta;
       const interval = Math.max(0.32, 1.05 - (Math.abs(movingTrain.speed) / MAX_TRAIN_SPEED) * 0.65);

@@ -1,8 +1,21 @@
 @import "tailwindcss";
 
-/* 
+@theme {
+  --font-display: "Oxanium", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-obsidian-950: #04060a;
+  --color-obsidian-900: #080c14;
+  --color-obsidian-800: #0f1623;
+  --color-aurelion-gold: #e5b963;
+  --color-aurelion-gold-bright: #f4d58d;
+  --color-aurelion-gold-dim: #9b7735;
+}
+
+/*
  * ===================================================================
- * LAST SANCTUARY — DESIGN CONSTITUTION & STANDARDIZED LAYOUT LAYERS
+ * LAST SANCTUARY: REBIRTH — SOLIS OBSIDIAN DESIGN SYSTEM
  * ===================================================================
  */
 
@@ -25,6 +38,16 @@
   --sar: env(safe-area-inset-right, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
   --sal: env(safe-area-inset-left, 0px);
+
+  /* Signature Luxury Palette Tokens */
+  --lsr-void: #04060a;
+  --lsr-glass: rgba(8, 12, 19, 0.84);
+  --lsr-glass-deep: rgba(5, 8, 14, 0.94);
+  --lsr-gold: #e5b963;
+  --lsr-gold-bright: #f5d794;
+  --lsr-gold-border: rgba(229, 185, 99, 0.28);
+  --lsr-platinum-border: rgba(226, 232, 240, 0.11);
+  --lsr-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Global Box Sizing & Viewport Integrity */
@@ -40,7 +63,11 @@ html, body, #root {
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: #000;
+  background-color: var(--lsr-void);
+  color: #f1f5f9;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   touch-action: manipulation;
   -webkit-user-select: none;
   user-select: none;
@@ -54,6 +81,27 @@ body {
   inset: 0;
 }
 
+/* Display typography helper */
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.015em;
+}
+
+/* Custom Range Inputs in Champagne Gold */
+input[type="range"] {
+  accent-color: #e5b963;
+}
+
+input[type="checkbox"] {
+  accent-color: #e5b963;
+}
+
+/* Accessible Focus Ring */
+:focus-visible {
+  outline: 2px solid rgba(229, 185, 99, 0.85);
+  outline-offset: 2px;
+}
+
 /* Compact landscape mobile viewport optimizations (height <= 500px) */
 @media (max-height: 500px) and (orientation: landscape) {
   .landscape-compact-hide {
@@ -65,54 +113,213 @@ body {
 }
 
 /* Layer utility classes */
-.layer-canvas {
-  z-index: var(--z-canvas);
-}
-.layer-hud-bottom {
-  z-index: var(--z-hud-bottom);
-}
-.layer-hud-side {
-  z-index: var(--z-hud-side);
-}
-.layer-hud-top {
-  z-index: var(--z-hud-top);
-}
-.layer-mobile-controls {
-  z-index: var(--z-mobile-controls);
-}
-.layer-mission {
-  z-index: var(--z-mission);
-}
-.layer-toast {
-  z-index: var(--z-toast);
-}
-.layer-dialogue {
-  z-index: var(--z-dialogue);
-}
-.layer-cinematic {
-  z-index: var(--z-cinematic);
-}
-.layer-modal {
-  z-index: var(--z-modal);
-}
-.layer-debug {
-  z-index: var(--z-debug);
+.layer-canvas { z-index: var(--z-canvas); }
+.layer-hud-bottom { z-index: var(--z-hud-bottom); }
+.layer-hud-side { z-index: var(--z-hud-side); }
+.layer-hud-top { z-index: var(--z-hud-top); }
+.layer-mobile-controls { z-index: var(--z-mobile-controls); }
+.layer-mission { z-index: var(--z-mission); }
+.layer-toast { z-index: var(--z-toast); }
+.layer-dialogue { z-index: var(--z-dialogue); }
+.layer-cinematic { z-index: var(--z-cinematic); }
+.layer-modal { z-index: var(--z-modal); }
+.layer-debug { z-index: var(--z-debug); }
+
+/* ===================================================================
+ * LUXURY ARCHITECTURAL GLASS & OBSIDIAN COMPONENT SYSTEM
+ * =================================================================== */
+@layer components {
+  /* Primary translucent obsidian surface with specular top rim */
+  .lsr-obsidian-glass {
+    background: linear-gradient(
+      165deg,
+      rgba(15, 22, 34, 0.90) 0%,
+      rgba(7, 10, 16, 0.94) 55%,
+      rgba(4, 6, 10, 0.96) 100%
+    );
+    backdrop-filter: blur(20px) saturate(135%);
+    -webkit-backdrop-filter: blur(20px) saturate(135%);
+    border: 1px solid rgba(229, 185, 99, 0.22);
+    box-shadow:
+      0 22px 60px -16px rgba(0, 0, 0, 0.85),
+      inset 0 1px 0 rgba(255, 245, 224, 0.09);
+  }
+
+  /* Sleek HUD floating glass (lighter translucency for clear 3D sightlines) */
+  .lsr-hud-surface {
+    background: linear-gradient(
+      170deg,
+      rgba(12, 18, 28, 0.82) 0%,
+      rgba(6, 9, 15, 0.88) 100%
+    );
+    backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    border: 1px solid rgba(226, 232, 240, 0.12);
+    box-shadow:
+      0 14px 36px -10px rgba(0, 0, 0, 0.72),
+      inset 0 1px 0 rgba(255, 248, 231, 0.07);
+  }
+
+  .lsr-hud-surface-gold {
+    background: linear-gradient(
+      170deg,
+      rgba(16, 21, 30, 0.86) 0%,
+      rgba(7, 10, 16, 0.92) 100%
+    );
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid rgba(229, 185, 99, 0.34);
+    box-shadow:
+      0 16px 42px -12px rgba(0, 0, 0, 0.8),
+      0 0 28px -12px rgba(229, 185, 99, 0.22),
+      inset 0 1px 0 rgba(245, 215, 148, 0.14);
+  }
+
+  /* Sculpted brushed champagne-gold primary CTA button */
+  .lsr-cta-gold {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(135deg, #f6dca0 0%, #dfae51 48%, #c78d2f 100%);
+    color: #090b10;
+    border: 1px solid rgba(255, 244, 214, 0.55);
+    box-shadow:
+      0 14px 34px -10px rgba(229, 185, 99, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    transition: transform 180ms var(--lsr-ease-out), filter 180ms var(--lsr-ease-out), box-shadow 180ms var(--lsr-ease-out);
+  }
+  .lsr-cta-gold:hover {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+    box-shadow:
+      0 18px 40px -10px rgba(229, 185, 99, 0.58),
+      inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  }
+  .lsr-cta-gold:active {
+    transform: translateY(0) scale(0.985);
+  }
+
+  /* Secondary Obsidian Architectural Action Button */
+  .lsr-btn-obsidian {
+    background: linear-gradient(180deg, rgba(20, 27, 40, 0.88) 0%, rgba(10, 14, 22, 0.94) 100%);
+    border: 1px solid rgba(226, 232, 240, 0.13);
+    color: #e2e8f0;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    transition: transform 180ms var(--lsr-ease-out), border-color 180ms ease, background 180ms ease, color 180ms ease;
+  }
+  .lsr-btn-obsidian:hover {
+    border-color: rgba(229, 185, 99, 0.45);
+    background: linear-gradient(180deg, rgba(28, 37, 54, 0.94) 0%, rgba(13, 18, 28, 0.98) 100%);
+    color: #ffffff;
+    transform: translateY(-1px);
+  }
+  .lsr-btn-obsidian:active {
+    transform: translateY(0) scale(0.985);
+  }
+
+  /* Subtle gold hairline architectural divider */
+  .lsr-gold-rule {
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(229, 185, 99, 0.38) 50%,
+      transparent 100%
+    );
+  }
+
+  /* Corner bracket motif for luxury telemetry frames */
+  .lsr-corner-accent {
+    position: relative;
+  }
+  .lsr-corner-accent::before,
+  .lsr-corner-accent::after {
+    content: "";
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    pointer-events: none;
+    border-color: rgba(229, 185, 99, 0.55);
+  }
+  .lsr-corner-accent::before {
+    top: -1px;
+    left: -1px;
+    border-top: 1.5px solid;
+    border-left: 1.5px solid;
+    border-top-left-radius: 6px;
+  }
+  .lsr-corner-accent::after {
+    bottom: -1px;
+    right: -1px;
+    border-bottom: 1.5px solid;
+    border-right: 1.5px solid;
+    border-bottom-right-radius: 6px;
+  }
 }
 
-/* Custom scrollbars for modals */
+/* Global architectural polish for all modal overlays across all 50 panels */
+div.fixed.inset-0[class*="bg-black/"] {
+  backdrop-filter: blur(12px) saturate(125%);
+  -webkit-backdrop-filter: blur(12px) saturate(125%);
+  background-color: rgba(3, 5, 9, 0.78);
+}
+
+div.fixed.inset-0 > div[class*="bg-neutral-950"],
+div.fixed.inset-0 > div[class*="bg-slate-950"] {
+  background: linear-gradient(
+    165deg,
+    rgba(13, 19, 30, 0.95) 0%,
+    rgba(6, 9, 15, 0.98) 100%
+  );
+  border-color: rgba(229, 185, 99, 0.22);
+  box-shadow:
+    0 28px 80px -18px rgba(0, 0, 0, 0.9),
+    0 0 40px -18px rgba(229, 185, 99, 0.16),
+    inset 0 1px 0 rgba(255, 245, 224, 0.08);
+  animation: lsr-modal-enter 200ms var(--lsr-ease-out);
+}
+
+/* Subtle luxury scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.4);
+  background: rgba(6, 9, 14, 0.65);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(229, 185, 99, 0.25);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.4);
+  background: rgba(229, 185, 99, 0.48);
+}
+
+@keyframes lsr-modal-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes lsr-hero-drift {
+  0% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.07) translate3d(-1.2%, -0.8%, 0);
+  }
+  100% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+}
+
+.animate-lsr-hero-drift {
+  animation: lsr-hero-drift 38s ease-in-out infinite;
+  will-change: transform;
 }
 
 /* HUD Weather Particle Overlay Animations */
@@ -185,19 +392,20 @@ body {
   }
 }
 
-.animate-hud-rain {
-  animation: hud-rain-fall linear infinite;
-}
+.animate-hud-rain { animation: hud-rain-fall linear infinite; }
+.animate-hud-snow { animation: hud-snow-drift linear infinite; }
+.animate-hud-sand { animation: hud-sand-sweep linear infinite; }
+.animate-hud-spore { animation: hud-spore-float ease-in-out infinite; }
 
-.animate-hud-snow {
-  animation: hud-snow-drift linear infinite;
+@media (prefers-reduced-motion: reduce) {
+  .animate-lsr-hero-drift,
+  .animate-hud-rain,
+  .animate-hud-snow,
+  .animate-hud-sand,
+  .animate-hud-spore {
+    animation: none !important;
+  }
+  div.fixed.inset-0 > div {
+    animation: none !important;
+  }
 }
-
-.animate-hud-sand {
-  animation: hud-sand-sweep linear infinite;
-}
-
-.animate-hud-spore {
-  animation: hud-spore-float ease-in-out infinite;
-}
-

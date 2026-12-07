@@ -68,29 +68,29 @@ export const TrainHUD: React.FC<TrainHUDProps> = ({
   if (minimized) {
     return (
       <div className="pointer-events-none fixed top-3 left-1/2 -translate-x-1/2 z-40 w-full max-w-md px-3 font-mono select-none">
-        <div className="pointer-events-auto flex items-center justify-between gap-3 rounded-2xl border border-cyan-400/50 bg-neutral-950/95 px-3.5 py-2 shadow-2xl text-neutral-100">
+        <div className="lsr-hud-surface-gold pointer-events-auto flex items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-slate-100 tabular-nums">
           <div className="flex items-center gap-2">
-            <Train className="h-4 w-4 text-cyan-400 animate-pulse" />
-            <span className="font-black text-amber-400 text-xs">{hudData.trainNumber}</span>
-            <span className="text-neutral-500">·</span>
+            <Train className="h-4 w-4 text-[#f4d58d]" />
+            <span className="font-display font-bold text-[#f4d58d] text-xs">{hudData.trainNumber}</span>
+            <span className="text-slate-500">·</span>
             <span className="text-xs font-bold text-white">{hudData.speedKmh} KM/H</span>
           </div>
 
           <div className="flex items-center gap-2 text-xs">
             {hudData.isDwelling ? (
-              <span className="text-amber-300 font-bold">DEP: {hudData.departureCountdownText}</span>
+              <span className="text-[#f4d58d] font-bold">DEP: {hudData.departureCountdownText}</span>
             ) : (
-              <span className="text-cyan-300 font-bold">ARR: {hudData.arrivalCountdownText}</span>
+              <span className="text-sky-300 font-bold">ARR: {hudData.arrivalCountdownText}</span>
             )}
           </div>
 
           <button
             onClick={() => setMinimized(false)}
-            className="flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-950/50 px-2 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-900/60 transition-colors cursor-pointer"
+            className="lsr-btn-obsidian flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-[#f4d58d] cursor-pointer whitespace-nowrap"
             title="Restore Railway Stopwatch HUD"
           >
             <Maximize2 className="h-3 w-3" />
-            <span>EXPAND</span>
+            <span>Expand</span>
           </button>
         </div>
       </div>
@@ -104,49 +104,46 @@ export const TrainHUD: React.FC<TrainHUDProps> = ({
         {/* Dynamic PA Announcement Ribbon */}
         <div
           aria-live="polite"
-          className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-cyan-400/40 bg-slate-950/90 px-4 py-1.5 text-center text-xs font-semibold text-cyan-100 shadow-2xl max-w-[95vw]"
+          className="lsr-hud-surface-gold pointer-events-auto flex items-center gap-2 rounded-xl px-4 py-1.5 text-center text-xs font-semibold text-slate-100 max-w-[95vw]"
         >
-          <Volume2 className="h-4 w-4 shrink-0 text-amber-300 animate-pulse" />
+          <Volume2 className="h-4 w-4 shrink-0 text-[#f4d58d]" />
           <span className="truncate">{hudData.announcement}</span>
         </div>
 
         {/* Train Consist Information Card */}
-        <div className="pointer-events-auto flex flex-col gap-2 rounded-2xl border border-neutral-700/80 bg-neutral-950/95 p-3 shadow-2xl w-full text-xs text-neutral-200">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 pb-2">
+        <div className="lsr-hud-surface lsr-corner-accent pointer-events-auto flex flex-col gap-2 rounded-2xl p-3 w-full text-xs text-slate-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
             <div className="flex items-center gap-2.5">
-              <div className="flex items-center justify-center h-8 w-8 rounded-xl bg-cyan-600/20 border border-cyan-500/40 text-cyan-400">
+              <div className="flex items-center justify-center h-8 w-8 rounded-xl bg-[#e5b963]/15 border border-[#e5b963]/40 text-[#f4d58d]">
                 <Train className="h-4 w-4" />
               </div>
               <div>
                 <div className="flex items-center gap-1.5 font-mono">
-                  <span className="font-black text-amber-400 text-sm tracking-wider">{hudData.trainNumber}</span>
-                  <span className="text-neutral-500">·</span>
-                  <span className="font-bold text-white tracking-wide">{hudData.serviceName}</span>
-                  <span className="text-neutral-500">({hudData.line})</span>
+                  <span className="font-display font-bold text-[#f4d58d] text-sm tracking-wider">{hudData.trainNumber}</span>
+                  <span className="text-slate-500">·</span>
+                  <span className="font-display font-bold text-white tracking-wide">{hudData.serviceName}</span>
+                  <span className="text-slate-400">({hudData.line})</span>
                 </div>
-                <div className="text-[10px] text-cyan-300/80 font-mono flex items-center gap-1.5">
-                  <Compass className="h-3 w-3 inline text-cyan-400" />
+                <div className="text-[10px] text-sky-300/90 font-mono flex items-center gap-1.5">
+                  <Compass className="h-3 w-3 inline text-sky-400" />
                   <span>{hudData.directionLabel}</span>
-                  <span className="text-neutral-600">|</span>
-                  <span className="text-emerald-400 font-bold">AI OPERATED</span>
+                  <span className="text-slate-500">·</span>
+                  <span className="text-emerald-400 font-bold">AI Operated</span>
                 </div>
               </div>
             </div>
 
-            {/* Current Compartment Badge */}
-            <div className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-neutral-900 border border-neutral-700/70 text-[11px] font-mono">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
-              <span className="font-bold text-amber-300">{hudData.carriageName}</span>
+            <div className="px-2.5 py-1 rounded-lg bg-[#070b12] border border-white/10 text-[11px] font-mono font-bold text-[#f4d58d]">
+              {hudData.carriageName}
             </div>
 
-            {/* Minimize Toggle Button */}
             <button
               onClick={() => setMinimized(true)}
-              className="flex items-center gap-1 rounded-xl border border-neutral-700 bg-neutral-900 px-2 py-1 text-[11px] font-mono font-bold text-neutral-300 hover:text-white hover:bg-neutral-800 transition-colors cursor-pointer"
+              className="lsr-btn-obsidian flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-mono font-bold cursor-pointer whitespace-nowrap"
               title="Minimize HUD"
             >
               <Minimize2 className="h-3.5 w-3.5" />
-              <span>MINIMIZE</span>
+              <span>Minimize</span>
             </button>
           </div>
 
@@ -228,7 +225,7 @@ export const TrainHUD: React.FC<TrainHUDProps> = ({
 
       {/* Bottom Deck: Passenger Observation Actions & Camera Views */}
       <div className="flex flex-col gap-2 max-w-4xl mx-auto w-full">
-        <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-neutral-800 bg-neutral-950/95 p-2 sm:p-2.5 shadow-2xl">
+        <div className="lsr-hud-surface pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-2xl p-2 sm:p-2.5">
           {/* Left Cluster: Compartment Status */}
           <div className="flex items-center gap-2">
             {/* Observer Status Badge */}

@@ -41,6 +41,8 @@ export interface DrivableVehicleInstance {
   suspRoll: number;
   terrainPitch: number;
   terrainRoll: number;
+  mainRotor?: THREE.Object3D;
+  tailRotor?: THREE.Object3D;
 }
 
 export class VehicleParkingManager {
@@ -1222,10 +1224,14 @@ export class VehicleParkingManager {
       }
       if (v.def.type === 'news_helicopter') {
         const rotorSpeed = v.state.isOccupied || v.state.engineRunning ? 22.0 : 1.2;
-        const mainRotor = v.mesh.getObjectByName('heli_main_rotor');
-        const tailRotor = v.mesh.getObjectByName('heli_tail_rotor');
-        if (mainRotor) mainRotor.rotation.y += delta * rotorSpeed;
-        if (tailRotor) tailRotor.rotation.x += delta * rotorSpeed * 1.6;
+        if (v.mainRotor === undefined) {
+          v.mainRotor = v.mesh.getObjectByName('heli_main_rotor') ?? undefined;
+        }
+        if (v.tailRotor === undefined) {
+          v.tailRotor = v.mesh.getObjectByName('heli_tail_rotor') ?? undefined;
+        }
+        if (v.mainRotor) v.mainRotor.rotation.y += delta * rotorSpeed;
+        if (v.tailRotor) v.tailRotor.rotation.x += delta * rotorSpeed * 1.6;
       }
     }
 

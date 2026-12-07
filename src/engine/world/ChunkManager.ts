@@ -156,8 +156,10 @@ export class ChunkManager {
     const propHideDistSq = this.quality === 'low' ? 270 * 270 : 490 * 490;
 
     this.activeChunks.forEach((chunk) => {
-      const [minX, minZ] = WorldCoordinates.chunkToWorldOrigin(chunk.data.coord.cx, chunk.data.coord.cz);
-      const [centerX, centerZ] = WorldCoordinates.chunkToWorldCenter(chunk.data.coord.cx, chunk.data.coord.cz);
+      const minX = chunk.data.coord.cx * CHUNK_SIZE;
+      const minZ = chunk.data.coord.cz * CHUNK_SIZE;
+      const centerX = minX + CHUNK_SIZE * 0.5;
+      const centerZ = minZ + CHUNK_SIZE * 0.5;
       const camDistSq = (centerX - ChunkManager._camPos.x) ** 2 + (centerZ - ChunkManager._camPos.z) ** 2;
       const refDistSq = (centerX - playerPos.x) ** 2 + (centerZ - playerPos.z) ** 2;
       const distSq = Math.min(camDistSq, refDistSq);

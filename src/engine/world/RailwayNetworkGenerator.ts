@@ -65,6 +65,12 @@ function addRailSegment(group: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, 
   group.add(mesh);
 }
 
+const _catMat4 = new THREE.Matrix4();
+const _catPos = new THREE.Vector3();
+const _catScale = new THREE.Vector3(1, 1, 1);
+const _idQuat = new THREE.Quaternion();
+const _wireQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2));
+
 export class RailwayNetworkGenerator {
   /** Full station perimeter & radius protection (platforms, skywalks, terminal, forecourt plaza, gatehouses). */
   public static isProtectedRailwayStationArea(x: number, z: number): boolean {
@@ -116,55 +122,86 @@ export class RailwayNetworkGenerator {
       fullBallast.scale.x = CHUNK_SIZE / (gradeSegment + 0.04);
       fullBallast.position.set(centerX, gradeY + RAILWAY_BALLAST_CENTER_Y, z);
       fullBallast.receiveShadow = true;
+      fullBallast.matrixAutoUpdate = false;
+      fullBallast.updateMatrix();
       group.add(fullBallast);
       for (const side of [-1, 1]) {
         const fullRail = new THREE.Mesh(railChunkGeo, railMat);
         fullRail.scale.x = CHUNK_SIZE / (gradeSegment + 0.04);
         fullRail.position.set(centerX, gradeY + RAILWAY_RAIL_CENTER_Y, z + side * 0.88);
         fullRail.receiveShadow = true;
+        fullRail.matrixAutoUpdate = false;
+        fullRail.updateMatrix();
         group.add(fullRail);
       }
       const sleeperSpacing = 1.6;
       const count = Math.floor(CHUNK_SIZE / sleeperSpacing);
       const sleepers = new THREE.InstancedMesh(sleeperChunkGeo, sleeperMat, count);
-      const matrix = new THREE.Matrix4();
       for (let i = 0; i < count; i++) {
         const x = minX + i * sleeperSpacing + sleeperSpacing * 0.5;
-        matrix.makeTranslation(x, railwayGrade(x, z, seed) + RAILWAY_SLEEPER_CENTER_Y, z);
-        sleepers.setMatrixAt(i, matrix);
+        _catMat4.makeTranslation(x, railwayGrade(x, z, seed) + RAILWAY_SLEEPER_CENTER_Y, z);
+        sleepers.setMatrixAt(i, _catMat4);
       }
       sleepers.instanceMatrix.needsUpdate = true;
       sleepers.computeBoundingSphere();
+      sleepers.matrixAutoUpdate = false;
+      sleepers.updateMatrix();
       group.add(sleepers);
       group.userData[track.id] = { direction: track.direction, playerDrivable: track.playerDrivable, z };
     }
 
-    // Realistic 25 kV-style overhead catenary: steel masts, cantilevers,
-    // messenger/contact wires and insulators. Geometry is chunk-aligned.
+    // Realistic 25 kV-style overhead catenary: batched into 4 InstancedMeshes (56 draw calls -> 4).
+    const mastXPositions: number[] = [];
     for (let x = minX + 32; x < minX + CHUNK_SIZE; x += 64) {
-      const mastZ = 132;
-      const mastY = railwayGrade(x, 180, seed);
-      const mast = new THREE.Mesh(mastGeo, mastMat);
-      mast.position.set(x, mastY + 4.75, mastZ);
-      mast.castShadow = false;
-      group.add(mast);
-      const cross = new THREE.Mesh(crossArmGeo, mastMat);
-      cross.position.set(x, mastY + 9.1, 176);
-      group.add(cross);
-      for (const track of RAILWAY_TRACKS) {
-        const wireY = railwayGrade(x, track.zOffset, seed) + 8.2;
-        const insulator = new THREE.Mesh(insulatorGeo, insulatorMat);
-        insulator.position.set(x, wireY + 0.32, track.zOffset);
-        group.add(insulator);
-        const contactWire = new THREE.Mesh(contactWireGeo, wireMat);
-        contactWire.rotation.z = Math.PI / 2;
-        contactWire.position.set(centerX, wireY, track.zOffset);
-        group.add(contactWire);
+      mastXPositions.push(x);
+    }
+    const mastCount = mastXPositions.length;
+    if (mastCount > 0) {
+      const portalCount = mastCount * RAILWAY_TRACKS.length;
+      const masts = new THREE.InstancedMesh(mastGeo, mastMat, mastCount);
+      const crossArms = new THREE.InstancedMesh(crossArmGeo, mastMat, mastCount);
+      const insulators = new THREE.InstancedMesh(insulatorGeo, insulatorMat, portalCount);
+      const contactWires = new THREE.InstancedMesh(contactWireGeo, wireMat, portalCount);
+
+      let portalIdx = 0;
+      for (let m = 0; m < mastCount; m++) {
+        const x = mastXPositions[m];
+        const mastY = railwayGrade(x, 180, seed);
+        _catPos.set(x, mastY + 4.75, 132);
+        _catMat4.compose(_catPos, _idQuat, _catScale);
+        masts.setMatrixAt(m, _catMat4);
+
+        _catPos.set(x, mastY + 9.1, 176);
+        _catMat4.compose(_catPos, _idQuat, _catScale);
+        crossArms.setMatrixAt(m, _catMat4);
+
+        for (let t = 0; t < RAILWAY_TRACKS.length; t++) {
+          const track = RAILWAY_TRACKS[t];
+          const wireY = railwayGrade(x, track.zOffset, seed) + 8.2;
+          _catPos.set(x, wireY + 0.32, track.zOffset);
+          _catMat4.compose(_catPos, _idQuat, _catScale);
+          insulators.setMatrixAt(portalIdx, _catMat4);
+
+          _catPos.set(centerX, wireY, track.zOffset);
+          _catMat4.compose(_catPos, _wireQuat, _catScale);
+          contactWires.setMatrixAt(portalIdx, _catMat4);
+          portalIdx++;
+        }
       }
+
+      [masts, crossArms, insulators, contactWires].forEach((inst) => {
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.matrixAutoUpdate = false;
+        inst.updateMatrix();
+        group.add(inst);
+      });
     }
     // Chunk-edge continuity is exact because every track uses the same world-aligned x grid.
     group.userData.worldAligned = true;
     group.userData.apartmentExclusionRadius = 115;
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
     return group;
   }
 }

@@ -43,21 +43,26 @@ export const MoreLikeThisSection: React.FC = () => {
   return (
     <section
       aria-labelledby="more-like-this-heading"
-      className="mt-7 sm:mt-9 w-full max-w-2xl px-2 sm:px-0"
+      className="mt-14 sm:mt-16 w-full"
     >
-      <div className="mb-3 flex items-baseline justify-between border-b border-neutral-800/80 pb-2">
-        <h3
-          id="more-like-this-heading"
-          className="text-sm sm:text-base font-bold tracking-tight text-neutral-100"
-        >
-          More Like This
-        </h3>
-        <span className="text-xs text-neutral-400 whitespace-nowrap">
+      <div className="mb-4 flex items-end justify-between border-b border-white/10 pb-3">
+        <div>
+          <div className="text-xs font-mono text-[#e5b963] tracking-wider">
+            04 · Multi-Gaming-Hub Catalog
+          </div>
+          <h3
+            id="more-like-this-heading"
+            className="mt-1 font-display text-lg sm:text-xl font-bold tracking-tight text-white"
+          >
+            More Browser Experiences
+          </h3>
+        </div>
+        <span className="text-xs font-mono text-slate-400 whitespace-nowrap">
           Play in Browser
         </span>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {MORE_LIKE_THIS_GAMES.map((game) => {
           const isFallback = Boolean(failedImages[game.id]);
 
@@ -68,9 +73,9 @@ export const MoreLikeThisSection: React.FC = () => {
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => soundEngine.playUIClick()}
-              className="group flex flex-col overflow-hidden rounded-xl border border-neutral-800/90 bg-neutral-900/70 transition-colors duration-200 hover:border-amber-500/50 hover:bg-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              className="lsr-obsidian-glass group flex flex-col sm:flex-row overflow-hidden rounded-2xl transition-all duration-200 hover:border-[#e5b963]/55 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5b963]"
             >
-              <div className="relative aspect-video w-full overflow-hidden bg-neutral-950">
+              <div className="relative aspect-video sm:aspect-square sm:w-40 shrink-0 overflow-hidden bg-[#06090f]">
                 {!isFallback ? (
                   <img
                     src={game.image}
@@ -80,38 +85,38 @@ export const MoreLikeThisSection: React.FC = () => {
                     onError={() =>
                       setFailedImages((prev) => ({ ...prev, [game.id]: true }))
                     }
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
                 ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-neutral-900 via-neutral-950 to-amber-950/30">
+                  <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0c121e] via-[#06090f] to-[#1a1408]">
                     {game.id === 'playduochess' ? (
-                      <Crown className="h-9 w-9 text-amber-400/80" />
+                      <Crown className="h-9 w-9 text-[#e5b963]/80" />
                     ) : (
-                      <Rocket className="h-9 w-9 text-amber-400/80" />
+                      <Rocket className="h-9 w-9 text-[#e5b963]/80" />
                     )}
                   </div>
                 )}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-neutral-950/75 via-transparent to-transparent"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#06090f]/75 via-transparent to-transparent"
                 />
               </div>
 
-              <div className="flex flex-1 flex-col justify-between gap-2.5 p-3.5">
+              <div className="flex flex-1 flex-col justify-between gap-2 p-4">
                 <div>
-                  <p className="text-[11px] font-medium text-neutral-400">
+                  <p className="text-[11px] font-mono text-slate-400">
                     {game.category}
                   </p>
                   <div className="mt-1 flex items-center justify-between gap-2">
-                    <h4 className="text-sm sm:text-base font-bold text-neutral-100 group-hover:text-amber-400 transition-colors truncate">
+                    <h4 className="font-display text-sm sm:text-base font-bold text-white group-hover:text-[#f4d58d] transition-colors truncate">
                       {game.title}
                     </h4>
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-400 whitespace-nowrap shrink-0">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#e5b963] whitespace-nowrap shrink-0">
                       <span>Play</span>
                       <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs text-neutral-400 leading-relaxed">
+                  <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
                     {game.description}
                   </p>
                 </div>

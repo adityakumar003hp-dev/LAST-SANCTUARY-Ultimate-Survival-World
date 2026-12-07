@@ -30,6 +30,8 @@ import { GlobalMediaDashboard } from './components/GlobalMediaDashboard';
 import type { GlobalMediaSnapshot, MediaChannelId } from './engine/media/MediaTypes';
 import { FishingModal } from './components/FishingModal';
 import { EndingFinaleModal } from './components/EndingFinaleModal';
+import emblemSanctuaryCrest from './assets/images/emblem_sanctuary_crest_1796663180269.jpg';
+import bannerCommandVista from './assets/images/banner_command_vista_1796663178713.jpg';
 import { ProloguePhase, PrologueSubtitle, StoryCompanion } from './types/prologue';
 import {
   FullGameSave,
@@ -2191,26 +2193,42 @@ export default function App() {
 
       {/* Launching World Loading Overlay */}
       {isLaunching && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-neutral-950/95 p-6 text-center text-neutral-100">
-          <div className="h-12 w-12 rounded-full border-4 border-amber-500/25 border-t-amber-500 animate-spin mb-4" />
-          <h2 className="text-lg font-black uppercase tracking-widest text-amber-400">
-            Initializing Last Sanctuary
-          </h2>
-          <p className="mt-1.5 text-xs text-neutral-400 max-w-xs">
-            Building world terrain, Central Railway Mega Station, and shaders...
-          </p>
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#04060a] p-6 text-center text-slate-100 overflow-hidden">
+          <img
+            src={bannerCommandVista}
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-25"
+          />
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(229,185,99,0.12)_0%,rgba(4,6,10,0.94)_62%)]" />
+          <div className="relative z-10 flex flex-col items-center">
+            <div className="relative flex h-20 w-20 items-center justify-center mb-5">
+              <div className="absolute inset-0 rounded-full border-2 border-[#e5b963]/20 border-t-[#f4d58d] animate-spin" />
+              <img
+                src={emblemSanctuaryCrest}
+                alt="Sanctuary Emblem"
+                className="h-14 w-14 rounded-full object-cover border border-[#e5b963]/45 shadow-lg"
+              />
+            </div>
+            <h2 className="font-display text-xl font-bold tracking-[0.16em] text-[#f4d58d]">
+              INITIALIZING LAST SANCTUARY
+            </h2>
+            <p className="mt-2 text-xs text-slate-300 max-w-xs leading-relaxed">
+              Streaming Earth terrain, Central Railway Mega Station, and volumetric atmosphere...
+            </p>
+          </div>
         </div>
       )}
 
       {/* Game Over Screen */}
       {gameState === 'gameover' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4">
-          <div className="flex flex-col items-center rounded-2xl border border-rose-900 bg-neutral-950 p-8 text-center text-neutral-100 max-w-md shadow-2xl">
-            <h2 className="text-3xl font-black tracking-wider text-rose-500 uppercase">
-              Player Down
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4">
+          <div className="lsr-obsidian-glass lsr-corner-accent flex flex-col items-center rounded-2xl border-rose-500/40 p-8 text-center text-slate-100 max-w-md w-full">
+            <h2 className="font-display text-3xl font-extrabold tracking-wider text-rose-400">
+              Survivor Incapacitated
             </h2>
-            <p className="mt-2 text-xs text-neutral-400">
-              Your character has been incapacitated. The sanctuary has not been declared destroyed. Reload your recent checkpoint to continue.
+            <p className="mt-2.5 text-xs text-slate-300 leading-relaxed">
+              The sanctuary remains standing. Reload your recent checkpoint to resume your expedition.
             </p>
             <div className="mt-6 flex flex-col gap-3 w-full">
               <button
@@ -2218,13 +2236,13 @@ export default function App() {
                   soundEngine.playBuildSnap();
                   continueGame();
                 }}
-                className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 py-3 text-sm font-bold uppercase tracking-wider text-neutral-950 cursor-pointer"
+                className="lsr-cta-gold w-full rounded-xl py-3 text-sm font-display font-bold tracking-wider cursor-pointer"
               >
                 Reload Recent Checkpoint
               </button>
               <button
                 onClick={() => setGameState('menu')}
-                className="w-full rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 py-2.5 text-xs font-semibold text-neutral-300 cursor-pointer"
+                className="lsr-btn-obsidian w-full rounded-xl py-2.5 text-xs font-semibold cursor-pointer"
               >
                 Return to Title Menu
               </button>
@@ -2257,11 +2275,11 @@ export default function App() {
 
           {/* HUD-Free Photo Mode Floating Control Strip */}
           {isPhotoMode && (
-            <div className="pointer-events-auto fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-neutral-700/80 bg-neutral-950/90 px-4 py-2 shadow-2xl">
+            <div className="lsr-hud-surface-gold pointer-events-auto fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-xl px-4 py-2">
               <button
                 type="button"
                 onClick={handleCaptureScreenshot}
-                className="flex items-center gap-1.5 rounded-full bg-amber-500 hover:bg-amber-400 px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider text-neutral-950 cursor-pointer transition-all active:scale-95"
+                className="lsr-cta-gold flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
                 <Camera className="h-3.5 w-3.5" />
                 <span>Capture PNG</span>
@@ -2269,7 +2287,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setIsPhotoMode(false)}
-                className="flex items-center gap-1 rounded-full border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 px-3 py-1.5 text-xs font-semibold text-neutral-200 cursor-pointer"
+                className="lsr-btn-obsidian flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 <CloseIcon className="h-3.5 w-3.5" />
                 <span>Exit [P]</span>
@@ -2278,7 +2296,7 @@ export default function App() {
           )}
 
           {photoToast && (
-            <div className="pointer-events-none fixed top-14 left-1/2 z-50 -translate-x-1/2 rounded-full border border-emerald-500/50 bg-emerald-950/95 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-xl">
+            <div className="lsr-hud-surface-gold pointer-events-none fixed top-14 left-1/2 z-50 -translate-x-1/2 rounded-xl px-4 py-1.5 text-xs font-semibold text-emerald-300">
               {photoToast}
             </div>
           )}
@@ -2855,11 +2873,11 @@ export default function App() {
           {/* Extraction Complete & NG+ Rebirth Victory Modal */}
           {isExtractionVictoryOpen && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4">
-              <div className="w-full max-w-md rounded-2xl border border-amber-500/50 bg-neutral-950 p-6 text-center text-neutral-100 shadow-2xl">
-                <h2 className="text-2xl font-black tracking-wide text-amber-400">
+              <div className="lsr-obsidian-glass lsr-corner-accent w-full max-w-md rounded-2xl p-6 text-center text-slate-100">
+                <h2 className="font-display text-2xl font-bold tracking-wide text-[#f4d58d]">
                   Evacuation Complete
                 </h2>
-                <p className="mt-2 text-xs text-neutral-300 leading-relaxed">
+                <p className="mt-2 text-xs text-slate-300 leading-relaxed">
                   You held the perimeter until the extraction signal stabilized. Continue into Rebirth NG+ Cycle {(stats.rebirthCount || 0) + 1} with your level, perks, and inventory intact, or stay in this world.
                 </p>
                 <div className="mt-5 flex flex-col gap-2.5">
@@ -2869,14 +2887,14 @@ export default function App() {
                       engineRef.current?.triggerRebirthNGPlus();
                       setIsExtractionVictoryOpen(false);
                     }}
-                    className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 py-3 text-xs font-bold uppercase tracking-wider text-neutral-950 cursor-pointer"
+                    className="lsr-cta-gold w-full rounded-xl py-3 text-xs font-display font-bold tracking-wider cursor-pointer"
                   >
                     Start Rebirth NG+ Cycle {(stats.rebirthCount || 0) + 1}
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsExtractionVictoryOpen(false)}
-                    className="w-full rounded-xl border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 py-2.5 text-xs font-semibold text-neutral-200 cursor-pointer"
+                    className="lsr-btn-obsidian w-full rounded-xl py-2.5 text-xs font-semibold cursor-pointer"
                   >
                     Continue Exploring Current World
                   </button>

@@ -45,32 +45,33 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4">
-      <div className="flex h-[82vh] w-full max-w-4xl flex-col rounded-2xl bg-neutral-950/95 border border-neutral-800 shadow-2xl text-neutral-100 overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060a]/82 backdrop-blur-md p-4">
+      <div className="flex h-[82vh] w-full max-w-4xl flex-col rounded-2xl lsr-obsidian-glass lsr-corner-accent shadow-2xl text-[#f5f3ef] overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-neutral-800 px-6 py-4">
-          <div className="flex items-center gap-2">
-            <Hammer className="h-5 w-5 text-amber-500" />
-            <h2 className="text-lg font-bold tracking-wide">Sanctuary Architecture Catalog</h2>
+        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <Hammer className="h-5 w-5 text-[#e6be70]" />
+            <h2 className="text-lg font-display font-bold tracking-[0.05em]">Sanctuary Architecture Catalog</h2>
           </div>
           <button
             onClick={onClose}
-            className="rounded-lg p-1.5 hover:bg-neutral-800 transition-colors text-neutral-400 hover:text-white cursor-pointer"
+            className="rounded-xl p-1.5 bg-white/[0.04] border border-white/10 hover:border-[#d4a353]/50 transition-colors text-[#949ba8] hover:text-[#f5f3ef] cursor-pointer"
+            aria-label="Close Architecture Catalog"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Category Tabs */}
-        <div className="flex gap-2 border-b border-neutral-800 bg-neutral-900/50 px-6 py-2">
+        <div className="flex gap-2 border-b border-white/10 bg-white/[0.02] px-6 py-2.5 overflow-x-auto">
           {(['defense', 'structure', 'utility', 'furniture'] as StructureCategory[]).map((cat) => (
             <button
               key={cat}
               onClick={() => setActiveCategory(cat)}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold uppercase tracking-wider transition-all cursor-pointer ${
+              className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                 activeCategory === cat
-                  ? 'bg-amber-500 text-neutral-950 shadow-md font-bold'
-                  : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'
+                  ? 'lsr-cta-gold text-neutral-950 shadow-md'
+                  : 'text-[#949ba8] hover:bg-white/[0.05] hover:text-[#f5f3ef]'
               }`}
             >
               {getCategoryIcon(cat)}
@@ -90,23 +91,23 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
             return (
               <div
                 key={struct.id}
-                className="flex flex-col justify-between rounded-xl border border-neutral-800 bg-neutral-900/60 p-4 transition-all hover:border-neutral-700 hover:bg-neutral-900"
+                className="flex flex-col justify-between rounded-xl border border-white/10 bg-white/[0.03] p-4 transition-all hover:border-[#d4a353]/45 hover:bg-white/[0.05]"
               >
                 <div>
-                  <div className="flex items-start justify-between">
-                    <h3 className="font-bold text-sm text-neutral-100">{struct.name}</h3>
-                    <span className="text-[10px] font-mono font-semibold rounded bg-neutral-800 px-1.5 py-0.5 text-neutral-300">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="font-display font-bold text-sm text-[#f5f3ef]">{struct.name}</h3>
+                    <span className="text-[10px] font-mono font-semibold text-[#e6be70] tabular-nums shrink-0">
                       {struct.maxHealth} HP
                     </span>
                   </div>
-                  <p className="mt-1 text-xs text-neutral-400 line-clamp-2 leading-relaxed">
+                  <p className="mt-1.5 text-xs text-[#949ba8] line-clamp-2 leading-relaxed">
                     {struct.description}
                   </p>
                 </div>
 
                 {/* Resource Requirements Checklist */}
-                <div className="mt-4 pt-3 border-t border-neutral-800/80">
-                  <span className="text-[10px] uppercase font-bold text-neutral-400 block mb-1.5">
+                <div className="mt-4 pt-3 border-t border-white/10">
+                  <span className="text-[10px] font-mono uppercase font-bold text-[#949ba8] tracking-wider block mb-1.5">
                     Required Materials
                   </span>
                   <div className="flex flex-wrap gap-1.5 mb-3">
@@ -117,10 +118,10 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                       return (
                         <div
                           key={req.itemId}
-                          className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-mono border ${
+                          className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-mono tabular-nums border ${
                             met
-                              ? 'border-emerald-800/50 bg-emerald-950/40 text-emerald-300'
-                              : 'border-rose-900/50 bg-rose-950/40 text-rose-400'
+                              ? 'border-emerald-700/50 bg-emerald-950/35 text-emerald-300'
+                              : 'border-rose-700/50 bg-rose-950/35 text-rose-300'
                           }`}
                         >
                           <span>{itemDef ? itemDef.name.split(' ')[0] : req.itemId}</span>
@@ -138,10 +139,10 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                       onSelectStructure(struct);
                       onClose();
                     }}
-                    className={`w-full rounded-lg py-2 text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                    className={`w-full rounded-xl py-2 text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer ${
                       canAfford
-                        ? 'bg-amber-500 hover:bg-amber-400 text-neutral-950 shadow-md'
-                        : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                        ? 'lsr-cta-gold text-neutral-950 shadow-md'
+                        : 'bg-white/[0.04] border border-white/10 text-[#949ba8]/60 cursor-not-allowed'
                     }`}
                   >
                     {canAfford ? 'Arm Placement Ghost' : 'Insufficient Resources'}
@@ -153,9 +154,9 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
         </div>
 
         {/* Footer info */}
-        <div className="border-t border-neutral-800 px-6 py-3 text-xs text-neutral-400 flex items-center justify-between bg-neutral-950">
+        <div className="border-t border-white/10 px-6 py-3 text-xs text-[#949ba8] flex items-center justify-between bg-white/[0.02]">
           <span>Tip: Press [R] in-world to rotate structures by 45°. Press [Esc] to cancel placement.</span>
-          <span className="font-mono text-neutral-400">Total Blueprints: {Object.keys(STRUCTURES).length}</span>
+          <span className="font-mono text-[#e6be70] tabular-nums">Blueprints: {Object.keys(STRUCTURES).length}</span>
         </div>
       </div>
     </div>

@@ -93,15 +93,15 @@ export function enhanceTerrainMaterialWithRealism(mat: THREE.MeshStandardMateria
         float camDist = length(vRealWorldPos - cameraPosition);
         float nearDetailFade = 1.0 - smoothstep(28.0, 95.0, camDist);
         float midDetailFade = 1.0 - smoothstep(70.0, 240.0, camDist);
+        float slopeAmt = clamp((0.86 - vRealWorldNorm.y) * 3.5, 0.0, 1.0);
 
         float rMacro = rFbm(vRealWorldPos.xz * 0.042);
-        float rMid = rFbm(vRealWorldPos.xz * 0.36);
-        float rMicro = mix(0.5, rVNoise(vRealWorldPos.xz * 4.2), nearDetailFade);
+        float rMid = (midDetailFade > 0.01 || slopeAmt > 0.02) ? rFbm(vRealWorldPos.xz * 0.36) : 0.5;
+        float rMicro = (nearDetailFade > 0.01) ? mix(0.5, rVNoise(vRealWorldPos.xz * 4.2), nearDetailFade) : 0.5;
         float rDetail = 0.80 + rMacro * 0.24 + (rMid - 0.5) * 0.20 * midDetailFade + (rMicro - 0.5) * 0.14;
         diffuseColor.rgb *= rDetail;
 
         // Horizontal geological strata bands & mineral weathering on steep rock faces
-        float slopeAmt = clamp((0.86 - vRealWorldNorm.y) * 3.5, 0.0, 1.0);
         if (slopeAmt > 0.02) {
           float strata = 0.82 + 0.30 * sin(vRealWorldPos.y * 5.4 + rMid * 4.6 + rMacro * 2.1);
           diffuseColor.rgb *= mix(1.0, strata, slopeAmt);
@@ -274,26 +274,30 @@ export function createRealisticWaterMaterial(
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        // Animated dual-layer caustic shimmer + deep absorption tint
-        float c1 = rVNoise(vWaterWorldPos.xz * 1.35 + vec2(uTime * 0.45, -uTime * 0.32));
-        float c2 = rVNoise(vWaterWorldPos.xz * 2.45 - vec2(uTime * 0.38, uTime * 0.52));
-        float caustic = pow(clamp(c1 * c2 * 2.25, 0.0, 1.0), 2.1);
-        diffuseColor.rgb += vec3(0.08, 0.24, 0.26) * caustic;
+        vec3 wDeltaCam = cameraPosition - vWaterWorldPos;
+        float wCamDistSq = dot(wDeltaCam, wDeltaCam);
+        if (wCamDistSq < 25600.0) {
+          // Animated dual-layer caustic shimmer + deep absorption tint (within 160m)
+          float c1 = rVNoise(vWaterWorldPos.xz * 1.35 + vec2(uTime * 0.45, -uTime * 0.32));
+          float c2 = rVNoise(vWaterWorldPos.xz * 2.45 - vec2(uTime * 0.38, uTime * 0.52));
+          float caustic = pow(clamp(c1 * c2 * 2.25, 0.0, 1.0), 2.1);
+          diffuseColor.rgb += vec3(0.08, 0.24, 0.26) * caustic;
 
-        // Subtle wind chop foam on high wave crests
-        float crestFoam = smoothstep(0.74, 0.95, vWaveCrest) * smoothstep(0.42, 0.78, c1);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.89, 0.94), crestFoam * 0.36);
+          // Subtle wind chop foam on high wave crests
+          float crestFoam = smoothstep(0.74, 0.95, vWaveCrest) * smoothstep(0.42, 0.78, c1);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.89, 0.94), crestFoam * 0.36);
 
-        // Expanding concentric raindrop rings during rain / thunderstorms
-        if (uRainIntensity > 0.02) {
-          vec2 rg = vWaterWorldPos.xz * 1.75;
-          vec2 cell = floor(rg);
-          vec2 local = fract(rg) - 0.5;
-          float rnd = rHash21(cell);
-          float phase = fract(uTime * 1.95 + rnd * 6.283);
-          float dist = length(local);
-          float ring = smoothstep(0.048, 0.0, abs(dist - phase * 0.48)) * (1.0 - phase);
-          diffuseColor.rgb += vec3(0.35, 0.46, 0.54) * ring * uRainIntensity * 0.78;
+          // Expanding concentric raindrop rings during rain / thunderstorms (within 65m)
+          if (uRainIntensity > 0.02 && wCamDistSq < 4225.0) {
+            vec2 rg = vWaterWorldPos.xz * 1.75;
+            vec2 cell = floor(rg);
+            vec2 local = fract(rg) - 0.5;
+            float rnd = rHash21(cell);
+            float phase = fract(uTime * 1.95 + rnd * 6.283);
+            float dist = length(local);
+            float ring = smoothstep(0.048, 0.0, abs(dist - phase * 0.48)) * (1.0 - phase);
+            diffuseColor.rgb += vec3(0.35, 0.46, 0.54) * ring * uRainIntensity * 0.78;
+          }
         }`
       )
       .replace(

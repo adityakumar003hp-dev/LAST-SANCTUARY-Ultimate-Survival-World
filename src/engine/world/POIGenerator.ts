@@ -207,6 +207,7 @@ export class POIGenerator {
   }
 
   private static sharedMaterials = new Map<string, THREE.Material>();
+  private static sharedGeos = new Map<string, THREE.BufferGeometry>();
 
   private static getSharedMat(key: string, create: () => THREE.Material): THREE.Material {
     let mat = POIGenerator.sharedMaterials.get(key);
@@ -216,6 +217,16 @@ export class POIGenerator {
       POIGenerator.sharedMaterials.set(key, mat);
     }
     return mat;
+  }
+
+  private static getSharedGeo(key: string, create: () => THREE.BufferGeometry): THREE.BufferGeometry {
+    let geo = POIGenerator.sharedGeos.get(key);
+    if (!geo) {
+      geo = create();
+      geo.userData.__sharedResource = true;
+      POIGenerator.sharedGeos.set(key, geo);
+    }
+    return geo;
   }
 
   /**
@@ -648,10 +659,11 @@ export class POIGenerator {
 
     // Persistent Apocalyptic Decay: boarded entrances, broken dark glass, overgrown vines
     if (apocalypticSeverity > 0.25) {
-      const plankA = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.26, 0.14), woodMat);
+      const plankGeo = POIGenerator.getSharedGeo('poi_plank', () => new THREE.BoxGeometry(3.2, 0.26, 0.14));
+      const plankA = new THREE.Mesh(plankGeo, woodMat);
       plankA.position.set(0, 1.9, 5.2);
       plankA.rotation.z = 0.18;
-      const plankB = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.26, 0.14), woodMat);
+      const plankB = new THREE.Mesh(plankGeo, woodMat);
       plankB.position.set(0, 1.35, 5.2);
       plankB.rotation.z = -0.14;
       group.add(plankA, plankB);
@@ -661,7 +673,8 @@ export class POIGenerator {
           'poi_overgrown_vine',
           () => new THREE.MeshStandardMaterial({ color: 0x264223, roughness: 0.92 })
         );
-        const vinePatch = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.6, 0.22), vineMat);
+        const vineGeo = POIGenerator.getSharedGeo('poi_vine', () => new THREE.BoxGeometry(2.8, 3.6, 0.22));
+        const vinePatch = new THREE.Mesh(vineGeo, vineMat);
         vinePatch.position.set(2.8, 2.1, 4.9);
         group.add(vinePatch);
       }
@@ -670,7 +683,8 @@ export class POIGenerator {
     // Supply crate loot container inside / near POI
     if (poi.hasLoot && !poi.isLooted) {
       const crateMat = POIGenerator.getSharedMat('poi_crate', () => new THREE.MeshStandardMaterial({ color: 0xb5893e, roughness: 0.8 }));
-      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.9, 1.0), crateMat);
+      const crateGeo = POIGenerator.getSharedGeo('poi_crate_geo', () => new THREE.BoxGeometry(1.0, 0.9, 1.0));
+      const crate = new THREE.Mesh(crateGeo, crateMat);
       crate.name = `loot_${poi.id}`;
       crate.position.set(0.5, 0.6, 1.2);
       group.add(crate);
@@ -678,6 +692,14 @@ export class POIGenerator {
 
     group.position.set(poi.position[0], poi.position[1], poi.position[2]);
     group.rotation.y = poi.rotationY;
+    group.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.matrixAutoUpdate = false;
+        child.updateMatrix();
+      }
+    });
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
     group.updateMatrixWorld(true);
 
     return group;

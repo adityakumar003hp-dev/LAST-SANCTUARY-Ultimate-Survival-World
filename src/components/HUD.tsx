@@ -348,71 +348,71 @@ export const HUD: React.FC<HUDProps> = React.memo(({
       )}
 
       {/* --- Top Left: Survivor Vital Status Bars + Quick Consume Strip --- */}
-      <div className="absolute top-[max(0.5rem,var(--sat))] left-[max(0.5rem,var(--sal))] flex flex-col gap-1.5 z-20 pointer-events-auto w-36 sm:w-56 [@media(max-height:500px)]:w-36">
+      <div className="absolute top-[max(0.5rem,var(--sat))] left-[max(0.5rem,var(--sal))] flex flex-col gap-1.5 z-20 pointer-events-auto w-36 sm:w-58 [@media(max-height:500px)]:w-36">
         <button
           type="button"
           onClick={onOpenCharacter}
           title="Tap to open Survivor Attributes & Skills [C]"
-          className="flex flex-col gap-1 sm:gap-1.5 [@media(max-height:500px)]:gap-0.5 rounded-xl bg-neutral-950/85 p-2 sm:p-3 [@media(max-height:500px)]:p-1.5 shadow-2xl border border-neutral-800/80 w-full cursor-pointer active:scale-95 transition-transform text-left hover:border-amber-500/50"
+          className="lsr-hud-surface lsr-corner-accent flex flex-col gap-1 sm:gap-1.5 [@media(max-height:500px)]:gap-0.5 rounded-xl p-2 sm:p-3 [@media(max-height:500px)]:p-1.5 w-full cursor-pointer active:scale-95 transition-transform text-left hover:border-[#e5b963]/55"
         >
         {/* Health */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          <Heart className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-rose-500 fill-rose-500/30 shrink-0" />
-          <div className="relative h-2.5 sm:h-3 w-full overflow-hidden rounded-full bg-neutral-900 border border-neutral-700/50">
+          <Heart className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-rose-400 fill-rose-500/30 shrink-0" />
+          <div className="relative h-2 sm:h-2.5 w-full overflow-hidden rounded-full bg-[#05080d] border border-white/10">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-red-600 to-rose-500 transition-all duration-300"
+              className="h-full rounded-full bg-gradient-to-r from-rose-600 via-rose-500 to-rose-400 transition-all duration-300"
               style={{ width: `${Math.max(0, Math.min(100, (stats.health / stats.maxHealth) * 100))}%` }}
             />
           </div>
-          <span className="w-8 sm:w-10 text-right text-[10px] sm:text-xs font-mono font-bold text-rose-400">
+          <span className="w-8 sm:w-10 text-right text-[10px] sm:text-xs font-mono font-bold tabular-nums text-rose-300">
             {Math.round(stats.health)}
           </span>
         </div>
 
         {/* Stamina */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          <Zap className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-400 fill-amber-400/30 shrink-0" />
-          <div className="relative h-2 sm:h-2.5 w-full overflow-hidden rounded-full bg-neutral-900 border border-neutral-700/50">
+          <Zap className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#f4d58d] fill-[#e5b963]/30 shrink-0" />
+          <div className="relative h-1.5 sm:h-2 w-full overflow-hidden rounded-full bg-[#05080d] border border-white/10">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-yellow-400 transition-all duration-150"
+              className="h-full rounded-full bg-gradient-to-r from-[#c78d2f] via-[#e5b963] to-[#f6dca0] transition-all duration-150"
               style={{ width: `${Math.max(0, Math.min(100, (stats.stamina / stats.maxStamina) * 100))}%` }}
             />
           </div>
-          <span className="w-8 sm:w-10 text-right text-[10px] sm:text-xs font-mono font-bold text-amber-300">
+          <span className="w-8 sm:w-10 text-right text-[10px] sm:text-xs font-mono font-bold tabular-nums text-[#f4d58d]">
             {Math.round(stats.stamina)}
           </span>
         </div>
 
         {/* Hunger & Thirst Split */}
-        <div className="grid grid-cols-2 gap-1.5 sm:gap-2 pt-1 border-t border-neutral-800">
+        <div className="grid grid-cols-2 gap-1.5 sm:gap-2 pt-1 border-t border-white/10">
           <div className="flex items-center gap-1">
-            <Apple className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-orange-400 shrink-0" />
-            <div className="h-1.5 sm:h-2 w-full overflow-hidden rounded-full bg-neutral-900 border border-neutral-700/40">
+            <Apple className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-amber-400 shrink-0" />
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#05080d] border border-white/10">
               <div
-                className="h-full bg-orange-500 transition-all duration-300"
+                className="h-full bg-gradient-to-r from-orange-500 to-amber-400 transition-all duration-300"
                 style={{ width: `${Math.max(0, Math.min(100, stats.hunger))}%` }}
               />
             </div>
-            <span className="text-[9px] sm:text-[10px] font-mono text-neutral-300">{Math.round(stats.hunger)}%</span>
+            <span className="text-[9px] sm:text-[10px] font-mono tabular-nums text-slate-200">{Math.round(stats.hunger)}%</span>
           </div>
 
           <div className="flex items-center gap-1">
             <Droplet className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-sky-400 shrink-0" />
-            <div className="h-1.5 sm:h-2 w-full overflow-hidden rounded-full bg-neutral-900 border border-neutral-700/40">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#05080d] border border-white/10">
               <div
-                className="h-full bg-sky-500 transition-all duration-300"
+                className="h-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-all duration-300"
                 style={{ width: `${Math.max(0, Math.min(100, stats.thirst))}%` }}
               />
             </div>
-            <span className="text-[9px] sm:text-[10px] font-mono text-neutral-300">{Math.round(stats.thirst)}%</span>
+            <span className="text-[9px] sm:text-[10px] font-mono tabular-nums text-slate-200">{Math.round(stats.thirst)}%</span>
           </div>
         </div>
 
         {/* Oxygen Gauge (Visible when swimming/submerged or recovering) */}
         {(stats.isSwimming || (stats.oxygen !== undefined && stats.oxygen < 98)) && (
-          <div className="flex items-center gap-1.5 pt-1 border-t border-neutral-800 animate-in fade-in">
+          <div className="flex items-center gap-1.5 pt-1 border-t border-white/10 animate-in fade-in">
             <Droplet className="h-3 w-3 text-cyan-400 fill-cyan-400/50 shrink-0" />
-            <div className="h-1.5 sm:h-2 w-full overflow-hidden rounded-full bg-neutral-900 border border-cyan-800/60">
+            <div className="h-1.5 sm:h-2 w-full overflow-hidden rounded-full bg-[#05080d] border border-cyan-500/35">
               <div
                 className={`h-full transition-all duration-150 ${
                   (stats.oxygen || 0) < 25 ? 'bg-rose-500 animate-pulse' : 'bg-cyan-400'
@@ -420,16 +420,16 @@ export const HUD: React.FC<HUDProps> = React.memo(({
                 style={{ width: `${Math.max(0, Math.min(100, stats.oxygen ?? 100))}%` }}
               />
             </div>
-            <span className="text-[9px] sm:text-[10px] font-mono text-cyan-300 font-bold shrink-0">
+            <span className="text-[9px] sm:text-[10px] font-mono tabular-nums text-cyan-300 font-bold shrink-0">
               {Math.round(stats.oxygen ?? 100)}% O₂
             </span>
           </div>
         )}
 
-        {/* Environmental Telemetry: Battery, Temp, Visibility, Weather Drain, Radiation, Stealth */}
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 pt-1 text-[9px] sm:text-[10px] font-mono text-neutral-300 border-t border-neutral-800 tabular-nums">
+        {/* Environmental Telemetry */}
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 pt-1 text-[9px] sm:text-[10px] font-mono text-slate-300 border-t border-white/10 tabular-nums">
           <span className="flex items-center gap-1" title="Flashlight Battery">
-            <BatteryCharging className="h-3 w-3 text-yellow-400" />
+            <BatteryCharging className="h-3 w-3 text-[#f4d58d]" />
             <span>{Math.round(stats.flashlightBattery ?? 100)}%</span>
           </span>
           <span>{Math.round(stats.temperature ?? 24)}°C</span>
@@ -459,14 +459,14 @@ export const HUD: React.FC<HUDProps> = React.memo(({
         </div>
 
         {/* Level & XP */}
-        <div className="flex items-center justify-between pt-1 text-[10px] sm:text-[11px] text-neutral-400 border-t border-neutral-800 tabular-nums">
-          <span className="font-semibold text-emerald-400">LVL {stats.level}</span>
-          <span className="font-mono text-neutral-400">XP {stats.xp}/{stats.xpToNextLevel}</span>
+        <div className="flex items-center justify-between pt-1 text-[10px] sm:text-[11px] text-slate-300 border-t border-white/10 tabular-nums">
+          <span className="font-display font-bold text-emerald-400">LVL {stats.level}</span>
+          <span className="font-mono text-slate-400">XP {stats.xp}/{stats.xpToNextLevel}</span>
         </div>
 
         {/* Owner Tag */}
-        <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-neutral-800/80 text-[8px] sm:text-[9px] font-mono font-bold tracking-wider text-amber-400/95">
-          <span className="inline-flex h-2 w-3 overflow-hidden rounded-[1px] border border-white/20 shrink-0 flex-col">
+        <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/10 text-[8px] sm:text-[9px] font-mono font-bold tracking-wider text-[#f4d58d]">
+          <span className="inline-flex h-2 w-3 overflow-hidden rounded-[1px] border border-white/25 shrink-0 flex-col">
             <span className="h-1/3 w-full bg-[#FF9933]" />
             <span className="h-1/3 w-full bg-white" />
             <span className="h-1/3 w-full bg-[#138808]" />
@@ -536,76 +536,75 @@ export const HUD: React.FC<HUDProps> = React.memo(({
         )}
       </div>
 
-      {/* --- Tamed Companion Card (When player has a pet/mount) --- */}
+      {/* --- Tamed Companion Card --- */}
       {companion && (
-        <div className="absolute top-[calc(max(0.5rem,var(--sat))+11.8rem)] sm:top-[calc(max(0.5rem,var(--sat))+13.4rem)] [@media(max-height:500px)]:top-[calc(max(0.35rem,var(--sat))+8.6rem)] left-[max(0.5rem,var(--sal))] flex items-center justify-between gap-2 sm:gap-3 rounded-xl bg-neutral-950/85 px-2.5 py-1.5 sm:px-3 sm:py-2 shadow-xl border border-amber-500/40 w-40 sm:w-60 z-20 pointer-events-auto">
+        <div className="lsr-hud-surface-gold absolute top-[calc(max(0.5rem,var(--sat))+11.8rem)] sm:top-[calc(max(0.5rem,var(--sat))+13.4rem)] [@media(max-height:500px)]:top-[calc(max(0.35rem,var(--sat))+8.6rem)] left-[max(0.5rem,var(--sal))] flex items-center justify-between gap-2 sm:gap-3 rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2 w-40 sm:w-60 z-20 pointer-events-auto">
           <div className="flex flex-col">
             <div className="flex items-center gap-1.5">
-              <Shield className="h-3.5 w-3.5 text-amber-400" />
-              <span className="text-xs font-bold text-amber-300 truncate max-w-[95px] sm:max-w-[120px]">
+              <Shield className="h-3.5 w-3.5 text-[#e5b963]" />
+              <span className="text-xs font-bold text-[#f4d58d] truncate max-w-[95px] sm:max-w-[120px]">
                 {companion.name}
               </span>
             </div>
-            <span className="text-[9px] text-neutral-400 font-mono capitalize">
+            <span className="text-[9px] text-slate-300 font-mono capitalize tabular-nums">
               Role: {companion.state} · HP: {Math.round(companion.health)}/{companion.maxHealth}
             </span>
           </div>
           <button
             onClick={onToggleCompanionOrder}
-            className="px-2 py-1 bg-amber-500/20 hover:bg-amber-500/40 border border-amber-400/50 rounded-lg text-[9px] font-bold text-amber-300 uppercase tracking-wider cursor-pointer active:scale-95 transition-all"
+            className="lsr-btn-obsidian px-2 py-1 rounded-lg text-[9px] font-bold text-[#f4d58d] uppercase tracking-wider cursor-pointer active:scale-95"
           >
             {companion.state === 'follow' ? 'STAY' : 'FOLLOW'}
           </button>
         </div>
       )}
 
-      {/* --- Top Center Stack: Location Strip + Active Waypoint + Active Quest (Coordinated to prevent mobile/desktop overlap) --- */}
+      {/* --- Top Center Stack: Location Strip + Active Waypoint + Active Quest --- */}
       {(locationBanner || navigationState?.activeObjective || (activeQuest && firstIncompleteObj)) && (
         <div className="pointer-events-none absolute top-[calc(max(0.5rem,var(--sat))+10.2rem)] sm:top-[max(0.5rem,var(--sat))] [@media(orientation:landscape)]:top-[max(0.5rem,var(--sat))] left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 z-25 w-max max-w-[92vw] sm:max-w-[calc(100vw-28rem)] [@media(orientation:landscape)]:max-w-[calc(100vw-22rem)]">
           {locationBanner && (
-            <div className="pointer-events-none border border-amber-500/40 bg-neutral-950/90 px-2.5 py-1 sm:px-4 sm:py-1.5 rounded-lg shadow-lg text-center max-w-full">
-              <div className="text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.16em] sm:tracking-[0.2em] text-amber-400 truncate">
+            <div className="lsr-hud-surface-gold pointer-events-none px-3 py-1 sm:px-4 sm:py-1.5 rounded-xl text-center max-w-full">
+              <div className="text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.18em] text-[#f4d58d] truncate">
                 {locationBanner.title}
               </div>
-              <div className="text-[11px] sm:text-xs font-semibold text-neutral-100 truncate">
+              <div className="text-[11px] sm:text-xs font-display font-semibold text-white truncate">
                 {locationBanner.subtitle}
               </div>
             </div>
           )}
 
           {navigationState?.activeObjective && (
-            <div className="flex items-center gap-2 sm:gap-2.5 rounded-2xl bg-neutral-950/92 px-3 py-1.5 sm:px-4 sm:py-2 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1 shadow-2xl border border-amber-500/50 max-w-full md:max-w-md animate-in fade-in slide-in-from-top-2">
-              {/* Rotating Compass Bearing Indicator */}
-              <div className="relative flex items-center justify-center h-7 w-7 sm:h-9 sm:w-9 rounded-full bg-neutral-900 border border-amber-500/70 shadow-inner shrink-0">
+            <div className="lsr-hud-surface-gold flex items-center gap-2 sm:gap-3 rounded-xl px-3 py-1.5 sm:px-4 sm:py-2 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1 max-w-full md:max-w-md animate-in fade-in slide-in-from-top-2">
+              <div className="relative flex items-center justify-center h-7 w-7 sm:h-9 sm:w-9 rounded-full bg-[#06090f] border border-[#e5b963]/70 shadow-inner shrink-0">
                 <div
                   className="absolute flex items-center justify-center transition-transform duration-100 ease-out"
                   style={{ transform: `rotate(${Math.round(navigationState.bearingAngleDegrees)}deg)` }}
                 >
-                  <Navigation className="h-3.5 w-3.5 sm:h-5 sm:w-5 text-amber-400 fill-amber-400 drop-shadow" />
+                  <Navigation className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5 text-[#f4d58d] fill-[#e5b963]" />
                 </div>
-                <div className="h-1.5 w-1.5 rounded-full bg-amber-200 z-10" />
+                <div className="h-1.5 w-1.5 rounded-full bg-white z-10" />
               </div>
 
-              {/* Objective Title & Street-Safe Guidance */}
               <div className="flex flex-col min-w-0">
                 <div className="flex items-center gap-1.5 sm:gap-2">
-                  <span className="text-[8px] sm:text-[10px] font-mono uppercase tracking-wider font-bold text-amber-400">
-                    ACTIVE WAYPOINT
+                  <span className="text-[8px] sm:text-[10px] font-mono uppercase tracking-wider font-bold text-[#f4d58d]">
+                    Waypoint
                   </span>
+                  <span aria-hidden="true" className="text-slate-500 text-[9px]">·</span>
                   {navigationState.isAtDestination ? (
-                    <span className="text-[8px] sm:text-[9px] font-mono font-bold text-emerald-300 bg-emerald-950/90 px-1 py-0.2 rounded border border-emerald-500">
+                    <span className="text-[8px] sm:text-[10px] font-mono font-bold text-emerald-300">
                       REACHED
                     </span>
                   ) : (
-                    <span className="text-[8px] sm:text-[9px] font-mono font-bold text-neutral-300">
+                    <span className="text-[8px] sm:text-[10px] font-mono font-bold tabular-nums text-slate-200">
                       {navigationState.distanceMeters.toFixed(1)}m
                     </span>
                   )}
                 </div>
-                <h4 className="text-[11px] sm:text-sm font-bold text-neutral-100 truncate">
+                <h4 className="font-display text-[11px] sm:text-sm font-bold text-white truncate">
                   {navigationState.activeObjective.title}
                 </h4>
-                <p className="text-[9px] sm:text-[10px] text-neutral-400 truncate max-w-[170px] sm:max-w-[320px]">
+                <p className="text-[9px] sm:text-[10px] text-slate-300 truncate max-w-[170px] sm:max-w-[320px]">
                   {navigationState.activeObjective.instruction}
                 </p>
               </div>
@@ -617,58 +616,58 @@ export const HUD: React.FC<HUDProps> = React.memo(({
               type="button"
               onClick={onOpenJournal}
               title="Tap to open Mission Journal [J]"
-              className="pointer-events-auto flex flex-col items-center rounded-xl bg-neutral-950/85 px-2.5 py-1 sm:px-4 sm:py-1.5 border border-neutral-800/80 shadow-xl max-w-[195px] sm:max-w-md text-center transition-all cursor-pointer active:scale-95 hover:border-amber-500/50"
+              className="lsr-hud-surface pointer-events-auto flex flex-col items-center rounded-xl px-3 py-1 sm:px-4 sm:py-1.5 max-w-[195px] sm:max-w-md text-center transition-all cursor-pointer active:scale-95 hover:border-[#e5b963]/55"
             >
-              <div className="flex items-center gap-1 text-[10px] sm:text-xs font-bold text-amber-400 uppercase tracking-wider max-w-full">
+              <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-display font-bold text-[#f4d58d] max-w-full">
                 <Compass className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
                 <span className="truncate">{activeQuest.title}</span>
               </div>
-              <div className="text-[10px] sm:text-sm text-neutral-200 font-medium mt-0.5 line-clamp-1">
+              <div className="text-[10px] sm:text-xs text-slate-200 font-medium mt-0.5 line-clamp-1">
                 {firstIncompleteObj.description}
               </div>
-              <div className="text-[9px] sm:text-xs font-mono text-amber-300/90 mt-0.5">
-                Progress: {firstIncompleteObj.current} / {firstIncompleteObj.target}
+              <div className="text-[9px] sm:text-[11px] font-mono tabular-nums text-[#e5b963]/90 mt-0.5">
+                {firstIncompleteObj.current} / {firstIncompleteObj.target}
               </div>
             </button>
           )}
         </div>
       )}
 
-      {/* --- Top Right: Time, Day, & Cycle Clock (Responsive, touchable to open Map) --- */}
+      {/* --- Top Right: Orbital Chronometer, Biome & Atmospheric Array --- */}
       <button
         type="button"
         onClick={onOpenMap}
         title="Tap to open Topographical Radar Map [M]"
-        className="absolute top-[max(0.5rem,var(--sat))] right-[max(0.5rem,var(--sar))] flex items-center gap-1.5 sm:gap-2.5 rounded-xl bg-neutral-950/85 p-2 sm:p-2.5 [@media(max-height:500px)]:p-1.5 shadow-2xl border border-neutral-800/80 z-20 pointer-events-auto cursor-pointer active:scale-95 transition-transform hover:border-amber-500/50 text-left"
+        className="lsr-hud-surface lsr-corner-accent absolute top-[max(0.5rem,var(--sat))] right-[max(0.5rem,var(--sar))] flex items-center gap-1.5 sm:gap-2.5 rounded-xl p-2 sm:p-2.5 [@media(max-height:500px)]:p-1.5 z-20 pointer-events-auto cursor-pointer active:scale-95 transition-transform hover:border-[#e5b963]/55 text-left"
       >
-        <div className="flex items-center gap-1.5 sm:gap-2 pr-1.5 sm:pr-2.5 border-r border-neutral-800">
+        <div className="flex items-center gap-1.5 sm:gap-2 pr-1.5 sm:pr-2.5 border-r border-white/10">
           {isNight ? (
-            <Moon className="h-4 w-4 sm:h-5 sm:w-5 text-rose-500" />
+            <Moon className="h-4 w-4 sm:h-5 sm:w-5 text-rose-400" />
           ) : isDusk ? (
-            <Sun className="h-4 w-4 sm:h-5 sm:w-5 text-amber-500" />
+            <Sun className="h-4 w-4 sm:h-5 sm:w-5 text-[#e5b963]" />
           ) : isDawn ? (
-            <Sunrise className="h-4 w-4 sm:h-5 sm:w-5 text-orange-400" />
+            <Sunrise className="h-4 w-4 sm:h-5 sm:w-5 text-orange-300" />
           ) : (
-            <Sun className="h-4 w-4 sm:h-5 sm:w-5 text-yellow-400" />
+            <Sun className="h-4 w-4 sm:h-5 sm:w-5 text-[#f4d58d]" />
           )}
           <div className="flex flex-col">
-            <span className="text-xs sm:text-sm font-bold tracking-wider text-neutral-100 font-mono">
+            <span className="font-display text-xs sm:text-sm font-bold tracking-wider text-white tabular-nums">
               {timeStr}
             </span>
-            <span className="text-[9px] sm:text-[10px] uppercase font-semibold text-neutral-400">
-              DAY {dayCount} {isNight ? '• BLOOD MOON' : isDusk ? '• DUSK' : isDawn ? '• DAWN CHORUS' : '• DAYLIGHT'}
+            <span className="text-[9px] sm:text-[10px] font-mono text-slate-300 tabular-nums">
+              Day {dayCount} · {isNight ? 'Blood Moon' : isDusk ? 'Dusk' : isDawn ? 'Dawn' : 'Daylight'}
             </span>
           </div>
         </div>
 
         {/* Biome, Dynamic Weather Indicator & Coordinates */}
         <div className="flex flex-col items-end text-[10px] sm:text-xs">
-          <span className="font-semibold text-amber-400 truncate max-w-[115px] sm:max-w-[155px] flex items-center gap-1">
+          <span className="font-semibold text-[#f4d58d] truncate max-w-[115px] sm:max-w-[160px] flex items-center gap-1 tabular-nums">
             <span className="truncate">{biomeName}</span>
             {biomeTempC !== undefined ? ` · ${biomeTempC}°C` : ''}
           </span>
           <span
-            className="flex items-center gap-1 text-[9px] font-mono font-semibold text-neutral-200 capitalize transition-opacity duration-300"
+            className="flex items-center gap-1 text-[9px] font-mono font-semibold text-slate-200 capitalize transition-opacity duration-300"
             style={{ opacity: weatherIndicatorOpacity }}
             title={`Weather: ${weather.replace('_', ' ')} (${Math.round(normalizedWeatherIntensity * 100)}% intensity)`}
           >
@@ -676,21 +675,21 @@ export const HUD: React.FC<HUDProps> = React.memo(({
               (isNight ? (
                 <Moon className="h-3 w-3 text-indigo-300 shrink-0" />
               ) : (
-                <Sun className="h-3 w-3 text-amber-300 shrink-0" />
+                <Sun className="h-3 w-3 text-[#f4d58d] shrink-0" />
               ))}
             {weather === 'rain' && <CloudRain className="h-3 w-3 text-sky-400 shrink-0" />}
-            {weather === 'thunderstorm' && <CloudLightning className="h-3 w-3 text-amber-300 shrink-0" />}
+            {weather === 'thunderstorm' && <CloudLightning className="h-3 w-3 text-[#f4d58d] shrink-0" />}
             {weather === 'blizzard' && <Snowflake className="h-3 w-3 text-cyan-200 shrink-0" />}
             {weather === 'sandstorm' && <Wind className="h-3 w-3 text-orange-300 shrink-0" />}
             {weather === 'toxic_fog' && <AlertTriangle className="h-3 w-3 text-lime-400 shrink-0" />}
             <span>{weather.replace('_', ' ')}</span>
             {weather !== 'clear' && (
-              <span className="text-neutral-400 tabular-nums">· {Math.round(normalizedWeatherIntensity * 100)}%</span>
+              <span className="text-slate-400 tabular-nums">· {Math.round(normalizedWeatherIntensity * 100)}%</span>
             )}
             {supplyDrop && !supplyDrop.looted ? ' · Drop Active' : ''}
           </span>
           {showCoordinates && (
-            <div className="flex flex-col items-end font-mono text-[9px] sm:text-[10px] text-neutral-400 tabular-nums">
+            <div className="flex flex-col items-end font-mono text-[9px] sm:text-[10px] text-slate-300 tabular-nums">
               <span>
                 {stats.latitude !== undefined && stats.longitude !== undefined
                   ? EarthProjection.formatLatLon(stats.latitude, stats.longitude)
@@ -704,7 +703,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
             </div>
           )}
           {ecosystemMetrics && (
-            <span className="text-[8px] font-mono text-emerald-400 font-semibold truncate max-w-[110px] tabular-nums">
+            <span className="text-[8px] font-mono text-emerald-400 font-semibold truncate max-w-[115px] tabular-nums">
               {ecosystemMetrics.totalOrganisms} Fauna · Gen {ecosystemMetrics.highestGeneration}
             </span>
           )}
@@ -857,23 +856,23 @@ export const HUD: React.FC<HUDProps> = React.memo(({
           <button
             type="button"
             onClick={() => onInteract?.()}
-            className="pointer-events-auto absolute mt-14 sm:mt-18 rounded-2xl bg-amber-500 hover:bg-amber-400 active:bg-amber-300 text-neutral-950 px-3 py-1.5 sm:px-4 sm:py-2 text-[11px] sm:text-sm font-black shadow-2xl border-2 border-amber-300 tracking-wide max-w-[82vw] sm:max-w-[70vw] text-center cursor-pointer active:scale-95 transition-all flex items-center gap-2"
+            className="lsr-hud-surface-gold pointer-events-auto absolute mt-14 sm:mt-18 rounded-xl px-3.5 py-2 sm:px-4 sm:py-2 text-[11px] sm:text-sm font-display font-bold text-white tracking-wide max-w-[82vw] sm:max-w-[70vw] text-center cursor-pointer active:scale-95 transition-all flex items-center gap-2.5 hover:border-[#f4d58d]"
             title="Tap to interact"
           >
-            <span className="flex h-4 w-4 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-full bg-neutral-950/20 text-[9px] sm:text-[10px] font-black uppercase">
+            <span className="lsr-cta-gold flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-md text-[10px] sm:text-xs font-mono font-bold">
               E
             </span>
             <span className="truncate">
-              {interactionPrompt.replace(/\[E\]\s*/i, '').replace(/\[E\]/gi, '').trim() || 'INTERACT'}
+              {interactionPrompt.replace(/\[E\]\s*/i, '').replace(/\[E\]/gi, '').trim() || 'Interact'}
             </span>
           </button>
         )}
       </div>
 
-      {/* --- Bottom Center: Hotbar & Control Dock (Lifted cleanly above mobile thumbs in Portrait, centered between thumbs in Landscape) --- */}
-      <div className="absolute bottom-[calc(max(0.5rem,var(--sab))+8.4rem)] [@media(orientation:landscape)]:bottom-[calc(max(0.35rem,var(--sab))+0.2rem)] lg:bottom-[calc(max(0.5rem,var(--sab))+0.25rem)] left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 sm:gap-1.5 pointer-events-auto layer-hud-bottom max-w-[95vw]">
-        {/* Compact Mobile Quick Action Pill Bar */}
-        <div className="flex lg:hidden items-center gap-1 rounded-xl bg-neutral-950/90 px-2 py-1 border border-white/15 shadow-lg text-neutral-300 text-[10px]">
+      {/* --- Bottom Center: Hotbar & Control Dock --- */}
+      <div className="absolute bottom-[calc(max(0.5rem,var(--sab))+8.4rem)] [@media(orientation:landscape)]:bottom-[calc(max(0.35rem,var(--sab))+0.2rem)] lg:bottom-[calc(max(0.5rem,var(--sab))+0.25rem)] left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-auto layer-hud-bottom max-w-[95vw]">
+        {/* Compact Mobile Quick Action Bar */}
+        <div className="lsr-hud-surface flex lg:hidden items-center gap-1 rounded-xl px-2 py-1 text-slate-200 text-[10px]">
           <button
             onClick={onOpenBuild}
             className="flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-400 font-bold active:scale-95 cursor-pointer"
@@ -952,7 +951,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
         </div>
 
         {/* Quick Desktop Action Buttons (Visible on desktop large screens) */}
-        <div className="hidden lg:flex items-center gap-1.5 rounded-xl bg-neutral-950/80 px-3 py-1.5 border border-neutral-800/80 shadow-lg text-neutral-300 text-xs">
+        <div className="lsr-hud-surface hidden lg:flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-slate-200 text-xs">
           <button
             onClick={onOpenBuild}
             className="flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-neutral-800 transition-colors cursor-pointer text-amber-400 font-medium"
@@ -1237,8 +1236,8 @@ export const HUD: React.FC<HUDProps> = React.memo(({
           )}
         </div>
 
-        {/* 8-Slot Hotbar (5-slot portrait bank toggle on < sm; full 8 slots on >= sm / landscape) */}
-        <div className="flex items-center gap-1 sm:gap-1.5 rounded-2xl bg-neutral-950/90 p-1 sm:p-2 border border-neutral-800/90 shadow-2xl overflow-x-auto max-w-[94vw] [@media(orientation:landscape)]:max-w-[calc(100vw-19.5rem)] md:[@media(orientation:landscape)]:max-w-[calc(100vw-23rem)] lg:max-w-none">
+        {/* 8-Slot Hotbar */}
+        <div className="lsr-hud-surface-gold flex items-center gap-1 sm:gap-1.5 rounded-2xl p-1 sm:p-2 overflow-x-auto max-w-[94vw] [@media(orientation:landscape)]:max-w-[calc(100vw-19.5rem)] md:[@media(orientation:landscape)]:max-w-[calc(100vw-23rem)] lg:max-w-none">
           {hotbar.slice(0, 8).map((slot, idx) => {
             const isSelected = selectedIndex === idx;
             const visibleInPortraitBank = portraitBank === 0 ? idx < 5 : idx >= 5;
@@ -1248,28 +1247,27 @@ export const HUD: React.FC<HUDProps> = React.memo(({
                 onClick={() => onSelectSlot(idx)}
                 className={`${visibleInPortraitBank ? 'flex' : 'hidden sm:flex'} relative h-9 w-9 sm:h-12 sm:w-12 md:h-14 md:w-14 shrink-0 flex-col items-center justify-center rounded-xl border transition-all cursor-pointer ${
                   isSelected
-                    ? 'border-amber-400 bg-amber-500/25 shadow-lg shadow-amber-500/20 scale-105'
-                    : 'border-neutral-800 bg-neutral-900/80 hover:border-neutral-700'
+                    ? 'border-[#f4d58d] bg-gradient-to-b from-[#e5b963]/28 to-[#e5b963]/10 shadow-[0_0_20px_-6px_rgba(229,185,99,0.55)] scale-105'
+                    : 'border-white/10 bg-[#070b12]/80 hover:border-white/25'
                 }`}
               >
-                {/* Number Key Indicator */}
-                <span className="absolute top-0.5 left-1 text-[7px] sm:text-[9px] font-mono text-neutral-400 font-bold">
+                <span className={`absolute top-0.5 left-1 text-[7px] sm:text-[9px] font-mono tabular-nums font-bold ${isSelected ? 'text-[#f4d58d]' : 'text-slate-400'}`}>
                   {idx + 1}
                 </span>
 
                 {slot ? (
                   <>
-                    <span className="text-[9px] sm:text-xs font-semibold text-neutral-100 truncate px-0.5 text-center w-full">
+                    <span className="text-[9px] sm:text-xs font-semibold text-white truncate px-0.5 text-center w-full">
                       {slot.item.name.split(' ')[0]}
                     </span>
                     {slot.count > 1 && (
-                      <span className="absolute bottom-0.5 right-0.5 sm:right-1 font-mono text-[8px] sm:text-[10px] font-bold text-amber-300">
+                      <span className="absolute bottom-0.5 right-0.5 sm:right-1 font-mono tabular-nums text-[8px] sm:text-[10px] font-bold text-[#f4d58d]">
                         x{slot.count}
                       </span>
                     )}
                   </>
                 ) : (
-                  <span className="text-neutral-700 text-xs font-mono">-</span>
+                  <span className="text-slate-600 text-xs font-mono">-</span>
                 )}
               </button>
             );
@@ -1277,7 +1275,7 @@ export const HUD: React.FC<HUDProps> = React.memo(({
           <button
             type="button"
             onClick={() => setPortraitBank((prev) => (prev === 0 ? 1 : 0))}
-            className="flex sm:hidden h-9 px-2 shrink-0 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-[9px] font-mono font-bold text-amber-300 active:scale-95 cursor-pointer"
+            className="flex sm:hidden h-9 px-2 shrink-0 items-center justify-center rounded-xl border border-[#e5b963]/40 bg-[#e5b963]/15 text-[9px] font-mono font-bold text-[#f4d58d] active:scale-95 cursor-pointer"
             title="Switch Hotbar Bank (1-5 / 6-8)"
           >
             {portraitBank === 0 ? '1-5' : '6-8'}

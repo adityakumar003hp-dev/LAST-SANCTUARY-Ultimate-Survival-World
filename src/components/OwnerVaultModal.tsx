@@ -466,10 +466,10 @@ export const OwnerVaultModal: React.FC<OwnerVaultModalProps> = ({ isOpen, onClos
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-4">
-      <div className="flex w-full max-w-xl max-h-[90dvh] flex-col rounded-2xl border border-amber-500/35 bg-neutral-950 text-neutral-100 shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060a]/82 backdrop-blur-md p-3 sm:p-4">
+      <div className="flex w-full max-w-xl max-h-[90dvh] flex-col rounded-2xl lsr-obsidian-glass lsr-corner-accent text-[#f5f3ef] shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-neutral-800 bg-neutral-900/70 px-4 sm:px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.02] px-4 sm:px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex h-3 w-4 overflow-hidden rounded-[2px] border border-white/25 shrink-0 flex-col">
               <span className="h-1/3 w-full bg-[#FF9933]" />
@@ -477,10 +477,10 @@ export const OwnerVaultModal: React.FC<OwnerVaultModalProps> = ({ isOpen, onClos
               <span className="h-1/3 w-full bg-[#138808]" />
             </span>
             <div>
-              <h3 className="text-sm sm:text-base font-extrabold tracking-wide text-amber-400 font-mono">
+              <h3 className="text-sm sm:text-base font-display font-extrabold tracking-[0.14em] text-[#e6be70]">
                 OWNER-ADITYA · MADE IN INDIA
               </h3>
-              <p className="text-[11px] text-neutral-400">
+              <p className="text-[11px] text-[#949ba8]">
                 The Playduochess Website · Multi-Gaming-Hub · Security Portal
               </p>
             </div>
@@ -491,7 +491,8 @@ export const OwnerVaultModal: React.FC<OwnerVaultModalProps> = ({ isOpen, onClos
               soundEngine.playUIClick();
               onClose();
             }}
-            className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-800 hover:text-white cursor-pointer"
+            className="rounded-xl p-1.5 bg-white/[0.04] border border-white/10 hover:border-[#d4a353]/50 text-[#949ba8] hover:text-[#f5f3ef] cursor-pointer"
+            aria-label="Close Owner Portal"
           >
             <X className="h-5 w-5" />
           </button>
@@ -500,54 +501,54 @@ export const OwnerVaultModal: React.FC<OwnerVaultModalProps> = ({ isOpen, onClos
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 flex flex-col gap-4">
           {/* Public Project Identity Header */}
-          <div className="rounded-xl border border-amber-500/25 bg-neutral-900/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="rounded-xl border border-[#d4a353]/30 bg-[#d4a353]/8 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
-              <Globe className="h-4 w-4 text-amber-400 shrink-0" />
+              <Globe className="h-4 w-4 text-[#e6be70] shrink-0" />
               <div>
-                <div className="font-bold text-neutral-100">The Playduochess Website · Multi-Gaming-Hub</div>
-                <div className="text-[11px] text-neutral-400">Owner: Aditya · Class 11 Student Project</div>
+                <div className="font-display font-bold text-[#f5f3ef]">The Playduochess Website · Multi-Gaming-Hub</div>
+                <div className="text-[11px] text-[#949ba8]">Owner: Aditya · Class 11 Student Project</div>
               </div>
             </div>
-            <span className="font-mono text-[10px] uppercase tracking-wider text-emerald-400 border border-emerald-500/30 bg-emerald-950/40 px-2 py-0.5 rounded">
-              Server Scrypt + AES-256-GCM
+            <span className="font-mono text-[10px] uppercase tracking-wider text-emerald-400">
+              Scrypt · AES-256-GCM
             </span>
           </div>
 
           {errorMsg && (
-            <div className="flex items-start gap-2 rounded-xl border border-rose-700/60 bg-rose-950/60 px-3.5 py-2.5 text-xs text-rose-200">
+            <div className="flex items-start gap-2 rounded-xl border border-rose-500/45 bg-rose-950/50 px-3.5 py-2.5 text-xs text-rose-200">
               <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {statusMsg && (
-            <div className="flex items-start gap-2 rounded-xl border border-emerald-700/60 bg-emerald-950/50 px-3.5 py-2.5 text-xs text-emerald-200">
+            <div className="flex items-start gap-2 rounded-xl border border-emerald-500/45 bg-emerald-950/40 px-3.5 py-2.5 text-xs text-emerald-200">
               <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
               <span>{statusMsg}</span>
             </div>
           )}
 
           {statusLoading ? (
-            <div className="py-10 text-center text-xs font-mono text-neutral-400">
+            <div className="py-10 text-center text-xs font-mono text-[#949ba8]">
               Checking security gate status...
             </div>
           ) : !unlockedPayload ? (
             configured === false ? (
               /* First-Run Security Password Setup (One-time claim) */
               <form onSubmit={handleFirstTimeSetup} className="flex flex-col gap-3">
-                <div className="rounded-xl border border-amber-500/30 bg-amber-950/15 p-3.5 flex flex-col gap-2.5">
+                <div className="rounded-xl border border-[#d4a353]/35 bg-[#d4a353]/10 p-3.5 flex flex-col gap-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
-                      <ShieldCheck className="h-4 w-4 text-amber-400 shrink-0" />
+                    <div className="flex items-center gap-2 text-xs font-display font-bold text-[#f5d896]">
+                      <ShieldCheck className="h-4 w-4 text-[#e6be70] shrink-0" />
                       <span>First-Run Security Setup — Claim Owner Portal</span>
                     </div>
                   </div>
-                  <p className="text-[11px] text-neutral-300 leading-relaxed">
+                  <p className="text-[11px] text-[#949ba8] leading-relaxed">
                     Create your Owner Security Password to lock and protect your Playduochess &amp; Multi-Gaming-Hub records.
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
-                      <label className="text-[10px] font-mono uppercase text-amber-300 block mb-1">
+                      <label className="text-[10px] font-mono uppercase text-[#e6be70] block mb-1">
                         Security Password
                       </label>
                       <div className="relative">
@@ -558,19 +559,19 @@ export const OwnerVaultModal: React.FC<OwnerVaultModalProps> = ({ isOpen, onClos
                           placeholder="Minimum 6 characters"
                           required
                           autoFocus
-                          className="w-full rounded-lg border border-neutral-800 bg-neutral-950 pl-2.5 pr-8 py-1.5 text-xs font-mono text-neutral-100 focus:border-amber-500 focus:outline-none"
+                          className="w-full rounded-lg border border-white/15 bg-white/[0.04] pl-2.5 pr-8 py-1.5 text-xs font-mono text-[#f5f3ef] focus:border-[#e6be70] focus:outline-none"
                         />
                         <button
                           type="button"
                           onClick={() => setShowSetupPassword((v) => !v)}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-200 cursor-pointer"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#949ba8] hover:text-[#f5f3ef] cursor-pointer"
                         >
                           {showSetupPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                         </button>
                       </div>
                     </div>
                     <div>
-                      <label className="text-[10px] font-mono uppercase text-amber-300 block mb-1">
+                      <label className="text-[10px] font-mono uppercase text-[#e6be70] block mb-1">
                         Confirm Password
                       </label>
                       <input
@@ -579,7 +580,7 @@ export const OwnerVaultModal: React.FC<OwnerVaultModalProps> = ({ isOpen, onClos
                         onChange={(e) => setSetupConfirmPassword(e.target.value)}
                         placeholder="Re-enter password"
                         required
-                        className="w-full rounded-lg border border-neutral-800 bg-neutral-950 px-2.5 py-1.5 text-xs font-mono text-neutral-100 focus:border-amber-500 focus:outline-none"
+                        className="w-full rounded-lg border border-white/15 bg-white/[0.04] px-2.5 py-1.5 text-xs font-mono text-[#f5f3ef] focus:border-[#e6be70] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -590,7 +591,7 @@ export const OwnerVaultModal: React.FC<OwnerVaultModalProps> = ({ isOpen, onClos
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 py-2.5 text-xs font-bold uppercase tracking-wider text-neutral-950 cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl lsr-cta-gold py-2.5 text-xs font-display font-bold uppercase tracking-wider text-neutral-950 cursor-pointer disabled:opacity-50"
                 >
                   <Save className="h-4 w-4" />
                   <span>{submitting ? 'Securing Portal...' : 'Set Security Password & Save Portal'}</span>
@@ -600,16 +601,16 @@ export const OwnerVaultModal: React.FC<OwnerVaultModalProps> = ({ isOpen, onClos
               /* Direct Playduochess-style Owner Security Password Gate */
               <form
                 onSubmit={handleDirectLogin}
-                className="flex flex-col gap-3.5 rounded-xl border border-neutral-800 bg-neutral-900/45 p-4 sm:p-5"
+                className="flex flex-col gap-3.5 rounded-xl border border-white/10 bg-white/[0.03] p-4 sm:p-5"
               >
                 <div className="flex flex-col items-center text-center gap-1.5 pb-1">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-400">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#d4a353]/45 bg-[#d4a353]/12 text-[#e6be70]">
                     <KeyRound className="h-5 w-5" />
                   </div>
-                  <div className="text-sm font-bold text-neutral-100">
+                  <div className="text-sm font-display font-bold text-[#f5f3ef]">
                     Owner Security Sign-In
                   </div>
-                  <p className="text-[11px] text-neutral-400 max-w-sm">
+                  <p className="text-[11px] text-[#949ba8] max-w-sm">
                     Enter your Owner Security Password to verify access and decrypt Playduochess &amp; Multi-Gaming-Hub records.
                   </p>
                 </div>
@@ -621,12 +622,12 @@ export const OwnerVaultModal: React.FC<OwnerVaultModalProps> = ({ isOpen, onClos
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="Enter security password"
                     autoFocus
-                    className="w-full rounded-xl border border-neutral-800 bg-neutral-950 pl-3.5 pr-10 py-2.5 text-sm font-mono text-neutral-100 focus:border-amber-500 focus:outline-none"
+                    className="w-full rounded-xl border border-white/15 bg-white/[0.04] pl-3.5 pr-10 py-2.5 text-sm font-mono text-[#f5f3ef] focus:border-[#e6be70] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowLoginPassword((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-200 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#949ba8] hover:text-[#f5f3ef] cursor-pointer"
                     aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
                   >
                     {showLoginPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -636,7 +637,7 @@ export const OwnerVaultModal: React.FC<OwnerVaultModalProps> = ({ isOpen, onClos
                 <button
                   type="submit"
                   disabled={submitting || !loginPassword}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 py-2.5 text-xs font-bold uppercase tracking-wider text-neutral-950 cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl lsr-cta-gold py-2.5 text-xs font-display font-bold uppercase tracking-wider text-neutral-950 cursor-pointer disabled:opacity-50"
                 >
                   <Unlock className="h-4 w-4" />
                   <span>{submitting ? 'Verifying...' : 'Verify & Unlock Owner Portal'}</span>

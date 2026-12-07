@@ -10,6 +10,53 @@ import { getBrushedMetalPBR, getFabricPBR } from '../../utils/proceduralTextures
 import { RAILWAY_GRADE_Y, RAILWAY_RAIL_TOP_OFFSET } from './RailwayGrade';
 
 const NPC_WHEEL_GEOMETRY = new THREE.TorusGeometry(0.34, 0.045, 8, 18);
+NPC_WHEEL_GEOMETRY.userData.__sharedResource = true;
+
+const _npcDoorScratch = new THREE.Vector3();
+const _npcTrainWorldScratch = new THREE.Vector3();
+const _npcDefaultSeatPos = new THREE.Vector3(-14.0, 1.52, 0);
+const _npcDefaultExitPos = new THREE.Vector3(-10.0, 1.52, 2.55);
+const _npcExitOffset = new THREE.Vector3();
+const STATION_DUTY_ROLES = [
+  'station master', 'ticketing assistant', 'ticket clerk', 'passenger assistance', 'security officer',
+  'police officer', 'refreshment vendor', 'porter', 'station cleaner', 'maintenance technician',
+  'first-aid nurse', 'station doctor', 'platform attendant', 'cctv control operator',
+] as const;
+
+const sharedNpcAssetCache = {
+  trimMat: null as THREE.MeshStandardMaterial | null,
+  darkMat: null as THREE.MeshStandardMaterial | null,
+  brassMat: null as THREE.MeshStandardMaterial | null,
+  chairFrameMat: null as THREE.MeshStandardMaterial | null,
+  chairSeatMat: null as THREE.MeshStandardMaterial | null,
+  luggageGeos: null as { body: THREE.BoxGeometry; strap: THREE.BoxGeometry; handle: THREE.TorusGeometry } | null,
+  wheelchairGeos: null as { seat: THREE.BoxGeometry; back: THREE.BoxGeometry; rest: THREE.BoxGeometry; hub: THREE.CylinderGeometry; arm: THREE.BoxGeometry } | null,
+};
+
+function getSharedNpcTrimMat(): THREE.MeshStandardMaterial {
+  if (!sharedNpcAssetCache.trimMat) {
+    const metalPBR = getBrushedMetalPBR();
+    const m = new THREE.MeshStandardMaterial({
+      color: 0xd6dce2,
+      map: metalPBR.albedo,
+      normalMap: metalPBR.normal,
+      metalness: 0.78,
+      roughness: 0.28,
+    });
+    m.userData.__sharedResource = true;
+    sharedNpcAssetCache.trimMat = m;
+  }
+  return sharedNpcAssetCache.trimMat;
+}
+
+function getSharedNpcDarkMat(): THREE.MeshStandardMaterial {
+  if (!sharedNpcAssetCache.darkMat) {
+    const m = new THREE.MeshStandardMaterial({ color: 0x1b1f25, roughness: 0.8 });
+    m.userData.__sharedResource = true;
+    sharedNpcAssetCache.darkMat = m;
+  }
+  return sharedNpcAssetCache.darkMat;
+}
 
 function resolveStationNpcFloorY(x: number, z: number, worldSeed: number): number {
   const nearestStationX = Math.round(x / 1200) * 1200;
@@ -476,18 +523,20 @@ export class RailwayNPC {
     });
 
     const { group: root, torsoMesh, headMesh, leftArm, rightArm, leftLeg, rightLeg } = rig;
-    const metalPBR = getBrushedMetalPBR();
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: 0xd6dce2,
-      map: metalPBR.albedo,
-      normalMap: metalPBR.normal,
-      metalness: 0.78,
-      roughness: 0.28,
-    });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1b1f25, roughness: 0.8 });
+    const trimMat = getSharedNpcTrimMat();
+    const darkMat = getSharedNpcDarkMat();
 
     let luggageMesh: THREE.Group | undefined;
     if (profile.hasLuggage) {
+      if (!sharedNpcAssetCache.luggageGeos) {
+        const body = new THREE.BoxGeometry(0.26, 0.42, 0.36);
+        const strap = new THREE.BoxGeometry(0.27, 0.05, 0.37);
+        const handle = new THREE.TorusGeometry(0.07, 0.013, 6, 12, Math.PI);
+        body.userData.__sharedResource = true;
+        strap.userData.__sharedResource = true;
+        handle.userData.__sharedResource = true;
+        sharedNpcAssetCache.luggageGeos = { body, strap, handle };
+      }
       const casePBR = getFabricPBR(profile.luggageColor, 'leather');
       const caseMat = new THREE.MeshStandardMaterial({
         map: casePBR.albedo,
@@ -496,11 +545,11 @@ export class RailwayNPC {
         metalness: 0.14,
       });
       luggageMesh = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.42, 0.36), caseMat);
+      const body = new THREE.Mesh(sharedNpcAssetCache.luggageGeos.body, caseMat);
       body.castShadow = true;
-      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.05, 0.37), darkMat);
+      const strap = new THREE.Mesh(sharedNpcAssetCache.luggageGeos.strap, darkMat);
       strap.position.y = -0.05;
-      const handle = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.013, 6, 12, Math.PI), trimMat);
+      const handle = new THREE.Mesh(sharedNpcAssetCache.luggageGeos.handle, trimMat);
       handle.position.set(0, 0.23, 0);
       luggageMesh.add(body, strap, handle);
       luggageMesh.position.set(0.06, -0.76, -0.02);
@@ -509,8 +558,12 @@ export class RailwayNPC {
 
     // Indian Railways Coolie (Porter) Brass Armband & Head Parcel
     if (roleLower.includes('porter')) {
-      const brassMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.88, roughness: 0.22 });
-      const armband = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.082, 0.08, 12), brassMat);
+      if (!sharedNpcAssetCache.brassMat) {
+        const bm = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.88, roughness: 0.22 });
+        bm.userData.__sharedResource = true;
+        sharedNpcAssetCache.brassMat = bm;
+      }
+      const armband = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.082, 0.08, 12), sharedNpcAssetCache.brassMat);
       armband.position.set(0, -0.26, 0);
       leftArm.add(armband);
 
@@ -538,16 +591,36 @@ export class RailwayNPC {
       leftLeg.visible = false;
       rightLeg.visible = false;
       rig.hips.position.y = 0.68;
-      const chairFrameMat = new THREE.MeshStandardMaterial({ color: 0x39444d, metalness: 0.84, roughness: 0.28 });
-      const seatFab = getFabricPBR(0x1f3546, 'tactical');
-      const chairSeatMat = new THREE.MeshStandardMaterial({ map: seatFab.albedo, normalMap: seatFab.normal, roughness: 0.82 });
-      const chairSeat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.11, 0.60), chairSeatMat);
+      if (!sharedNpcAssetCache.chairFrameMat) {
+        const cf = new THREE.MeshStandardMaterial({ color: 0x39444d, metalness: 0.84, roughness: 0.28 });
+        cf.userData.__sharedResource = true;
+        sharedNpcAssetCache.chairFrameMat = cf;
+      }
+      if (!sharedNpcAssetCache.chairSeatMat) {
+        const seatFab = getFabricPBR(0x1f3546, 'tactical');
+        const cs = new THREE.MeshStandardMaterial({ map: seatFab.albedo, normalMap: seatFab.normal, roughness: 0.82 });
+        cs.userData.__sharedResource = true;
+        sharedNpcAssetCache.chairSeatMat = cs;
+      }
+      if (!sharedNpcAssetCache.wheelchairGeos) {
+        const seat = new THREE.BoxGeometry(0.62, 0.11, 0.60);
+        const back = new THREE.BoxGeometry(0.60, 0.66, 0.10);
+        const rest = new THREE.BoxGeometry(0.54, 0.06, 0.26);
+        const hub = new THREE.CylinderGeometry(0.065, 0.065, 0.12, 10);
+        const arm = new THREE.BoxGeometry(0.10, 0.07, 0.54);
+        [seat, back, rest, hub, arm].forEach((g) => (g.userData.__sharedResource = true));
+        sharedNpcAssetCache.wheelchairGeos = { seat, back, rest, hub, arm };
+      }
+      const chairFrameMat = sharedNpcAssetCache.chairFrameMat;
+      const chairSeatMat = sharedNpcAssetCache.chairSeatMat;
+      const wGeos = sharedNpcAssetCache.wheelchairGeos;
+      const chairSeat = new THREE.Mesh(wGeos.seat, chairSeatMat);
       chairSeat.position.set(0, 0.68, 0.14);
       root.add(chairSeat);
-      const chairBack = new THREE.Mesh(new THREE.BoxGeometry(0.60, 0.66, 0.10), chairFrameMat);
+      const chairBack = new THREE.Mesh(wGeos.back, chairFrameMat);
       chairBack.position.set(0, 1.02, 0.41);
       root.add(chairBack);
-      const footrest = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.06, 0.26), chairFrameMat);
+      const footrest = new THREE.Mesh(wGeos.rest, chairFrameMat);
       footrest.position.set(0, 0.22, -0.45);
       root.add(footrest);
       for (const side of [-1, 1]) {
@@ -556,11 +629,11 @@ export class RailwayNPC {
         wheel.position.set(side * 0.42, 0.56, 0.16);
         wheel.castShadow = true;
         root.add(wheel);
-        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.12, 10), trimMat);
+        const hub = new THREE.Mesh(wGeos.hub, trimMat);
         hub.rotation.z = Math.PI / 2;
         hub.position.copy(wheel.position);
         root.add(hub);
-        const armrest = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.07, 0.54), chairFrameMat);
+        const armrest = new THREE.Mesh(wGeos.arm, chairFrameMat);
         armrest.position.set(side * 0.37, 0.96, 0.05);
         root.add(armrest);
       }
@@ -582,10 +655,10 @@ export class RailwayNPC {
     this.breatheTimer += clampedDelta * 2.2;
     this.stateTimer -= clampedDelta;
 
-    const distToPlayer = this.worldPos.distanceTo(playerPos);
+    const distToPlayerSq = this.worldPos.distanceToSquared(playerPos);
 
     // 1. Natural Head Tracking (Looks toward player when close, maintaining eye contact; facing is -Z)
-    if (distToPlayer < 4.8) {
+    if (distToPlayerSq < 23.04) {
       const dirX = playerPos.x - this.worldPos.x;
       const dirZ = playerPos.z - this.worldPos.z;
       const angleToPlayer = Math.atan2(-dirX, -dirZ);
@@ -612,7 +685,7 @@ export class RailwayNPC {
     }
 
     // 2. Personal Space / Collision Avoidance with Player
-    if (distToPlayer < 1.4 && this.state !== 'train_seated' && this.state !== 'station_sitting') {
+    if (distToPlayerSq < 1.96 && this.state !== 'train_seated' && this.state !== 'station_sitting') {
       const dxp = this.worldPos.x - playerPos.x;
       const dzp = this.worldPos.z - playerPos.z;
       const dLen = Math.hypot(dxp, dzp) || 1;
@@ -731,11 +804,12 @@ export class RailwayNPC {
     if (serviceForPassenger && (this.state === 'boarding_queue' || this.state === 'station_roaming' || this.state === 'station_sitting')) {
       this.state = 'boarding_queue';
       const platformSide = serviceForPassenger.direction === 1 ? 1 : -1;
-      const doorWorld = serviceForPassenger.group.localToWorld(new THREE.Vector3(-10.0, 0.38, platformSide * 2.65));
+      const doorWorld = serviceForPassenger.group.localToWorld(_npcDoorScratch.set(-10.0, 0.38, platformSide * 2.65));
       doorWorld.y = resolveStationNpcFloorY(doorWorld.x, doorWorld.z, worldSeed);
       this.targetPos.copy(doorWorld);
-      const doorDistance = Math.hypot(this.worldPos.x - doorWorld.x, this.worldPos.z - doorWorld.z);
-      if (serviceForPassenger.doorsOpen && serviceForPassenger.dwellRemaining > 4 && doorDistance < 2.0) {
+      const dxDoor = this.worldPos.x - doorWorld.x;
+      const dzDoor = this.worldPos.z - doorWorld.z;
+      if (serviceForPassenger.doorsOpen && serviceForPassenger.dwellRemaining > 4 && (dxDoor * dxDoor + dzDoor * dzDoor) < 4.0) {
         this.boardTrain(serviceForPassenger);
         return;
       }
@@ -821,7 +895,7 @@ export class RailwayNPC {
   // --- In-Train Travel, Inter-Carriage Walking & Disembarkation ---
   private updateInTrainBehavior(delta: number, train: AITrain): void {
     if (this.state === 'train_boarding') {
-      const seatTarget = this.targetTrainSeatPos ?? new THREE.Vector3(-14.0, 1.52, 0);
+      const seatTarget = this.targetTrainSeatPos ?? _npcDefaultSeatPos;
       const step = this.profile.walkSpeed * delta;
       if (Math.abs(this.localTrainPos.z) > 0.55) {
         this.localTrainPos.z -= Math.sign(this.localTrainPos.z) * Math.min(step, Math.abs(this.localTrainPos.z) - 0.55);
@@ -836,7 +910,7 @@ export class RailwayNPC {
         this.targetTrainSeatPos = null;
       }
       this.speed = this.profile.walkSpeed;
-      const worldPos = train.group.localToWorld(this.localTrainPos.clone());
+      const worldPos = train.group.localToWorld(_npcTrainWorldScratch.copy(this.localTrainPos));
       this.worldPos.copy(worldPos);
       this.group.position.copy(worldPos);
       this.group.rotation.y = train.group.rotation.y;
@@ -845,7 +919,7 @@ export class RailwayNPC {
 
     // Walk from the carriage aisle to the open door, then step onto the platform.
     if (this.state === 'train_exiting') {
-      const exitTarget = this.targetTrainExitPos ?? new THREE.Vector3(-10.0, 1.52, train.direction === 1 ? 2.55 : -2.55);
+      const exitTarget = this.targetTrainExitPos ?? _npcDefaultExitPos.set(-10.0, 1.52, train.direction === 1 ? 2.55 : -2.55);
       const step = this.profile.walkSpeed * delta;
       if (Math.abs(this.localTrainPos.z) > 0.55 && Math.abs(this.localTrainPos.x - exitTarget.x) > 0.45) {
         this.localTrainPos.z -= Math.sign(this.localTrainPos.z) * Math.min(step, Math.abs(this.localTrainPos.z) - 0.55);
@@ -859,7 +933,7 @@ export class RailwayNPC {
         return;
       }
       this.speed = this.profile.walkSpeed;
-      const worldPos = train.group.localToWorld(this.localTrainPos.clone());
+      const worldPos = train.group.localToWorld(_npcTrainWorldScratch.copy(this.localTrainPos));
       this.worldPos.copy(worldPos);
       this.group.position.copy(worldPos);
       this.group.rotation.y = train.group.rotation.y;
@@ -877,7 +951,11 @@ export class RailwayNPC {
           this.assignedSeatId = null;
         }
         const platformSide = train.direction === 1 ? 1 : -1;
-        this.targetTrainExitPos = new THREE.Vector3(-10.0, 1.52, platformSide * 2.55);
+        if (!this.targetTrainExitPos) {
+          this.targetTrainExitPos = new THREE.Vector3(-10.0, 1.52, platformSide * 2.55);
+        } else {
+          this.targetTrainExitPos.set(-10.0, 1.52, platformSide * 2.55);
+        }
         this.state = 'train_exiting';
       }
     }
@@ -885,7 +963,7 @@ export class RailwayNPC {
     if (this.state === 'train_seated') {
       this.speed = 0;
       // Sync world position to moving train local seat coordinate
-      const worldPos = train.group.localToWorld(this.localTrainPos.clone());
+      const worldPos = train.group.localToWorld(_npcTrainWorldScratch.copy(this.localTrainPos));
       this.worldPos.copy(worldPos);
       this.group.position.copy(worldPos);
       this.group.rotation.y = train.group.rotation.y + (this.localTrainPos.z > 0 ? 0 : Math.PI);
@@ -926,7 +1004,7 @@ export class RailwayNPC {
         }
       }
 
-      const worldPos = train.group.localToWorld(this.localTrainPos.clone());
+      const worldPos = train.group.localToWorld(_npcTrainWorldScratch.copy(this.localTrainPos));
       this.worldPos.copy(worldPos);
       this.group.position.copy(worldPos);
       this.group.rotation.y = train.group.rotation.y + this.targetYaw;
@@ -965,7 +1043,7 @@ export class RailwayNPC {
     // Begin at the real open side-door threshold and walk into the aisle before sitting.
     const platformSide = train.direction === 1 ? 1 : -1;
     this.localTrainPos.set(-10.0, 1.52, platformSide * 2.55);
-    const worldPos = train.group.localToWorld(this.localTrainPos.clone());
+    const worldPos = train.group.localToWorld(_npcTrainWorldScratch.copy(this.localTrainPos));
     this.worldPos.copy(worldPos);
     this.group.position.copy(worldPos);
   }
@@ -990,7 +1068,7 @@ export class RailwayNPC {
 
     // Step just outside the same open carriage door; no platform teleport across the station.
     const platformSide = train.direction === 1 ? 1 : -1;
-    const platformExit = train.group.localToWorld(new THREE.Vector3(-10.0, 0.38, platformSide * 4.2));
+    const platformExit = train.group.localToWorld(_npcExitOffset.set(-10.0, 0.38, platformSide * 4.2));
     platformExit.y = resolveStationNpcFloorY(platformExit.x, platformExit.z, worldSeed);
     this.worldPos.copy(platformExit);
     const targetZ = train.z + 7.5;
@@ -1047,6 +1125,7 @@ export class RailwayNPCManager {
   private announcement = 'Sanctuary Railway Network is operating normally.';
   private lastArrivalKey = '';
   private stationSeatRegistry = new Map<string, RailwayStationSeatRecord[]>();
+  private _activeWalkersBuf: RailwayNPC[] = [];
   private readonly facilities = {
     ticketing: 'ONLINE', security: 'ONLINE', cctv: 'ONLINE', cleaning: 'SCHEDULED',
     lifts: 'ONLINE', lighting: 'AUTO', signals: 'INTERLOCKED', publicAddress: 'READY',
@@ -1241,11 +1320,16 @@ export class RailwayNPCManager {
 
     // Local simulation near the player is full fidelity; distant station crowds retain state.
     // Passengers already aboard a nearby train remain attached to its moving carriage hierarchy.
-    for (const npc of this.npcs) {
-      const distance = npc.worldPos.distanceTo(playerPos);
-      npc.group.visible = distance < 260;
+    const activeWalkers = this._activeWalkersBuf;
+    activeWalkers.length = 0;
+
+    for (let idx = 0; idx < this.npcs.length; idx++) {
+      const npc = this.npcs[idx];
+      const distanceSq = npc.worldPos.distanceToSquared(playerPos);
+      const isNear = distanceSq < 67600; // 260^2
+      npc.group.visible = isNear;
       const stationX = npc.currentStationIndex * 1200;
-      if (distance > 260) {
+      if (!isNear) {
         // Trains keep moving across the world; onboard passengers must stay attached and
         // complete destination stops even while the player is exploring elsewhere.
         if (npc.currentTrain) {
@@ -1271,11 +1355,13 @@ export class RailwayNPCManager {
 
       // Staff receive role-specific duty posts instead of sharing passenger idle behaviour.
       const role = npc.profile.role.toLowerCase();
-      const hasStationDuty = [
-        'station master', 'ticketing assistant', 'ticket clerk', 'passenger assistance', 'security officer',
-        'police officer', 'refreshment vendor', 'porter', 'station cleaner', 'maintenance technician',
-        'first-aid nurse', 'station doctor', 'platform attendant', 'cctv control operator',
-      ].some((duty) => role.includes(duty));
+      let hasStationDuty = false;
+      for (let rIdx = 0; rIdx < STATION_DUTY_ROLES.length; rIdx++) {
+        if (role.includes(STATION_DUTY_ROLES[rIdx])) {
+          hasStationDuty = true;
+          break;
+        }
+      }
       if (!npc.currentTrain && hasStationDuty) {
         const dutyX = role.includes('station master') ? stationX + 38
           : (role.includes('ticketing') || role.includes('ticket clerk')) ? stationX - 18
@@ -1304,10 +1390,12 @@ export class RailwayNPCManager {
 
       npc.update(dt, playerPos, trains, stationX, npc.assignedTrackZ, this.worldSeed);
       if (npc.state !== 'station_seating' && npc.state !== 'station_sitting') this.releaseStationSeat(npc);
+      if (!npc.currentTrain && npc.state !== 'station_sitting') {
+        activeWalkers.push(npc);
+      }
     }
 
     // Local crowd steering prevents nearby walkers from occupying the same space.
-    const activeWalkers = this.npcs.filter((npc) => npc.group.visible && !npc.currentTrain && npc.state !== 'station_sitting');
     for (let i = 0; i < activeWalkers.length; i++) {
       for (let j = i + 1; j < activeWalkers.length; j++) {
         const a = activeWalkers[i];

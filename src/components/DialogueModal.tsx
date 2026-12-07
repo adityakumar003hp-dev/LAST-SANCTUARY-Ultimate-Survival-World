@@ -92,27 +92,27 @@ export function DialogueModal({dialogue,onClose,onChoice}:Props){
   try{localStorage.setItem(storageKey,JSON.stringify(next.slice(-80)));}catch{/* Storage may be unavailable in private browsing. */}
  };
 
- return <div className="fixed inset-0 z-[var(--z-dialogue,50)] flex items-center justify-center bg-black/85 p-3 sm:p-4" onMouseDown={onClose}>
-  <div className="w-full max-w-lg max-h-[calc(100dvh-2rem)] flex flex-col rounded-2xl border border-emerald-700/60 bg-neutral-950 p-4 sm:p-5 text-neutral-100 shadow-2xl overflow-hidden animate-in zoom-in-95" onMouseDown={e=>e.stopPropagation()}>
-   <div className="flex items-center justify-between gap-3 shrink-0 border-b border-white/10 pb-3">
+ return <div className="fixed inset-0 z-[var(--z-dialogue,50)] flex items-center justify-center bg-[#04060a]/82 backdrop-blur-md p-3 sm:p-4" onMouseDown={onClose}>
+  <div className="w-full max-w-lg max-h-[calc(100dvh-2rem)] flex flex-col rounded-2xl lsr-obsidian-glass lsr-corner-accent p-4 sm:p-5 text-[#f5f3ef] shadow-2xl overflow-hidden animate-in zoom-in-95" onMouseDown={e=>e.stopPropagation()}>
+   <div className="flex items-center justify-between gap-3 shrink-0 border-b border-white/10 pb-3.5">
     <div className="flex min-w-0 items-center gap-3">
-     <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-emerald-400/40 bg-gradient-to-br from-emerald-700 to-slate-800 text-sm font-black text-white shadow-lg" aria-label={`${dialogue.name} portrait`}>{dialogue.name.split(' ').map(part=>part[0]).slice(0,2).join('')}</div>
-     <div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-[0.25em] text-emerald-400">{isFriendMenu?'Friend interaction':'Survivor contact'} · {dialogue.role}</p><h2 className="mt-0.5 truncate text-xl sm:text-2xl font-black">{dialogue.name}</h2></div>
+     <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#e6be70]/50 bg-gradient-to-br from-[#d4a353]/25 to-[#0b0e14] text-sm font-display font-black text-[#f5d896] shadow-lg" aria-label={`${dialogue.name} portrait`}>{dialogue.name.split(' ').map(part=>part[0]).slice(0,2).join('')}</div>
+     <div className="min-w-0"><p className="text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-[#e6be70]">{isFriendMenu?'Friend interaction':'Survivor contact'} · {dialogue.role}</p><h2 className="mt-0.5 truncate text-xl sm:text-2xl font-display font-bold text-[#f5f3ef]">{dialogue.name}</h2></div>
     </div>
-    <button onClick={onClose} className="rounded-lg bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs sm:text-sm font-bold active:scale-95 transition-all">Close</button>
+    <button onClick={onClose} className="rounded-xl lsr-btn-obsidian px-3 py-1.5 text-xs sm:text-sm font-bold active:scale-95 transition-all cursor-pointer">Close</button>
    </div>
    {chatMode ? <>
     <div className="my-3 flex-1 min-h-0 overflow-y-auto space-y-2 pr-1" aria-live="polite">
-     {chatLines.length===0&&<p className="rounded-xl bg-white/5 p-3 text-sm text-neutral-300">Start a conversation with {dialogue.name}.</p>}
-     {chatLines.map((line,i)=><div key={i} className={`max-w-[88%] rounded-xl p-3 text-sm ${line.from==='you'?'ml-auto bg-emerald-900/60 text-emerald-50':'mr-auto bg-white/10 text-neutral-100'}`}><p className="mb-1 text-[9px] font-bold uppercase tracking-wider opacity-60">{line.from==='you'?'You':dialogue.name}</p>{line.text}</div>)}
+     {chatLines.length===0&&<p className="rounded-xl bg-white/[0.04] border border-white/10 p-3 text-sm text-[#949ba8]">Start a conversation with {dialogue.name}.</p>}
+     {chatLines.map((line,i)=><div key={i} className={`max-w-[88%] rounded-xl p-3 text-sm ${line.from==='you'?'ml-auto bg-[#d4a353]/18 border border-[#d4a353]/35 text-[#f5f3ef]':'mr-auto bg-white/[0.05] border border-white/10 text-[#f5f3ef]'}`}><p className="mb-1 text-[9px] font-mono font-bold uppercase tracking-wider text-[#e6be70]">{line.from==='you'?'You':dialogue.name}</p>{line.text}</div>)}
     </div>
-    <form className="flex gap-2 border-t border-white/10 pt-3" onSubmit={e=>{e.preventDefault();sendChat();}}><input value={message} onChange={e=>setMessage(e.target.value)} maxLength={300} placeholder={`Message ${dialogue.name}…`} className="min-w-0 flex-1 rounded-xl border border-white/15 bg-white/5 px-3 py-3 text-sm outline-none focus:border-emerald-500"/><button type="submit" className="rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white">Send</button></form>
-    <button onClick={()=>setChatMode(false)} className="mt-2 rounded-xl border border-white/15 px-3 py-2 text-xs font-semibold">Back to friend actions</button>
+    <form className="flex gap-2 border-t border-white/10 pt-3" onSubmit={e=>{e.preventDefault();sendChat();}}><input value={message} onChange={e=>setMessage(e.target.value)} maxLength={300} placeholder={`Message ${dialogue.name}…`} className="min-w-0 flex-1 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-3 text-sm text-[#f5f3ef] outline-none focus:border-[#e6be70]"/><button type="submit" className="rounded-xl lsr-cta-gold px-4 py-3 text-sm font-display font-bold cursor-pointer">Send</button></form>
+    <button onClick={()=>setChatMode(false)} className="mt-2 rounded-xl lsr-btn-obsidian px-3 py-2 text-xs font-semibold cursor-pointer">Back to friend actions</button>
    </> : <>
-    <div className="my-3 space-y-2.5 overflow-y-auto pr-1"><p className="rounded-xl bg-white/5 p-2.5 text-xs sm:text-sm leading-relaxed text-neutral-200">“{dialogue.lines[0]}”</p>{reply&&<p className="rounded-xl border border-emerald-700/40 bg-emerald-950/30 p-2.5 text-xs sm:text-sm leading-relaxed text-emerald-100">{reply}</p>}</div>
-    <div className="grid grid-cols-2 gap-2 shrink-0 pt-2 border-t border-white/10">{choices.map(choice=><button key={choice} onClick={()=>choose(choice)} className={`rounded-xl border px-3 py-3 text-left text-xs sm:text-sm font-semibold active:scale-[.98] transition-all ${choice==='Unfriend'?'border-rose-700/50 bg-rose-950/30 hover:bg-rose-900/50':'border-emerald-700/50 bg-emerald-950/40 hover:bg-emerald-900/60'}`}>{choice==='Unfriend'&&confirmUnfriend?'Confirm Unfriend':choice}</button>)}</div>
+    <div className="my-3 space-y-2.5 overflow-y-auto pr-1"><p className="rounded-xl bg-white/[0.04] border border-white/10 p-3 text-xs sm:text-sm leading-relaxed text-[#f5f3ef]">“{dialogue.lines[0]}”</p>{reply&&<p className="rounded-xl border border-[#d4a353]/40 bg-[#d4a353]/10 p-3 text-xs sm:text-sm leading-relaxed text-[#f5d896]">{reply}</p>}</div>
+    <div className="grid grid-cols-2 gap-2 shrink-0 pt-2 border-t border-white/10">{choices.map(choice=><button key={choice} onClick={()=>choose(choice)} className={`rounded-xl border px-3 py-3 text-left text-xs sm:text-sm font-semibold active:scale-[.98] transition-all cursor-pointer ${choice==='Unfriend'?'border-rose-500/40 bg-rose-950/30 hover:bg-rose-900/45 text-rose-200':'border-white/12 bg-white/[0.04] hover:border-[#d4a353]/60 hover:bg-[#d4a353]/12 text-[#f5f3ef]'}`}>{choice==='Unfriend'&&confirmUnfriend?'Confirm Unfriend':choice}</button>)}</div>
    </>}
-   {dialogue.rescued&&!isFriendMenu&&<p className="mt-2 text-xs text-emerald-300 shrink-0">This survivor has already been rescued.</p>}
+   {dialogue.rescued&&!isFriendMenu&&<p className="mt-2 text-xs font-mono text-emerald-300 shrink-0">This survivor has already been rescued.</p>}
   </div>
  </div>;
 }

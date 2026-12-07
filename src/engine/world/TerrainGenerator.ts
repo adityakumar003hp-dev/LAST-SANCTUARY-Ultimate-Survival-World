@@ -11,6 +11,14 @@ import { isProtectedSpawnZone } from './ProtectedSpawnZones';
 import { getLandmarkTerrainSample } from '../landmarks/LandmarkCatalog';
 import { getRailwayTerrainTarget } from './RailwayGrade';
 
+const HEIGHT_CACHE_SIZE = 4096;
+const HEIGHT_CACHE_MASK = HEIGHT_CACHE_SIZE - 1;
+const _hcX = new Float64Array(HEIGHT_CACHE_SIZE);
+const _hcZ = new Float64Array(HEIGHT_CACHE_SIZE);
+const _hcSeed = new Float64Array(HEIGHT_CACHE_SIZE);
+const _hcVer = new Int32Array(HEIGHT_CACHE_SIZE).fill(-1);
+const _hcVal = new Float64Array(HEIGHT_CACHE_SIZE);
+
 export class TerrainGenerator {
   /**
    * Samples full real-Earth geospatial metadata at world position (x, z).
@@ -26,6 +34,17 @@ export class TerrainGenerator {
    * keeping Oakridge Town, Sanctuary Compound, Outpost 7, and Railway stations level.
    */
   public static getHeight(x: number, z: number, seed: number = 42): number {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return 0;
+
+    const originVer = WorldCoordinates.getOriginVersion();
+    const qx = (x * 16) | 0;
+    const qz = (z * 16) | 0;
+    const qs = seed | 0;
+    const slot = (Math.imul(qx, 73856093) ^ Math.imul(qz, 19349663) ^ Math.imul(qs, 83492791)) & HEIGHT_CACHE_MASK;
+    if (_hcVer[slot] === originVer && _hcX[slot] === x && _hcZ[slot] === z && _hcSeed[slot] === seed) {
+      return _hcVal[slot];
+    }
+
     // 1. Sanctuary clearing at (0, 0) & protected story premises stay level and walkable
     const distFromOrigin = Math.hypot(x, z);
     const clearingFactor = Math.min(1.0, Math.max(0.0, (distFromOrigin - 80) / 40));
@@ -34,9 +53,9 @@ export class TerrainGenerator {
     const distFromMilitary = Math.hypot(x - 954, z - 22);
     const militaryFlatten = Math.min(1.0, Math.max(0.0, (distFromMilitary - 45) / 35));
 
-    // 2. Sample Earth GIS geography & biome characteristics
+    // 2. Sample Earth GIS geography & biome characteristics (reuse Earth sample for biome)
     const earth = TerrainGenerator.getEarthInfo(x, z);
-    const biome = BiomeGenerator.getBiomeAt(x, z, seed);
+    const biome = BiomeGenerator.getBiomeAt(x, z, seed, earth);
     const elevMult = biome.elevationMultiplier;
 
     // 3. Multi-octave continuous fractal noise for local micro-relief
@@ -113,21 +132,25 @@ export class TerrainGenerator {
     const urbanClearBlend = Math.min(1.0, Math.min(compoundEdgeDist, townEdgeDist) / 16);
 
     const rawResult = height * (0.2 + 0.8 * militaryFlatten) * urbanClearBlend;
+    let finalY = rawResult;
     const landmarkY = getLandmarkTerrainSample(x, z, rawResult);
     if (landmarkY !== null) {
-      return landmarkY;
+      finalY = landmarkY;
+    } else if (isProtectedSpawnZone(x, z)) {
+      finalY = 0;
+    } else {
+      const railGrade = getRailwayTerrainTarget(x, z);
+      if (railGrade.blend > 0) {
+        finalY = rawResult * (1 - railGrade.blend) + railGrade.targetY * railGrade.blend;
+      }
     }
 
-    if (isProtectedSpawnZone(x, z)) {
-      return 0;
-    }
-
-    const railGrade = getRailwayTerrainTarget(x, z);
-    if (railGrade.blend > 0) {
-      return rawResult * (1 - railGrade.blend) + railGrade.targetY * railGrade.blend;
-    }
-
-    return rawResult;
+    _hcX[slot] = x;
+    _hcZ[slot] = z;
+    _hcSeed[slot] = seed;
+    _hcVer[slot] = originVer;
+    _hcVal[slot] = finalY;
+    return finalY;
   }
 
   /**

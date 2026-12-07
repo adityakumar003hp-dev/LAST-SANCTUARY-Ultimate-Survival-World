@@ -1501,6 +1501,23 @@ export class GameEngine {
         }
       });
     }
+
+    if (this.terrain?.resourceMeshes) {
+      this.terrain.resourceMeshes.forEach((mesh) => {
+        const dx = mesh.position.x - camPos.x;
+        const dz = mesh.position.z - camPos.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < 28 * 28) {
+          mesh.visible = true;
+        } else if (distSq > 260 * 260) {
+          mesh.visible = false;
+        } else {
+          GameEngine._cullSphere.center.set(mesh.position.x, mesh.position.y + 3.0, mesh.position.z);
+          GameEngine._cullSphere.radius = 6.5;
+          mesh.visible = GameEngine._frustum.intersectsSphere(GameEngine._cullSphere);
+        }
+      });
+    }
   }
 
   /**

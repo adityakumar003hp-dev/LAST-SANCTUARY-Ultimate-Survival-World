@@ -104,6 +104,8 @@ export class WorldTerrain {
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.position.y = 0.015;
     this.mesh.receiveShadow = true;
+    this.mesh.matrixAutoUpdate = false;
+    this.mesh.updateMatrix();
     this.scene.add(this.mesh);
 
     // 2. Gerstner Wave + Fresnel Sky Reflection + Sun Specular River Water Plane
@@ -120,6 +122,8 @@ export class WorldTerrain {
     this.waterMesh = new THREE.Mesh(waterGeo, waterMat);
     this.waterMesh.position.set(50, -0.53, 0);
     this.waterMesh.receiveShadow = !isConstrained;
+    this.waterMesh.matrixAutoUpdate = false;
+    this.waterMesh.updateMatrix();
     this.scene.add(this.waterMesh);
 
     // 2b. Living Wind-Animated Instanced 3D Grass Meadow
@@ -195,7 +199,9 @@ export class WorldTerrain {
       instanced.instanceMatrix.needsUpdate = true;
       if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true;
       instanced.computeBoundingSphere();
-      instanced.receiveShadow = !this.isConstrained;
+      instanced.receiveShadow = false;
+      instanced.matrixAutoUpdate = false;
+      instanced.updateMatrix();
       this.grassMeadow = instanced;
       this.scene.add(instanced);
     } else {
@@ -327,6 +333,8 @@ export class WorldTerrain {
     const scale = 0.85 + Math.random() * 0.35;
     group.scale.set(scale, scale, scale);
     group.rotation.y = Math.random() * Math.PI * 2;
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
     this.scene.add(group);
     this.resourceMeshes.set(res.id, group);
   }
@@ -337,6 +345,8 @@ export class WorldTerrain {
     const scale = 0.85 + Math.random() * 0.4;
     group.scale.setScalar(scale);
     group.rotation.y = Math.random() * Math.PI * 2;
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
     this.scene.add(group);
     this.resourceMeshes.set(res.id, group);
   }
@@ -345,6 +355,8 @@ export class WorldTerrain {
     const group = buildRealisticScrapWreck();
     group.position.set(res.position[0], res.position[1], res.position[2]);
     group.rotation.y = Math.random() * Math.PI * 2;
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
     this.scene.add(group);
     this.resourceMeshes.set(res.id, group);
   }
@@ -353,6 +365,8 @@ export class WorldTerrain {
     const group = buildRealisticBerryBush();
     group.position.set(res.position[0], res.position[1], res.position[2]);
     group.rotation.y = Math.random() * Math.PI * 2;
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
     this.scene.add(group);
     this.resourceMeshes.set(res.id, group);
   }
@@ -384,6 +398,8 @@ export class WorldTerrain {
       pillar.castShadow = !this.isConstrained;
       pillar.receiveShadow = !this.isConstrained;
       pillar.userData.__ruinPillar = true;
+      pillar.matrixAutoUpdate = false;
+      pillar.updateMatrix();
       this.scene.add(pillar);
     });
 
@@ -415,7 +431,11 @@ export class WorldTerrain {
     );
     crateMesh.position.y = 0.4;
     crateMesh.castShadow = true;
+    crateMesh.matrixAutoUpdate = false;
+    crateMesh.updateMatrix();
     crateGroup.add(crateMesh);
+    crateGroup.matrixAutoUpdate = false;
+    crateGroup.updateMatrix();
     this.scene.add(crateGroup);
     this.resourceMeshes.set(crateRes.id, crateGroup);
   }
@@ -432,8 +452,12 @@ export class WorldTerrain {
       const prevTimer = mesh.userData.__wobbleTimer as number | undefined;
       if (prevTimer) window.clearTimeout(prevTimer);
       mesh.rotation.z = (Math.random() - 0.5) * 0.15;
+      mesh.updateMatrix();
       mesh.userData.__wobbleTimer = window.setTimeout(() => {
-        if (mesh.parent) mesh.rotation.z = 0;
+        if (mesh.parent) {
+          mesh.rotation.z = 0;
+          mesh.updateMatrix();
+        }
         delete mesh.userData.__wobbleTimer;
       }, 100);
 
@@ -472,10 +496,10 @@ export class WorldTerrain {
   public dispose() {
     this.scene.remove(this.mesh);
     this.scene.remove(this.waterMesh);
-    this.mesh.geometry.dispose();
-    (this.mesh.material as THREE.Material).dispose();
-    this.waterMesh.geometry.dispose();
-    (this.waterMesh.material as THREE.Material).dispose();
+    if (!this.mesh.geometry.userData?.__sharedResource) this.mesh.geometry.dispose();
+    if (!(this.mesh.material as THREE.Material).userData?.__sharedResource) (this.mesh.material as THREE.Material).dispose();
+    if (!this.waterMesh.geometry.userData?.__sharedResource) this.waterMesh.geometry.dispose();
+    if (!(this.waterMesh.material as THREE.Material).userData?.__sharedResource) (this.waterMesh.material as THREE.Material).dispose();
 
     if (this.grassMeadow) {
       this.scene.remove(this.grassMeadow);

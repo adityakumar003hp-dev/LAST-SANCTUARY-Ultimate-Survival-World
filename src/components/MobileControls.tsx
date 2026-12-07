@@ -486,15 +486,15 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       <div className="absolute top-[calc(max(0.5rem,var(--sat))+7.6rem)] sm:top-[calc(max(0.5rem,var(--sat))+9.0rem)] [@media(max-height:500px)]:top-[calc(max(0.35rem,var(--sat))+6.2rem)] left-[max(0.5rem,var(--sal))] pointer-events-auto z-40">
         <button
           onClick={() => setShowDrawer((prev) => !prev)}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border shadow-xl transition-all active:scale-95 text-xs font-bold ${
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border shadow-xl transition-all active:scale-95 text-xs font-display font-bold tracking-wider cursor-pointer whitespace-nowrap ${
             showDrawer
-              ? 'bg-amber-500 text-neutral-950 border-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.5)]'
-              : 'bg-neutral-950/85 text-neutral-200 border-white/20 hover:border-amber-400/60'
+              ? 'lsr-cta-gold text-neutral-950'
+              : 'lsr-hud-surface-gold text-[#f5f3ef] hover:border-[#e6be70]/50'
           }`}
           title="Open Action Shortcuts"
         >
-          <Menu className="w-3.5 h-3.5" />
-          <span className="tracking-wide">ACTIONS</span>
+          <Menu className="w-3.5 h-3.5 text-[#d4a353]" />
+          <span>ACTIONS</span>
         </button>
       </div>
 
@@ -502,37 +502,38 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       <div className="absolute top-[calc(max(0.5rem,var(--sat))+4.3rem)] sm:top-[calc(max(0.5rem,var(--sat))+4.8rem)] [@media(max-height:500px)]:top-[calc(max(0.35rem,var(--sat))+3.8rem)] right-[max(0.5rem,var(--sar))] flex items-center gap-1.5 pointer-events-auto z-40">
         <button
           onClick={() => onToggleCameraView?.()}
-          className="flex items-center justify-center w-8 h-8 rounded-full bg-neutral-950/80 border border-white/20 text-neutral-200 active:scale-90 active:bg-neutral-800 transition-all shadow-lg"
+          className="flex items-center justify-center w-8 h-8 rounded-xl lsr-hud-surface text-[#f5f3ef] active:scale-90 hover:border-[#d4a353]/50 transition-all shadow-lg cursor-pointer"
           title={`Cycle Camera (${cameraView})`}
           aria-label="Cycle Camera View"
         >
-          <Eye className="w-4 h-4" />
+          <Eye className="w-4 h-4 text-[#d4a353]" />
         </button>
         <button
           onClick={() => onOpenMenu?.()}
-          className="flex items-center justify-center w-8 h-8 rounded-full bg-neutral-950/80 border border-white/20 text-neutral-200 active:scale-90 active:bg-neutral-800 transition-all shadow-lg"
+          className="flex items-center justify-center w-8 h-8 rounded-xl lsr-hud-surface text-[#f5f3ef] active:scale-90 hover:border-[#d4a353]/50 transition-all shadow-lg cursor-pointer"
           title="Open Menu [Esc]"
           aria-label="System Menu"
         >
-          <X className="w-4 h-4" />
+          <X className="w-4 h-4 text-[#f5f3ef]/80" />
         </button>
       </div>
 
       {/* 1C. Collapsible Quick Actions Drawer Modal */}
       {showDrawer && (
         <div
-          className="fixed inset-0 bg-neutral-950/85 pointer-events-auto z-50 flex items-center justify-center p-4 animate-in fade-in"
+          className="fixed inset-0 bg-[#04060a]/80 backdrop-blur-md pointer-events-auto z-50 flex items-center justify-center p-4 animate-in fade-in"
           onClick={() => setShowDrawer(false)}
         >
           <div
-            className="w-full max-w-sm max-h-[88dvh] overflow-y-auto rounded-3xl bg-neutral-950/95 border border-white/15 p-5 shadow-2xl flex flex-col gap-4 animate-in zoom-in-95"
+            className="w-full max-w-sm max-h-[88dvh] overflow-y-auto rounded-2xl lsr-obsidian-glass lsr-corner-accent p-5 shadow-2xl flex flex-col gap-4 animate-in zoom-in-95"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <span className="text-xs font-black uppercase tracking-widest text-amber-400">SURVIVOR QUICK DRAWER</span>
+              <span className="text-xs font-display font-bold uppercase tracking-[0.2em] text-[#e6be70]">SURVIVOR QUICK DRAWER</span>
               <button
                 onClick={() => setShowDrawer(false)}
-                className="w-7 h-7 rounded-full bg-neutral-900 flex items-center justify-center text-neutral-400 hover:text-white"
+                className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-[#949ba8] hover:text-[#f5f3ef] hover:border-[#d4a353]/40 cursor-pointer transition-colors"
+                aria-label="Close Quick Drawer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -542,74 +543,74 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             <div className="grid grid-cols-3 gap-2.5">
               <button
                 onClick={() => { onOpenInventory?.(); setShowDrawer(false); }}
-                className="flex flex-col items-center justify-center p-3 rounded-2xl bg-white/5 active:bg-amber-600/30 active:scale-95 border border-white/10 text-neutral-200"
+                className="flex flex-col items-center justify-center p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] active:bg-[#d4a353]/20 active:scale-95 border border-white/10 hover:border-[#d4a353]/40 text-[#f5f3ef] transition-all cursor-pointer"
               >
-                <Backpack className="w-5 h-5 text-amber-400 mb-1" />
-                <span className="text-[10px] font-bold">BAG [I]</span>
+                <Backpack className="w-5 h-5 text-[#e6be70] mb-1.5" />
+                <span className="text-[10px] font-mono font-bold tracking-wider">BAG [I]</span>
               </button>
 
               <button
                 onClick={() => { onOpenBuild?.(); setShowDrawer(false); }}
-                className="flex flex-col items-center justify-center p-3 rounded-2xl bg-white/5 active:bg-emerald-600/30 active:scale-95 border border-white/10 text-neutral-200"
+                className="flex flex-col items-center justify-center p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] active:bg-emerald-500/20 active:scale-95 border border-white/10 hover:border-emerald-400/40 text-[#f5f3ef] transition-all cursor-pointer"
               >
-                <Hammer className="w-5 h-5 text-emerald-400 mb-1" />
-                <span className="text-[10px] font-bold">BUILD [B]</span>
+                <Hammer className="w-5 h-5 text-emerald-400 mb-1.5" />
+                <span className="text-[10px] font-mono font-bold tracking-wider">BUILD [B]</span>
               </button>
 
               <button
                 onClick={() => { onOpenMap?.(); setShowDrawer(false); }}
-                className="flex flex-col items-center justify-center p-3 rounded-2xl bg-white/5 active:bg-sky-600/30 active:scale-95 border border-white/10 text-neutral-200"
+                className="flex flex-col items-center justify-center p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] active:bg-sky-500/20 active:scale-95 border border-white/10 hover:border-sky-400/40 text-[#f5f3ef] transition-all cursor-pointer"
               >
-                <Compass className="w-5 h-5 text-sky-400 mb-1" />
-                <span className="text-[10px] font-bold">MAP [M]</span>
+                <Compass className="w-5 h-5 text-sky-400 mb-1.5" />
+                <span className="text-[10px] font-mono font-bold tracking-wider">MAP [M]</span>
               </button>
 
               <button
                 onClick={() => { onOpenJournal?.(); setShowDrawer(false); }}
-                className="flex flex-col items-center justify-center p-3 rounded-2xl bg-white/5 active:bg-purple-600/30 active:scale-95 border border-white/10 text-neutral-200"
+                className="flex flex-col items-center justify-center p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] active:bg-violet-500/20 active:scale-95 border border-white/10 hover:border-violet-400/40 text-[#f5f3ef] transition-all cursor-pointer"
               >
-                <BookOpen className="w-5 h-5 text-purple-400 mb-1" />
-                <span className="text-[10px] font-bold">LOG [J]</span>
+                <BookOpen className="w-5 h-5 text-violet-400 mb-1.5" />
+                <span className="text-[10px] font-mono font-bold tracking-wider">LOG [J]</span>
               </button>
 
               <button
                 onClick={() => { onOpenCharacter?.(); setShowDrawer(false); }}
-                className="flex flex-col items-center justify-center p-3 rounded-2xl bg-white/5 active:bg-rose-600/30 active:scale-95 border border-white/10 text-neutral-200"
+                className="flex flex-col items-center justify-center p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] active:bg-rose-500/20 active:scale-95 border border-white/10 hover:border-rose-400/40 text-[#f5f3ef] transition-all cursor-pointer"
               >
-                <User className="w-5 h-5 text-rose-400 mb-1" />
-                <span className="text-[10px] font-bold">HERO [C]</span>
+                <User className="w-5 h-5 text-rose-400 mb-1.5" />
+                <span className="text-[10px] font-mono font-bold tracking-wider">HERO [C]</span>
               </button>
 
               <button
                 onClick={() => { onToggleBioScanner?.(); setShowDrawer(false); }}
-                className={`flex flex-col items-center justify-center p-3 rounded-2xl active:scale-95 border ${
+                className={`flex flex-col items-center justify-center p-3 rounded-xl active:scale-95 border transition-all cursor-pointer ${
                   isBioScannerActive
-                    ? 'bg-emerald-950/60 border-emerald-400 text-emerald-300'
-                    : 'bg-white/5 border-white/10 text-neutral-200'
+                    ? 'bg-emerald-950/60 border-emerald-400/70 text-emerald-200'
+                    : 'bg-white/[0.04] border-white/10 text-[#f5f3ef]'
                 }`}
               >
-                <Compass className="w-5 h-5 text-emerald-400 mb-1" />
-                <span className="text-[10px] font-bold">SCAN [Z]</span>
+                <Compass className="w-5 h-5 text-emerald-400 mb-1.5" />
+                <span className="text-[10px] font-mono font-bold tracking-wider">SCAN [Z]</span>
               </button>
 
               <button
                 onClick={() => { onToggleFlashlight?.(); setShowDrawer(false); }}
-                className={`flex flex-col items-center justify-center p-3 rounded-2xl active:scale-95 border ${
+                className={`flex flex-col items-center justify-center p-3 rounded-xl active:scale-95 border transition-all cursor-pointer ${
                   isFlashlightOn
-                    ? 'bg-amber-950/60 border-amber-400 text-amber-300'
-                    : 'bg-white/5 border-white/10 text-neutral-200'
+                    ? 'bg-[#d4a353]/20 border-[#e6be70]/70 text-[#f5d896]'
+                    : 'bg-white/[0.04] border-white/10 text-[#f5f3ef]'
                 }`}
               >
-                <Flashlight className="w-5 h-5 text-amber-400 mb-1" />
-                <span className="text-[10px] font-bold">LIGHT [F]</span>
+                <Flashlight className="w-5 h-5 text-[#e6be70] mb-1.5" />
+                <span className="text-[10px] font-mono font-bold tracking-wider">LIGHT [F]</span>
               </button>
 
               <button
                 onClick={() => { onToggleCameraView?.(); }}
-                className="flex flex-col items-center justify-center p-3 rounded-2xl bg-white/5 active:bg-cyan-600/30 active:scale-95 border border-white/10 text-neutral-200"
+                className="flex flex-col items-center justify-center p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] active:bg-cyan-500/20 active:scale-95 border border-white/10 hover:border-cyan-400/40 text-[#f5f3ef] transition-all cursor-pointer"
               >
-                <Eye className="w-5 h-5 text-cyan-400 mb-1" />
-                <span className="text-[10px] font-bold uppercase">{cameraView} VIEW</span>
+                <Eye className="w-5 h-5 text-cyan-400 mb-1.5" />
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider">{cameraView} VIEW</span>
               </button>
 
               {onCycleQualityMode && (
@@ -618,32 +619,32 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                     onCycleQualityMode();
                     setShowDrawer(false);
                   }}
-                  className="flex flex-col items-center justify-center p-3 rounded-2xl bg-emerald-950/40 active:bg-emerald-600/40 active:scale-95 border border-emerald-500/30 text-emerald-300 font-mono"
+                  className="flex flex-col items-center justify-center p-3 rounded-xl bg-[#d4a353]/10 hover:bg-[#d4a353]/20 active:scale-95 border border-[#d4a353]/40 text-[#e6be70] font-mono transition-all cursor-pointer"
                 >
-                  <Zap className="w-5 h-5 text-emerald-400 mb-1" />
-                  <span className="text-[10px] font-bold uppercase">GFX: {qualityBadgeLabel}</span>
+                  <Zap className="w-5 h-5 text-[#e6be70] mb-1.5" />
+                  <span className="text-[10px] font-bold uppercase tracking-wider">GFX: {qualityBadgeLabel}</span>
                 </button>
               )}
 
               <button
                 onClick={() => { onOpenMenu?.(); setShowDrawer(false); }}
-                className="flex flex-col items-center justify-center p-3 rounded-2xl bg-red-950/40 active:bg-red-600/40 active:scale-95 border border-red-500/30 text-red-300"
+                className="flex flex-col items-center justify-center p-3 rounded-xl bg-rose-950/35 hover:bg-rose-950/55 active:scale-95 border border-rose-500/35 text-rose-200 transition-all cursor-pointer"
               >
-                <Menu className="w-5 h-5 text-red-400 mb-1" />
-                <span className="text-[10px] font-bold">PAUSE [ESC]</span>
+                <Menu className="w-5 h-5 text-rose-400 mb-1.5" />
+                <span className="text-[10px] font-mono font-bold tracking-wider">PAUSE [ESC]</span>
               </button>
             </div>
 
             {/* Quick Control Mode & Help Footer */}
             {onToggleTouchControlsMode && (
-              <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs">
-                <span className="text-neutral-300 font-medium flex items-center gap-1.5">
-                  <Smartphone className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Touch Controls:</span>
+              <div className="pt-3 border-t border-white/10 flex items-center justify-between text-xs">
+                <span className="text-[#949ba8] font-medium flex items-center gap-1.5">
+                  <Smartphone className="w-3.5 h-3.5 text-[#d4a353]" />
+                  <span>Touch Controls</span>
                 </span>
                 <button
                   onClick={() => onToggleTouchControlsMode()}
-                  className="px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 font-mono text-[10px] font-bold active:scale-95 transition-all uppercase"
+                  className="px-3 py-1 rounded-lg bg-[#d4a353]/15 border border-[#d4a353]/45 text-[#e6be70] font-mono text-[10px] font-bold active:scale-95 transition-all uppercase cursor-pointer"
                 >
                   {touchControlsMode === 'always' ? 'Always Active' : 'Auto Detect'}
                 </button>
@@ -655,18 +656,18 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
       {/* 2. BUILDING MODE FLOATING TOOLBAR (Visible when actively building) */}
       {isBuildingMode && (
-        <div className="absolute top-18 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-neutral-950/90 px-4 py-2 rounded-2xl border border-emerald-500/50 shadow-2xl pointer-events-auto z-40 animate-in fade-in slide-in-from-top-3">
+        <div className="absolute top-18 left-1/2 -translate-x-1/2 flex items-center gap-2.5 lsr-hud-surface-gold px-4 py-2 rounded-2xl shadow-2xl pointer-events-auto z-40 animate-in fade-in slide-in-from-top-3">
           <button
             onClick={() => onRotateBuilding?.()}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-950/60 border border-emerald-600/50 text-emerald-300 text-xs font-bold active:scale-95 active:bg-emerald-900 transition-all shadow-md"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-[#f5f3ef] text-xs font-display font-bold active:scale-95 hover:border-[#d4a353]/50 transition-all shadow-md cursor-pointer whitespace-nowrap"
           >
-            <RotateCw className="w-4 h-4" />
+            <RotateCw className="w-4 h-4 text-[#e6be70]" />
             <span>ROTATE [R]</span>
           </button>
 
           <button
             onClick={() => onPrimaryAction()}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-neutral-950 text-xs font-black active:scale-95 active:bg-emerald-500 transition-all shadow-lg"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl lsr-cta-gold text-xs font-display font-black active:scale-95 transition-all shadow-lg cursor-pointer whitespace-nowrap"
           >
             <Check className="w-4 h-4 stroke-[3]" />
             <span>PLACE</span>
@@ -674,7 +675,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
           <button
             onClick={() => onCancelBuilding?.()}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-950/60 border border-red-600/50 text-red-300 text-xs font-bold active:scale-95 active:bg-red-900 transition-all shadow-md"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-950/55 border border-rose-500/45 text-rose-200 text-xs font-display font-bold active:scale-95 hover:bg-rose-900/60 transition-all shadow-md cursor-pointer whitespace-nowrap"
           >
             <X className="w-4 h-4" />
             <span>CANCEL</span>
@@ -682,13 +683,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         </div>
       )}
 
-      {/* 3. AUTO-SPRINT ACTIVE PILL */}
+      {/* 3. AUTO-SPRINT ACTIVE INDICATOR */}
       {autoSprintLocked && (
         <button
           onClick={cancelAutoSprint}
-          className="absolute bottom-[calc(max(1rem,var(--sab))+7.8rem)] left-[max(0.75rem,var(--sal))] pointer-events-auto flex items-center gap-2 px-3 py-1.5 bg-emerald-500/25 border border-emerald-400/50 rounded-full text-emerald-300 text-[11px] font-black shadow-lg animate-pulse"
+          className="absolute bottom-[calc(max(1rem,var(--sab))+7.8rem)] left-[max(0.75rem,var(--sal))] pointer-events-auto flex items-center gap-2 px-3 py-1.5 lsr-hud-surface-gold rounded-xl text-[#e6be70] text-[11px] font-display font-bold tracking-wider shadow-lg cursor-pointer"
         >
-          <Zap className="w-3.5 h-3.5 fill-current" />
+          <Zap className="w-3.5 h-3.5 fill-current text-[#e6be70]" />
           <span>AUTO-RUN (TAP TO STOP)</span>
         </button>
       )}
@@ -696,8 +697,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       {/* 4. BOTTOM-LEFT: 360° ANALOG JOYSTICK */}
       <div className="absolute bottom-[max(0.75rem,var(--sab))] left-[max(0.75rem,var(--sal))] pointer-events-auto z-30 flex flex-col items-center">
         {/* Sprint Lock Ring Indicator */}
-        <div className="text-[8px] sm:text-[9px] font-bold text-neutral-400 tracking-wider mb-1 uppercase flex items-center gap-1 opacity-75 [@media(max-height:440px)]:hidden">
-          <ChevronUp className="w-3 h-3 text-emerald-400" />
+        <div className="text-[8px] sm:text-[9px] font-mono font-bold text-[#949ba8] tracking-wider mb-1 uppercase flex items-center gap-1 opacity-85 [@media(max-height:440px)]:hidden">
+          <ChevronUp className="w-3 h-3 text-[#d4a353]" />
           <span>DRAG UP TO LOCK SPRINT</span>
         </div>
 
@@ -745,15 +746,15 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             setStickPos({ x: 0, y: 0 });
             onMoveChange({ forward: false, backward: false, left: false, right: false, analogX: 0, analogZ: 0, isAnalog: false });
           }}
-          className="relative w-24 h-24 sm:w-28 sm:h-28 [@media(max-height:500px)]:w-22 [@media(max-height:500px)]:h-22 rounded-full bg-neutral-950/85 border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.6)] flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
+          className="relative w-24 h-24 sm:w-28 sm:h-28 [@media(max-height:500px)]:w-22 [@media(max-height:500px)]:h-22 rounded-full lsr-hud-surface-gold shadow-[0_12px_36px_rgba(0,0,0,0.68)] flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
         >
           {/* Outer Ring Accent */}
-          <div className="absolute inset-1.5 rounded-full border border-dashed border-white/10" />
+          <div className="absolute inset-1.5 rounded-full border border-dashed border-[#d4a353]/25" />
 
           {/* Top Sprint-Lock Zone Marker */}
           <div
             className={`absolute top-1 w-6 h-2 rounded-full transition-colors ${
-              stickPos.y <= -(joystickRadiusRef.current * 0.72) ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-white/20'
+              stickPos.y <= -(joystickRadiusRef.current * 0.72) ? 'bg-[#e6be70] shadow-[0_0_10px_#e6be70]' : 'bg-white/20'
             }`}
           />
 
@@ -765,11 +766,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             }}
             className={`w-10 h-10 sm:w-12 sm:h-12 [@media(max-height:500px)]:w-9 [@media(max-height:500px)]:h-9 rounded-full shadow-2xl flex items-center justify-center border transition-colors ${
               isDraggingStick
-                ? 'bg-neutral-200 border-white text-neutral-950 shadow-[0_0_20px_rgba(255,255,255,0.4)]'
-                : 'bg-neutral-800/90 border-white/30 text-white'
+                ? 'bg-gradient-to-br from-[#f5d896] to-[#d4a353] border-[#fff2cf] text-neutral-950 shadow-[0_0_24px_rgba(212,163,83,0.55)]'
+                : 'bg-[#121620]/95 border-[#d4a353]/45 text-[#f5f3ef]'
             }`}
           >
-            <div className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-white/40" />
+            <div className={`w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full ${isDraggingStick ? 'bg-neutral-950/35' : 'bg-[#d4a353]/55'}`} />
           </div>
         </div>
       </div>
@@ -783,34 +784,34 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               {/* Buggy Horn */}
               <button
                 onClick={() => onHonkHorn?.()}
-                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-amber-500/25 border border-amber-400 text-amber-300 flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all font-bold"
+                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-[#d4a353]/20 border border-[#e6be70]/70 text-[#f5d896] flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all font-bold cursor-pointer"
                 title="Honk Horn"
                 aria-label="Honk Horn"
               >
                 <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                <span className="text-[6px] sm:text-[7px] mt-0.5">HORN</span>
+                <span className="text-[6px] sm:text-[7px] font-mono mt-0.5">HORN</span>
               </button>
 
               {/* Vehicle Headlights */}
               <button
                 onClick={() => onToggleVehicleLights?.()}
-                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-neutral-950/80 border border-amber-400/60 text-amber-300 flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all font-bold"
+                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl lsr-hud-surface-gold text-[#e6be70] flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all font-bold cursor-pointer"
                 title="Headlights"
                 aria-label="Toggle Headlights"
               >
                 <Flashlight className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" />
-                <span className="text-[6px] sm:text-[7px] mt-0.5">LIGHTS</span>
+                <span className="text-[6px] sm:text-[7px] font-mono mt-0.5">LIGHTS</span>
               </button>
 
               {/* Vehicle Exit */}
               <button
                 onClick={() => onExitVehicle?.()}
-                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-rose-600 border border-rose-400 text-white flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all font-black"
+                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-rose-900/80 border border-rose-400/70 text-white flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all font-black cursor-pointer"
                 title="Exit Buggy"
                 aria-label="Exit Vehicle"
               >
                 <X className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
-                <span className="text-[6px] sm:text-[7px] mt-0.5">EXIT</span>
+                <span className="text-[6px] sm:text-[7px] font-mono mt-0.5">EXIT</span>
               </button>
             </>
           ) : isSwimming ? (
@@ -818,23 +819,23 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               {/* Swim Surface */}
               <button
                 onClick={() => onJump()}
-                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-cyan-600/80 border border-cyan-400 text-white flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all font-bold"
+                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-cyan-900/70 border border-cyan-400/70 text-white flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all font-bold cursor-pointer"
                 title="Swim Up / Surface"
                 aria-label="Surface"
               >
                 <ArrowUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
-                <span className="text-[6px] sm:text-[7px] mt-0.5">SURFACE</span>
+                <span className="text-[6px] sm:text-[7px] font-mono mt-0.5">SURFACE</span>
               </button>
 
               {/* Dive Down */}
               <button
                 onClick={() => onDive?.()}
-                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-blue-900/80 border border-blue-400 text-cyan-200 flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all font-bold"
+                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-blue-950/85 border border-blue-400/70 text-cyan-200 flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all font-bold cursor-pointer"
                 title="Dive Down"
                 aria-label="Dive Underwater"
               >
                 <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
-                <span className="text-[6px] sm:text-[7px] mt-0.5">DIVE</span>
+                <span className="text-[6px] sm:text-[7px] font-mono mt-0.5">DIVE</span>
               </button>
             </>
           ) : (
@@ -842,42 +843,42 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               {/* Sprint Toggle */}
               <button
                 onClick={() => onSprintToggle(!isSprinting)}
-                className={`w-10 h-10 sm:w-12 sm:h-12 rounded-2xl flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all border ${
+                className={`w-10 h-10 sm:w-12 sm:h-12 rounded-2xl flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all border cursor-pointer ${
                   isSprinting
-                    ? 'bg-gradient-to-br from-amber-500 to-orange-600 border-amber-300 text-neutral-950 font-black shadow-[0_0_14px_rgba(245,158,11,0.5)]'
-                    : 'bg-neutral-950/80 border-white/15 text-neutral-300 font-bold'
+                    ? 'lsr-cta-gold text-neutral-950 font-black'
+                    : 'lsr-hud-surface text-[#949ba8] font-bold hover:text-[#f5f3ef]'
                 }`}
                 title="Sprint / Run"
                 aria-label="Toggle Sprint"
               >
                 <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" />
-                <span className="text-[6px] sm:text-[7px] mt-0.5">SPRINT</span>
+                <span className="text-[6px] sm:text-[7px] font-mono mt-0.5">SPRINT</span>
               </button>
 
               {/* Jump Button */}
               <button
                 onClick={() => onJump()}
-                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-neutral-950/80 border border-white/20 text-white flex flex-col items-center justify-center shadow-lg active:scale-90 active:bg-white/20 transition-all"
+                className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl lsr-hud-surface text-[#f5f3ef] flex flex-col items-center justify-center shadow-lg active:scale-90 hover:border-[#d4a353]/50 transition-all cursor-pointer"
                 title="Jump"
                 aria-label="Jump"
               >
-                <ArrowUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
-                <span className="text-[6px] sm:text-[7px] font-bold mt-0.5">JUMP</span>
+                <ArrowUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] text-[#e6be70]" />
+                <span className="text-[6px] sm:text-[7px] font-mono font-bold mt-0.5">JUMP</span>
               </button>
 
               {/* Crouch / Sneak Toggle */}
               <button
                 onClick={() => onCrouchToggle?.(!isCrouching)}
-                className={`w-10 h-10 sm:w-12 sm:h-12 rounded-2xl flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all border ${
+                className={`w-10 h-10 sm:w-12 sm:h-12 rounded-2xl flex flex-col items-center justify-center shadow-lg active:scale-90 transition-all border cursor-pointer ${
                   isCrouching
-                    ? 'bg-amber-600/30 border-amber-400 text-amber-300 font-black'
-                    : 'bg-neutral-950/80 border-white/15 text-neutral-400 font-bold'
+                    ? 'bg-[#d4a353]/25 border-[#e6be70] text-[#f5d896] font-black'
+                    : 'lsr-hud-surface text-[#949ba8] font-bold hover:text-[#f5f3ef]'
                 }`}
                 title="Sneak / Crouch"
                 aria-label="Toggle Sneak Crouch"
               >
                 <Footprints className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                <span className="text-[6px] sm:text-[7px] mt-0.5">SNEAK</span>
+                <span className="text-[6px] sm:text-[7px] font-mono mt-0.5">SNEAK</span>
               </button>
             </>
           )}
@@ -886,39 +887,39 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         {/* Primary Action Button (Attack / Chop / Mine / Place) */}
         <button
           onClick={() => onPrimaryAction()}
-          className={`w-14 h-14 sm:w-18 sm:h-18 [@media(max-height:500px)]:w-14 [@media(max-height:500px)]:h-14 rounded-3xl bg-gradient-to-br ${actionConfig.color} border-2 border-white/30 text-white flex flex-col items-center justify-center shadow-[0_10px_28px_rgba(0,0,0,0.8)] active:scale-90 transition-all cursor-pointer`}
+          className={`w-14 h-14 sm:w-18 sm:h-18 [@media(max-height:500px)]:w-14 [@media(max-height:500px)]:h-14 rounded-2xl bg-gradient-to-br ${actionConfig.color} border border-[#e6be70]/50 text-white flex flex-col items-center justify-center shadow-[0_12px_32px_rgba(0,0,0,0.82)] active:scale-90 transition-all cursor-pointer`}
           title="Primary Action"
           aria-label="Primary Action"
         >
           {actionConfig.icon}
-          <span className="text-[7px] sm:text-[9px] font-black tracking-wider uppercase mt-0.5 sm:mt-1 drop-shadow-md">
+          <span className="text-[7px] sm:text-[9px] font-display font-black tracking-wider uppercase mt-0.5 sm:mt-1 drop-shadow-md">
             {actionConfig.label}
           </span>
         </button>
 
-        {/* Contextual Interact Button (Always visible on mobile; pulses when in range) */}
+        {/* Contextual Interact Button */}
         <button
           onClick={() => onInteract()}
-          className={`w-13 h-13 sm:w-16 sm:h-16 [@media(max-height:500px)]:w-12 [@media(max-height:500px)]:h-12 rounded-2xl flex flex-col items-center justify-center shadow-xl transition-all cursor-pointer ${
+          className={`w-13 h-13 sm:w-16 sm:h-16 [@media(max-height:500px)]:w-12 [@media(max-height:500px)]:h-12 rounded-2xl flex flex-col items-center justify-center shadow-xl transition-all cursor-pointer border ${
             hasInteractPrompt
-              ? 'bg-gradient-to-br from-amber-500 to-yellow-600 border-2 border-amber-300 text-white shadow-[0_0_20px_rgba(245,158,11,0.6)] active:scale-90 animate-bounce'
-              : 'bg-neutral-950/85 border border-white/20 text-neutral-200 active:scale-95'
+              ? 'lsr-cta-gold text-neutral-950 active:scale-90'
+              : 'lsr-hud-surface-gold text-[#f5f3ef] active:scale-95'
           }`}
           title="Interact / Use [Tap]"
           aria-label="Interact"
         >
           {interactConfig.icon}
-          <span className="text-[7px] sm:text-[9px] font-black uppercase tracking-tight mt-0.5">
+          <span className="text-[7px] sm:text-[9px] font-display font-black uppercase tracking-tight mt-0.5">
             {interactConfig.title}
           </span>
-          <span className="text-[6px] sm:text-[7px] font-mono text-amber-300/80 -mt-0.5">
+          <span className={`text-[6px] sm:text-[7px] font-mono -mt-0.5 ${hasInteractPrompt ? 'text-neutral-950/80' : 'text-[#e6be70]/85'}`}>
             {interactConfig.subtitle}
           </span>
         </button>
       </div>
 
       {/* 6. CAMERA TOUCHPAD HINT (subtle watermark) */}
-      <div className="hidden sm:block [@media(max-height:460px)]:hidden absolute bottom-28 right-24 pointer-events-none text-neutral-500/40 text-[9px] font-mono tracking-widest uppercase">
+      <div className="hidden sm:block [@media(max-height:460px)]:hidden absolute bottom-28 right-24 pointer-events-none text-[#949ba8]/50 text-[9px] font-mono tracking-widest uppercase">
         Drag to Look · Pinch to Zoom
       </div>
     </div>

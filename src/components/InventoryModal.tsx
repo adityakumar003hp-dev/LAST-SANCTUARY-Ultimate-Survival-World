@@ -55,13 +55,13 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const maxCarryWeight = 60.0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4">
-      <div className="flex h-[82vh] w-full max-w-4xl flex-col rounded-2xl bg-neutral-950/95 border border-neutral-800 shadow-2xl text-neutral-100 overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060a]/82 backdrop-blur-md p-4">
+      <div className="flex h-[82vh] w-full max-w-4xl flex-col rounded-2xl lsr-obsidian-glass lsr-corner-accent shadow-2xl text-[#f5f3ef] overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-neutral-800 px-6 py-4">
-          <div className="flex items-center gap-2">
-            <Package className="h-5 w-5 text-amber-500" />
-            <h2 className="text-lg font-bold tracking-wide">Survivor Backpack &amp; Equipment</h2>
+        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <Package className="h-5 w-5 text-[#e6be70]" />
+            <h2 className="text-lg font-display font-bold tracking-[0.05em]">Survivor Backpack &amp; Equipment</h2>
           </div>
           <div className="flex items-center gap-3">
             {onOpenBlueprints && (
@@ -71,17 +71,18 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   onClose();
                   onOpenBlueprints();
                 }}
-                className="rounded-lg border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 px-3 py-1 text-xs font-semibold text-amber-300 cursor-pointer whitespace-nowrap"
+                className="rounded-lg lsr-btn-obsidian px-3 py-1.5 text-xs font-semibold text-[#e6be70] cursor-pointer whitespace-nowrap"
               >
                 Salvage &amp; Mods
               </button>
             )}
-            <div className="text-xs font-mono text-neutral-400 tabular-nums">
-              Weight: <span className="text-amber-400 font-bold">{totalWeight.toFixed(1)}</span> / {maxCarryWeight} kg
+            <div className="text-xs font-mono text-[#949ba8] tabular-nums">
+              Weight: <span className="text-[#e6be70] font-bold">{totalWeight.toFixed(1)}</span> / {maxCarryWeight} kg
             </div>
             <button
               onClick={onClose}
-              className="rounded-lg p-1.5 hover:bg-neutral-800 transition-colors text-neutral-400 hover:text-white cursor-pointer"
+              className="rounded-xl p-1.5 bg-white/[0.04] border border-white/10 hover:border-[#d4a353]/50 transition-colors text-[#949ba8] hover:text-[#f5f3ef] cursor-pointer"
+              aria-label="Close Backpack"
             >
               <X className="h-5 w-5" />
             </button>
@@ -91,11 +92,11 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
         {/* Content split (responsive for mobile) */}
         <div className="flex flex-col md:flex-row flex-1 overflow-y-auto md:overflow-hidden">
           {/* Left Grid: Hotbar & Main Backpack */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 border-b md:border-b-0 md:border-r border-neutral-800 flex flex-col gap-4 sm:gap-6">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 border-b md:border-b-0 md:border-r border-white/10 flex flex-col gap-4 sm:gap-6">
             {/* Quick-Access Hotbar */}
             <div>
-              <span className="text-xs uppercase font-bold text-amber-400 tracking-wider block mb-2">
-                Equipped Hotbar Slots [1-8]
+              <span className="text-[11px] font-mono uppercase font-bold text-[#e6be70] tracking-[0.18em] block mb-2.5">
+                Equipped Hotbar Slots [1–8]
               </span>
               <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
                 {hotbar.map((slot, idx) => (
@@ -106,26 +107,26 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                     }}
                     className={`relative flex h-16 w-full sm:w-16 flex-col items-center justify-center rounded-xl border p-1 transition-all cursor-pointer ${
                       selectedItem?.isHotbar && selectedItem?.index === idx
-                        ? 'border-amber-400 bg-amber-500/20'
-                        : 'border-neutral-800 bg-neutral-900/60 hover:border-neutral-700'
+                        ? 'border-[#e6be70] bg-[#d4a353]/18 shadow-[0_0_16px_rgba(212,163,83,0.28)]'
+                        : 'border-white/10 bg-white/[0.03] hover:border-[#d4a353]/45 hover:bg-white/[0.06]'
                     }`}
                   >
-                    <span className="absolute top-1 left-1.5 text-[9px] font-mono text-neutral-400 font-bold">
+                    <span className="absolute top-1 left-1.5 text-[9px] font-mono text-[#949ba8] font-bold tabular-nums">
                       {idx + 1}
                     </span>
                     {slot ? (
                       <>
-                        <span className="text-[11px] font-semibold text-neutral-100 text-center truncate w-full px-1">
+                        <span className="text-[11px] font-semibold text-[#f5f3ef] text-center truncate w-full px-1">
                           {slot.item.name}
                         </span>
                         {slot.count > 1 && (
-                          <span className="absolute bottom-1 right-1.5 font-mono text-[10px] font-bold text-amber-300">
+                          <span className="absolute bottom-1 right-1.5 font-mono text-[10px] font-bold text-[#e6be70] tabular-nums">
                             x{slot.count}
                           </span>
                         )}
                       </>
                     ) : (
-                      <span className="text-neutral-700 text-xs">-</span>
+                      <span className="text-white/20 text-xs">—</span>
                     )}
                   </button>
                 ))}
@@ -134,7 +135,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
 
             {/* Main Backpack Grid */}
             <div className="flex-1">
-              <span className="text-xs uppercase font-bold text-neutral-400 tracking-wider block mb-2">
+              <span className="text-[11px] font-mono uppercase font-bold text-[#949ba8] tracking-[0.18em] block mb-2.5">
                 Backpack Storage
               </span>
               <div className="grid grid-cols-4 sm:grid-cols-6 gap-2.5">
@@ -146,23 +147,23 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                     }}
                     className={`relative flex h-16 w-full flex-col items-center justify-center rounded-xl border p-1 transition-all cursor-pointer ${
                       !selectedItem?.isHotbar && selectedItem?.index === idx
-                        ? 'border-amber-400 bg-amber-500/20'
-                        : 'border-neutral-800/80 bg-neutral-900/50 hover:border-neutral-700 hover:bg-neutral-900'
+                        ? 'border-[#e6be70] bg-[#d4a353]/18 shadow-[0_0_16px_rgba(212,163,83,0.28)]'
+                        : 'border-white/10 bg-white/[0.03] hover:border-[#d4a353]/45 hover:bg-white/[0.06]'
                     }`}
                   >
                     {slot ? (
                       <>
-                        <span className="text-[11px] font-semibold text-neutral-100 text-center truncate w-full px-1">
+                        <span className="text-[11px] font-semibold text-[#f5f3ef] text-center truncate w-full px-1">
                           {slot.item.name}
                         </span>
                         {slot.count > 1 && (
-                          <span className="absolute bottom-1 right-1.5 font-mono text-[10px] font-bold text-amber-300">
+                          <span className="absolute bottom-1 right-1.5 font-mono text-[10px] font-bold text-[#e6be70] tabular-nums">
                             x{slot.count}
                           </span>
                         )}
                       </>
                     ) : (
-                      <span className="text-neutral-700 text-xs">-</span>
+                      <span className="text-white/20 text-xs">—</span>
                     )}
                   </button>
                 ))}
@@ -171,55 +172,55 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           </div>
 
           {/* Inspection Panel (Responsive on mobile) */}
-          <div className="w-full md:w-80 p-4 sm:p-6 flex flex-col justify-between bg-neutral-950/70 shrink-0">
+          <div className="w-full md:w-80 p-4 sm:p-6 flex flex-col justify-between bg-white/[0.02] shrink-0">
             {selectedItem ? (
               <div>
                 <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-base font-bold text-neutral-100">{selectedItem.slot.item.name}</h3>
-                  <span className="text-[10px] uppercase font-mono font-bold text-amber-400">
+                  <h3 className="text-base font-display font-bold text-[#f5f3ef]">{selectedItem.slot.item.name}</h3>
+                  <span className="text-[10px] uppercase font-mono font-bold text-[#e6be70]">
                     {selectedItem.slot.item.category}
                   </span>
                 </div>
                 {(selectedItem.slot.item.id === equippedArmorId || selectedItem.slot.item.id === equippedMaskId) && (
-                  <div className="mt-1 text-[11px] font-semibold text-emerald-400">
+                  <div className="mt-1 text-[11px] font-mono font-semibold text-emerald-400">
                     Currently Equipped
                   </div>
                 )}
-                <p className="mt-2 text-xs text-neutral-300 leading-relaxed">
+                <p className="mt-2 text-xs text-[#949ba8] leading-relaxed">
                   {selectedItem.slot.item.description}
                 </p>
 
                 {/* Stats */}
-                <div className="mt-4 flex flex-col gap-1.5 rounded-lg bg-neutral-900 p-3 text-xs border border-neutral-800 font-mono tabular-nums">
-                  <div className="flex justify-between text-neutral-400 font-sans">
-                    <span>Stack Quantity:</span>
-                    <span className="font-mono text-neutral-200">{selectedItem.slot.count}</span>
+                <div className="mt-4 flex flex-col gap-1.5 rounded-xl bg-white/[0.03] p-3.5 text-xs border border-white/10 font-mono tabular-nums">
+                  <div className="flex justify-between text-[#949ba8] font-sans">
+                    <span>Stack Quantity</span>
+                    <span className="font-mono text-[#f5f3ef]">{selectedItem.slot.count}</span>
                   </div>
-                  <div className="flex justify-between text-neutral-400 font-sans">
-                    <span>Weight per unit:</span>
-                    <span className="font-mono text-neutral-200">{selectedItem.slot.item.weight} kg</span>
+                  <div className="flex justify-between text-[#949ba8] font-sans">
+                    <span>Weight per unit</span>
+                    <span className="font-mono text-[#f5f3ef]">{selectedItem.slot.item.weight} kg</span>
                   </div>
                   {selectedItem.slot.item.hungerRestore && (
-                    <div className="flex justify-between text-orange-400 font-sans">
-                      <span>Restores Hunger:</span>
+                    <div className="flex justify-between text-orange-300 font-sans">
+                      <span>Restores Hunger</span>
                       <span className="font-mono font-bold">+{selectedItem.slot.item.hungerRestore}%</span>
                     </div>
                   )}
                   {selectedItem.slot.item.thirstRestore && (
-                    <div className="flex justify-between text-sky-400 font-sans">
-                      <span>Restores Thirst:</span>
+                    <div className="flex justify-between text-sky-300 font-sans">
+                      <span>Restores Thirst</span>
                       <span className="font-mono font-bold">+{selectedItem.slot.item.thirstRestore}%</span>
                     </div>
                   )}
                   {selectedItem.slot.item.healthRestore && (
-                    <div className="flex justify-between text-rose-400 font-sans">
-                      <span>Restores Health:</span>
+                    <div className="flex justify-between text-rose-300 font-sans">
+                      <span>Restores Health</span>
                       <span className="font-mono font-bold">+{selectedItem.slot.item.healthRestore} HP</span>
                     </div>
                   )}
                   {selectedItem.slot.item.damage && (
-                    <div className="flex justify-between text-amber-400 font-sans">
-                      <span>Base Damage:</span>
+                    <div className="flex justify-between text-[#e6be70] font-sans">
+                      <span>Base Damage</span>
                       <span className="font-mono font-bold">{selectedItem.slot.item.damage}</span>
                     </div>
                   )}
@@ -236,7 +237,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                         soundEngine.playUIClick();
                         setSelectedItem(null);
                       }}
-                      className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition-all cursor-pointer shadow-md whitespace-nowrap"
+                      className="w-full rounded-xl lsr-cta-gold py-2.5 text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer shadow-md whitespace-nowrap"
                     >
                       {selectedItem.slot.item.id === 'scrap_armor_vest' ||
                       selectedItem.slot.item.id === 'thermal_coat' ||
@@ -259,9 +260,9 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                         soundEngine.playUIClick();
                         setSelectedItem(null);
                       }}
-                      className="flex items-center justify-center gap-1.5 w-full rounded-lg bg-neutral-800 hover:bg-neutral-700 py-2 text-xs font-semibold text-neutral-200 transition-all cursor-pointer"
+                      className="flex items-center justify-center gap-1.5 w-full rounded-xl lsr-btn-obsidian py-2 text-xs font-semibold transition-all cursor-pointer"
                     >
-                      <ArrowDownToLine className="h-3.5 w-3.5" />
+                      <ArrowDownToLine className="h-3.5 w-3.5 text-[#e6be70]" />
                       <span>Equip to Hotbar</span>
                     </button>
                   )}
@@ -272,7 +273,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       soundEngine.playUIClick();
                       setSelectedItem(null);
                     }}
-                    className="flex items-center justify-center gap-1.5 w-full rounded-lg border border-rose-900/40 bg-rose-950/20 hover:bg-rose-950/40 py-2 text-xs font-semibold text-rose-300 transition-all cursor-pointer"
+                    className="flex items-center justify-center gap-1.5 w-full rounded-xl border border-rose-500/35 bg-rose-950/25 hover:bg-rose-950/45 py-2 text-xs font-semibold text-rose-200 transition-all cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>Discard Item</span>
@@ -280,7 +281,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="flex h-full items-center justify-center text-center text-xs text-neutral-500">
+              <div className="flex h-full items-center justify-center text-center text-xs text-[#949ba8]">
                 Click any item in your backpack or hotbar to inspect properties, consume, equip, or throw.
               </div>
             )}

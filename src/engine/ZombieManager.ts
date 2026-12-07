@@ -27,6 +27,7 @@ export class ZombieManager {
   private updateTick: number = 0;
   private nextId: number = 1;
   private _lastSpawnRejectLogMs: number = 0;
+  private _toRemoveBuf: string[] = [];
 
   // Shared procedural materials
   private skinMat: THREE.MeshStandardMaterial;
@@ -326,7 +327,8 @@ export class ZombieManager {
     this.animClock += delta;
     this.updateTick++;
     const physMgr = UnifiedPhysicsManager.getInstance();
-    const toRemove: string[] = [];
+    const toRemove = this._toRemoveBuf;
+    toRemove.length = 0;
 
     if (this.flashTimers.size > 0) {
       this.flashTimers.forEach((remaining, zid) => {
@@ -376,6 +378,17 @@ export class ZombieManager {
       if (stagger > 0) this.staggerMap.set(z.id, stagger);
       else this.staggerMap.delete(z.id);
 
+      // Skip heavy livingTargets O(M) scan for far idle zombies on off-ticks
+      const directDistToPlayerSq = (playerPos.x - z.position[0]) ** 2 + (playerPos.z - z.position[2]) ** 2;
+      if (z.state !== 'chase' && directDistToPlayerSq > 14400 && ((this.updateTick + i) % 3 !== 0)) {
+        const floorY = this.floorElevationResolver
+          ? this.floorElevationResolver(z.position[0], z.position[1], z.position[2])
+          : null;
+        z.position[1] = floorY !== null ? floorY : getTerrainHeight(z.position[0], z.position[2]);
+        mesh.position.set(z.position[0], z.position[1], z.position[2]);
+        continue;
+      }
+
       // Zombies select the closest living simulation target: player, town citizens,
       // rescued/field survivors, settlement staff, or wildlife organisms.
       let targetX = playerPos.x;
@@ -384,7 +397,7 @@ export class ZombieManager {
       let targetIsPlayer = true;
       let chosenTargetId: string | null = null;
       let chosenTargetKind: 'citizen' | 'survivor' | 'settlement' | 'wildlife' = 'citizen';
-      let distSqToTarget = (targetX - z.position[0]) ** 2 + (targetZ - z.position[2]) ** 2;
+      let distSqToTarget = directDistToPlayerSq;
       const npcDetectSq = (z.detectionRadius * 1.45) ** 2;
       for (let tIdx = 0; tIdx < livingTargets.length; tIdx++) {
         const lt = livingTargets[tIdx];

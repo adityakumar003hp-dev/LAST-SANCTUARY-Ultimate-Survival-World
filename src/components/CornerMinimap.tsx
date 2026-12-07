@@ -172,16 +172,16 @@ export const CornerMinimap: React.FC<CornerMinimapProps> = ({
   if (!isVisible) return null;
 
   return (
-    <div className="pointer-events-auto absolute top-[4.65rem] sm:top-[5.35rem] right-[max(0.5rem,var(--sar))] z-20 flex flex-col items-center rounded-2xl border border-neutral-800/90 bg-neutral-950/88 p-1.5 shadow-2xl">
+    <div className="lsr-hud-surface-gold lsr-corner-accent pointer-events-auto absolute top-[4.65rem] sm:top-[5.35rem] right-[max(0.5rem,var(--sar))] z-20 flex flex-col items-center rounded-2xl p-2">
       <div className="mb-1 flex w-full items-center justify-between px-1">
-        <span className="flex items-center gap-1 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-400">
+        <span className="flex items-center gap-1 text-[9px] font-mono font-bold tracking-wider text-[#f4d58d] tabular-nums">
           <Radar className="h-2.5 w-2.5" />
-          <span>90m [N]</span>
+          <span>90m · [N]</span>
         </span>
         <button
           type="button"
           onClick={onClose}
-          className="rounded p-0.5 text-neutral-500 hover:text-neutral-200 cursor-pointer"
+          className="rounded p-0.5 text-slate-400 hover:text-white cursor-pointer"
           title="Hide Minimap [N]"
         >
           <X className="h-3 w-3" />
@@ -195,7 +195,7 @@ export const CornerMinimap: React.FC<CornerMinimapProps> = ({
       >
         <canvas ref={canvasRef} width={116} height={116} className="block h-[92px] w-[92px] sm:h-[116px] sm:w-[116px]" />
       </button>
-      <span className="mt-1 text-[8px] font-mono text-neutral-400">N ↑ · Click for Map</span>
+      <span className="mt-1 text-[8px] font-mono text-slate-300">N ↑ · Click for Map</span>
     </div>
   );
 };

@@ -35,12 +35,11 @@ export const PROTECTED_SPAWN_ZONES: readonly ProtectedSpawnZone[] = [
 import { isProtectedLandmarkZone } from '../landmarks/LandmarkCatalog';
 
 export function isProtectedSpawnZone(x: number, z: number): boolean {
-  if (
-    PROTECTED_SPAWN_ZONES.some(zone =>
-      x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ
-    )
-  ) {
-    return true;
+  for (let i = 0; i < PROTECTED_SPAWN_ZONES.length; i++) {
+    const zone = PROTECTED_SPAWN_ZONES[i];
+    if (x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ) {
+      return true;
+    }
   }
   return isProtectedLandmarkZone(x, z);
 }

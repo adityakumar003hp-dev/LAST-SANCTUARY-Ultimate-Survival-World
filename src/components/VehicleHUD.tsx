@@ -30,80 +30,75 @@ export const VehicleHUD: React.FC<VehicleHUDProps> = ({
 
   return (
     <div className="pointer-events-none absolute bottom-[calc(max(0.75rem,var(--sab))+4.8rem)] left-1/2 -translate-x-1/2 flex flex-col items-center gap-2.5 font-sans select-none z-30 max-w-[94vw]">
-      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-6 rounded-2xl bg-neutral-950/92 border border-neutral-800 px-4 py-2.5 sm:px-6 sm:py-3.5 shadow-2xl pointer-events-auto">
+      <div className="lsr-hud-surface-gold lsr-corner-accent flex flex-wrap items-center justify-between gap-3 sm:gap-6 rounded-2xl px-4 py-2.5 sm:px-6 sm:py-3.5 pointer-events-auto">
         {/* Gear & Speedometer Cluster */}
-        <div className="flex items-center gap-3 pr-3 sm:pr-4 border-r border-neutral-800">
-          {/* Active Gear */}
+        <div className="flex items-center gap-3 pr-3 sm:pr-4 border-r border-white/10">
           <div className="flex flex-col items-center">
-            <span className={`text-xl sm:text-2xl font-black font-mono px-2 py-0.5 rounded-lg border ${
+            <span className={`text-xl sm:text-2xl font-display font-bold px-2.5 py-0.5 rounded-lg border ${
               gear === 'R'
-                ? 'bg-rose-950/80 text-rose-400 border-rose-800/80'
+                ? 'bg-rose-950/80 text-rose-400 border-rose-700/80'
                 : gear === 'D'
-                ? 'bg-emerald-950/80 text-emerald-400 border-emerald-800/80'
-                : 'bg-neutral-900 text-amber-400 border-neutral-800'
+                ? 'bg-emerald-950/80 text-emerald-400 border-emerald-700/80'
+                : 'bg-[#06090f] text-[#f4d58d] border-[#e5b963]/35'
             }`}>
               {gear}
             </span>
-            <span className="text-[8px] font-bold text-neutral-500 uppercase mt-0.5">GEAR</span>
+            <span className="text-[8px] font-mono text-slate-400 mt-0.5">GEAR</span>
           </div>
 
-          {/* Speedometer */}
           <div className="flex flex-col items-center">
-            <div className="text-2xl sm:text-3xl font-black font-mono tracking-tight text-white tabular-nums">
+            <div className="text-2xl sm:text-3xl font-display font-extrabold tracking-tight text-white tabular-nums">
               {speedKmh}
             </div>
-            <div className="text-[9px] font-bold text-neutral-400 uppercase tracking-widest">
-              KM / H
+            <div className="text-[9px] font-mono text-[#e5b963] tracking-widest">
+              KM/H
             </div>
           </div>
         </div>
 
         {/* Real-Life Odometer & Engine RPM */}
-        <div className="flex flex-col gap-1 min-w-[130px] sm:min-w-[160px]">
+        <div className="flex flex-col gap-1 min-w-[130px] sm:min-w-[165px]">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-neutral-200 truncate max-w-[140px] sm:max-w-[180px] flex items-center gap-1.5" title={vehicleState.name}>
-              <Car className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+            <span className="font-display font-bold text-white truncate max-w-[140px] sm:max-w-[180px] flex items-center gap-1.5" title={vehicleState.name}>
+              <Car className="h-3.5 w-3.5 text-[#e5b963] shrink-0" />
               <span className="truncate">{vehicleState.name}</span>
             </span>
-            <span className="font-mono text-amber-400 font-bold text-[11px] whitespace-nowrap">
+            <span className="font-mono tabular-nums text-[#f4d58d] font-bold text-[11px] whitespace-nowrap">
               {isPedal ? 'PEDAL' : `${Math.round(vehicleState.batteryPercent)}%`}
             </span>
           </div>
 
-          {/* Fuel / Battery Bar */}
-          <div className="h-1.5 w-full bg-neutral-800 rounded-full overflow-hidden border border-neutral-700/50">
+          <div className="h-1.5 w-full bg-[#05080d] rounded-full overflow-hidden border border-white/10">
             <div
               className={`h-full transition-all duration-150 ${
-                isPedal 
-                  ? 'bg-emerald-400 w-full' 
-                  : 'bg-gradient-to-r from-amber-500 to-emerald-400'
+                isPedal
+                  ? 'bg-emerald-400 w-full'
+                  : 'bg-gradient-to-r from-[#c78d2f] via-[#e5b963] to-emerald-400'
               }`}
               style={{ width: isPedal ? '100%' : `${Math.max(0, Math.min(100, vehicleState.batteryPercent))}%` }}
             />
           </div>
 
-          {/* Real-Life Odometer & RPM Readout */}
-          <div className="flex items-center justify-between text-[10px] font-mono text-neutral-400 pt-0.5">
+          <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-300 pt-0.5">
             <span className="flex items-center gap-1">
-              <Compass className="h-3 w-3 text-cyan-400" />
-              <span>ODO: <strong className="text-neutral-200">{odometerDisplay} km</strong></span>
+              <Compass className="h-3 w-3 text-sky-400" />
+              <span>ODO: <strong className="text-white">{odometerDisplay} km</strong></span>
             </span>
             <span>
-              {isPedal ? `${rpm} RPM (Cadence)` : `${rpm} RPM`}
+              {isPedal ? `${rpm} RPM` : `${rpm} RPM`}
             </span>
           </div>
         </div>
 
         {/* Action Controls: Lock, Headlights, Exit */}
-        <div className="flex items-center gap-2 pl-3 sm:pl-4 border-l border-neutral-800">
-          {/* Lock / Unlock Toggle Button */}
+        <div className="flex items-center gap-2 pl-3 sm:pl-4 border-l border-white/10">
           {onToggleLock && (
             <button
               onClick={onToggleLock}
               className={`p-2 rounded-xl border cursor-pointer transition-colors ${
                 vehicleState.isLocked
-                  ? 'bg-rose-950/80 text-rose-400 border-rose-800/80'
-                  : 'bg-emerald-950/80 text-emerald-400 border-emerald-800/80'
+                  ? 'bg-rose-950/80 text-rose-400 border-rose-700/70'
+                  : 'bg-emerald-950/80 text-emerald-400 border-emerald-700/70'
               }`}
               title={vehicleState.isLocked ? 'Vehicle LOCKED [Press K]' : 'Vehicle UNLOCKED [Press K]'}
             >
@@ -111,27 +106,25 @@ export const VehicleHUD: React.FC<VehicleHUDProps> = ({
             </button>
           )}
 
-          {/* Headlights Toggle Button */}
           <button
             onClick={onToggleHeadlights}
             className={`p-2 rounded-xl border cursor-pointer transition-colors ${
               vehicleState.headlightsOn
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                : 'bg-neutral-900 text-neutral-400 border-neutral-800 hover:text-white'
+                ? 'bg-[#e5b963]/20 text-[#f4d58d] border-[#e5b963]/55'
+                : 'bg-[#080d16] text-slate-400 border-white/15 hover:text-white'
             }`}
             title="Toggle High-Beam Headlights [L]"
           >
             <Lightbulb className="h-4 w-4" />
           </button>
 
-          {/* Exit Button */}
           <button
             onClick={onExitVehicle}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
           >
             <LogOut className="h-4 w-4" />
-            <span className="hidden sm:inline">EXIT [F]</span>
-            <span className="sm:hidden">EXIT</span>
+            <span className="hidden sm:inline">Exit [F]</span>
+            <span className="sm:hidden">Exit</span>
           </button>
         </div>
       </div>

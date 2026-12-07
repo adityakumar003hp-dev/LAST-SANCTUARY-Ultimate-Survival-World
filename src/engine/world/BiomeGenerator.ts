@@ -5,7 +5,7 @@
 
 import { BiomeDefinition, BiomeType } from '../../types/game';
 import { WorldCoordinates } from './WorldCoordinates';
-import { RealEarthDataset } from '../geo/RealEarthDataset';
+import { RealEarthDataset, type EarthGeoSample } from '../geo/RealEarthDataset';
 import { RealWorldCities } from '../geo/RealWorldCities';
 
 export const BIOMES: Record<BiomeType, BiomeDefinition> = {
@@ -310,11 +310,25 @@ export class BiomeGenerator {
    * Deterministically samples Real Earth WGS-84 geography, city footprints,
    * and thematic micro-climate variation to select a biome at (x, z).
    */
-  public static getBiomeAt(x: number, z: number, seed: number = 42): BiomeDefinition {
+  public static getBiomeAt(
+    x: number,
+    z: number,
+    seed: number = 42,
+    precomputedEarth?: EarthGeoSample
+  ): BiomeDefinition {
     const distFromOrigin = Math.hypot(x, z);
     if (distFromOrigin < 160) return BIOMES.green_plains;
 
-    const { lat, lon } = WorldCoordinates.worldToLatLon(x, z);
+    let lat: number;
+    let lon: number;
+    if (precomputedEarth) {
+      lat = precomputedEarth.lat;
+      lon = precomputedEarth.lon;
+    } else {
+      const ll = WorldCoordinates.worldToLatLon(x, z);
+      lat = ll.lat;
+      lon = ll.lon;
+    }
 
     // 1. Check Real-World Cities / Airports / Seaports / Industrial Belts
     const urban = RealWorldCities.getUrbanBiomeOverride(lat, lon);
@@ -323,7 +337,7 @@ export class BiomeGenerator {
     }
 
     // 2. Sample Authentic Earth Continent / Ocean / Mountain / River / Desert Geography
-    const earth = RealEarthDataset.sampleEarthGeography(lat, lon);
+    const earth = precomputedEarth ?? RealEarthDataset.sampleEarthGeography(lat, lon);
 
     const cX = x * 0.0008;
     const cZ = z * 0.0008;

@@ -210,19 +210,20 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
   const activeModeMeta = PICTURE_QUALITY_MODES.find((m) => m.id === qualityMode) || PICTURE_QUALITY_MODES[1];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2.5 sm:p-4">
-      <div className="flex w-full max-w-xl max-h-[92dvh] flex-col rounded-2xl bg-neutral-950/95 border border-neutral-800 shadow-2xl text-neutral-100 overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060a]/82 backdrop-blur-md p-2.5 sm:p-4">
+      <div className="flex w-full max-w-xl max-h-[92dvh] flex-col rounded-2xl lsr-obsidian-glass lsr-corner-accent shadow-2xl text-[#f5f3ef] overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-neutral-800 px-4 sm:px-6 py-3 sm:py-4 shrink-0">
+        <div className="flex items-center justify-between border-b border-white/10 px-4 sm:px-6 py-3.5 sm:py-4 shrink-0">
           <div>
-            <h2 className="text-base sm:text-lg font-bold tracking-wide">Game Paused</h2>
-            <p className="text-[10px] font-mono font-bold tracking-widest text-amber-400/90 mt-0.5">
-              OWNER-ADITYA, MADE IN INDIA
+            <h2 className="text-base sm:text-lg font-display font-bold tracking-[0.06em] uppercase text-[#f5f3ef]">Game Paused</h2>
+            <p className="text-[10px] font-mono font-bold tracking-[0.2em] text-[#e6be70] mt-0.5">
+              OWNER-ADITYA · MADE IN INDIA
             </p>
           </div>
           <button
             onClick={onResume}
-            className="rounded-lg p-1.5 hover:bg-neutral-800 transition-colors text-neutral-400 hover:text-white cursor-pointer"
+            className="rounded-xl p-2 bg-white/[0.04] border border-white/10 hover:border-[#d4a353]/50 transition-colors text-[#949ba8] hover:text-[#f5f3ef] cursor-pointer"
+            aria-label="Resume Game"
           >
             <X className="h-5 w-5" />
           </button>
@@ -230,14 +231,14 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
 
         {/* Tab back bar */}
         {activeTab !== 'main' && (
-          <div className="border-b border-neutral-800 px-4 sm:px-6 py-2 bg-neutral-900/40 flex items-center justify-between shrink-0">
+          <div className="border-b border-white/10 px-4 sm:px-6 py-2 bg-white/[0.02] flex items-center justify-between shrink-0">
             <button
               onClick={() => setActiveTab('main')}
-              className="text-xs font-semibold text-amber-400 hover:underline cursor-pointer"
+              className="text-xs font-display font-semibold text-[#e6be70] hover:text-[#f5d896] cursor-pointer"
             >
               ← Back to Pause Menu
             </button>
-            <span className="text-[10px] font-mono text-neutral-400 uppercase">
+            <span className="text-[10px] font-mono text-[#949ba8] uppercase tracking-[0.16em]">
               {activeTab === 'picture_quality'
                 ? 'Picture Quality'
                 : activeTab === 'save_slots'
@@ -267,7 +268,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
             <div className="flex flex-col gap-2.5 sm:gap-3">
               <button
                 onClick={onResume}
-                className="flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 py-3 text-sm font-bold uppercase tracking-wider text-neutral-950 transition-all cursor-pointer shadow-lg"
+                className="flex items-center justify-center gap-2 rounded-xl lsr-cta-gold py-3 text-sm font-display font-bold uppercase tracking-[0.12em] transition-all cursor-pointer shadow-lg"
               >
                 <Play className="h-4 w-4 fill-neutral-950" />
                 <span>Resume Game</span>
@@ -283,13 +284,13 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                     setActiveTab('picture_quality');
                   }
                 }}
-                className="flex items-center justify-between gap-3 rounded-xl bg-gradient-to-r from-neutral-900 via-amber-950/25 to-neutral-900 hover:border-amber-500/60 border border-amber-500/35 px-4 py-3 text-sm font-semibold text-neutral-100 transition-all cursor-pointer"
+                className="flex items-center justify-between gap-3 rounded-xl lsr-hud-surface-gold hover:border-[#e6be70]/70 px-4 py-3 text-sm font-semibold text-[#f5f3ef] transition-all cursor-pointer"
               >
                 <span className="flex items-center gap-2.5">
-                  <Sparkles className="h-4 w-4 text-amber-400 shrink-0" />
+                  <Sparkles className="h-4 w-4 text-[#e6be70] shrink-0" />
                   <span>Graphics &amp; Stability Manager</span>
                 </span>
-                <span className="text-[11px] font-mono font-bold text-amber-400 whitespace-nowrap">
+                <span className="text-[11px] font-mono font-bold text-[#e6be70] whitespace-nowrap">
                   {activeModeMeta.tierLabel} →
                 </span>
               </button>
@@ -300,7 +301,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   loadSlots();
                   setActiveTab('save_slots');
                 }}
-                className="flex items-center justify-center gap-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700/80 py-2.5 sm:py-3 text-sm font-semibold text-neutral-200 transition-all cursor-pointer"
+                className="flex items-center justify-center gap-2 rounded-xl lsr-btn-obsidian py-2.5 sm:py-3 text-sm font-semibold transition-all cursor-pointer"
               >
                 <Save className="h-4 w-4 text-emerald-400" />
                 <span>Save Game to Slot</span>
@@ -311,7 +312,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   soundEngine.playUIClick();
                   setActiveTab('settings');
                 }}
-                className="flex items-center justify-center gap-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700/80 py-2.5 sm:py-3 text-sm font-semibold text-neutral-200 transition-all cursor-pointer"
+                className="flex items-center justify-center gap-2 rounded-xl lsr-btn-obsidian py-2.5 sm:py-3 text-sm font-semibold transition-all cursor-pointer"
               >
                 <SettingsIcon className="h-4 w-4 text-sky-400" />
                 <span>Audio, Camera & Touch Settings</span>
@@ -322,9 +323,9 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   soundEngine.playUIClick();
                   setActiveTab('controls');
                 }}
-                className="flex items-center justify-center gap-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700/80 py-2.5 sm:py-3 text-sm font-semibold text-neutral-200 transition-all cursor-pointer"
+                className="flex items-center justify-center gap-2 rounded-xl lsr-btn-obsidian py-2.5 sm:py-3 text-sm font-semibold transition-all cursor-pointer"
               >
-                <HelpCircle className="h-4 w-4 text-amber-400" />
+                <HelpCircle className="h-4 w-4 text-[#e6be70]" />
                 <span>Controls &amp; Keybindings</span>
               </button>
 
@@ -335,7 +336,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                     soundEngine.playUIClick();
                     onOpenCompendium();
                   }}
-                  className="flex items-center justify-center gap-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700/80 py-2.5 sm:py-3 text-sm font-semibold text-neutral-200 transition-all cursor-pointer"
+                  className="flex items-center justify-center gap-2 rounded-xl lsr-btn-obsidian py-2.5 sm:py-3 text-sm font-semibold transition-all cursor-pointer"
                 >
                   <BookMarked className="h-4 w-4 text-emerald-400" />
                   <span>37 Biomes &amp; Wildlife Codex</span>
@@ -349,7 +350,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                     soundEngine.playUIClick();
                     onCaptureScreenshot();
                   }}
-                  className="flex items-center justify-center gap-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700/80 py-2.5 sm:py-3 text-sm font-semibold text-neutral-200 transition-all cursor-pointer"
+                  className="flex items-center justify-center gap-2 rounded-xl lsr-btn-obsidian py-2.5 sm:py-3 text-sm font-semibold transition-all cursor-pointer"
                 >
                   <Camera className="h-4 w-4 text-sky-400" />
                   <span>Capture 3D Screenshot (PNG)</span>
@@ -363,18 +364,18 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                     soundEngine.playUIClick();
                     onOpenAchievements();
                   }}
-                  className="flex items-center justify-center gap-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700/80 py-2.5 sm:py-3 text-sm font-semibold text-neutral-200 transition-all cursor-pointer"
+                  className="flex items-center justify-center gap-2 rounded-xl lsr-btn-obsidian py-2.5 sm:py-3 text-sm font-semibold transition-all cursor-pointer"
                 >
-                  <Award className="h-4 w-4 text-amber-400" />
+                  <Award className="h-4 w-4 text-[#e6be70]" />
                   <span>Achievements &amp; Survival Summary</span>
                 </button>
               )}
 
-              <div className="my-1 border-t border-neutral-800" />
+              <div className="my-1 border-t border-white/10" />
 
               <button
                 onClick={onQuitToMenu}
-                className="flex items-center justify-center gap-2 rounded-xl border border-rose-900/50 bg-rose-950/20 hover:bg-rose-950/40 py-2.5 sm:py-3 text-sm font-semibold text-rose-300 transition-all cursor-pointer"
+                className="flex items-center justify-center gap-2 rounded-xl border border-rose-500/35 bg-rose-950/25 hover:bg-rose-950/45 py-2.5 sm:py-3 text-sm font-semibold text-rose-200 transition-all cursor-pointer"
               >
                 <LogOut className="h-4 w-4" />
                 <span>Exit to Title Screen</span>
@@ -385,13 +386,13 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
           {activeTab === 'picture_quality' && (
             <div className="flex flex-col gap-3">
               {/* Live Hardware Summary */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-neutral-900/80 border border-neutral-800 px-3.5 py-2.5 text-[11px]">
-                <div className="flex items-center gap-2 text-neutral-200 font-semibold">
-                  <Monitor className="h-4 w-4 text-amber-400 shrink-0" />
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.03] border border-white/10 px-3.5 py-2.5 text-[11px]">
+                <div className="flex items-center gap-2 text-[#f5f3ef] font-semibold">
+                  <Monitor className="h-4 w-4 text-[#e6be70] shrink-0" />
                   <span>Active Pipeline: {activeModeMeta.tierLabel}</span>
                 </div>
                 {diagnosticInfo && (
-                  <div className="font-mono text-[10px] text-neutral-400 tabular-nums">
+                  <div className="font-mono text-[10px] text-[#949ba8] tabular-nums">
                     {diagnosticInfo.renderWidth}×{diagnosticInfo.renderHeight} · {diagnosticInfo.dpr.toFixed(2)}x ·{' '}
                     {diagnosticInfo.shadowMapRes > 0 ? `${diagnosticInfo.shadowMapRes}px Shadows` : 'Shadows Off'} ·{' '}
                     {diagnosticInfo.anisotropy}x AF · {diagnosticInfo.fps} FPS
@@ -406,7 +407,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                     soundEngine.playUIClick();
                     onOpenGraphicsManager();
                   }}
-                  className="rounded-xl border border-cyan-500/40 bg-cyan-950/30 hover:bg-cyan-950/50 px-3.5 py-2 text-xs font-bold text-cyan-300 flex items-center justify-between cursor-pointer"
+                  className="rounded-xl border border-[#d4a353]/40 bg-[#d4a353]/12 hover:bg-[#d4a353]/20 px-3.5 py-2.5 text-xs font-bold text-[#f5d896] flex items-center justify-between cursor-pointer transition-colors"
                 >
                   <span>Advanced Anti-Lag Governor, Render Scale &amp; VRAM Cache</span>
                   <span className="font-mono">Open Manager →</span>
@@ -425,42 +426,42 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                       className={`flex flex-col gap-1.5 rounded-xl border p-3.5 text-left transition-all cursor-pointer ${
                         isSelected
                           ? opt.isFlagship
-                            ? 'bg-amber-500/15 border-amber-400 shadow-lg shadow-amber-500/10'
-                            : 'bg-sky-500/10 border-sky-400 shadow-md'
+                            ? 'bg-[#d4a353]/15 border-[#e6be70] shadow-lg shadow-[#d4a353]/10'
+                            : 'bg-sky-500/12 border-sky-400 shadow-md'
                           : opt.isFlagship
-                          ? 'bg-neutral-900/85 border-amber-500/35 hover:border-amber-400/70'
-                          : 'bg-neutral-900/70 border-neutral-800 hover:border-neutral-700'
+                          ? 'bg-white/[0.03] border-[#d4a353]/35 hover:border-[#e6be70]/70'
+                          : 'bg-white/[0.02] border-white/10 hover:border-white/25'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           {opt.isFlagship ? (
-                            <Sparkles className="h-4 w-4 text-amber-400 shrink-0" />
+                            <Sparkles className="h-4 w-4 text-[#e6be70] shrink-0" />
                           ) : (
                             <Zap className="h-4 w-4 text-sky-400 shrink-0" />
                           )}
-                          <span className="text-xs sm:text-sm font-bold text-neutral-100 truncate">
+                          <span className="text-xs sm:text-sm font-display font-bold text-[#f5f3ef] truncate">
                             {opt.title}
                           </span>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span
                             className={`text-[10px] font-mono font-semibold ${
-                              opt.isFlagship ? 'text-amber-300' : 'text-neutral-400'
+                              opt.isFlagship ? 'text-[#e6be70]' : 'text-[#949ba8]'
                             }`}
                           >
                             {opt.tierLabel}
                           </span>
                           {isSelected && (
-                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-neutral-950">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#e6be70] text-neutral-950">
                               <Check className="h-3 w-3 stroke-[3]" />
                             </span>
                           )}
                         </div>
                       </div>
 
-                      <div className="text-[10px] font-mono text-amber-300/90">{opt.specs}</div>
-                      <p className="text-[11px] text-neutral-400 leading-relaxed">{opt.description}</p>
+                      <div className="text-[10px] font-mono text-[#e6be70]/90">{opt.specs}</div>
+                      <p className="text-[11px] text-[#949ba8] leading-relaxed">{opt.description}</p>
                     </button>
                   );
                 })}
@@ -952,34 +953,34 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   return (
                     <div
                       key={slotDef.id}
-                      className="flex flex-col rounded-xl border border-neutral-800 bg-neutral-900/60 p-3 hover:border-neutral-700 transition-all"
+                      className="flex flex-col rounded-xl border border-white/10 bg-white/[0.03] p-3 hover:border-[#d4a353]/40 transition-all"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-neutral-100">{slotDef.label}</span>
+                            <span className="text-xs font-display font-bold text-[#f5f3ef]">{slotDef.label}</span>
                             {existing?.isFreeExploration ? (
-                              <span className="text-[10px] font-bold text-cyan-400 bg-cyan-950/60 border border-cyan-800/40 px-1.5 py-0.2 rounded">
-                                Free Exploration
+                              <span className="text-[10px] font-mono font-bold text-cyan-300">
+                                · Free Exploration
                               </span>
                             ) : existing?.missionNumber ? (
-                              <span className="text-[10px] font-bold text-amber-400 bg-amber-950/60 border border-amber-800/40 px-1.5 py-0.2 rounded">
-                                Day {existing.campaignDay} • M{existing.missionNumber}
+                              <span className="text-[10px] font-mono font-bold text-[#e6be70] tabular-nums">
+                                · Day {existing.campaignDay} · M{existing.missionNumber}
                               </span>
                             ) : null}
                           </div>
 
                           {existing ? (
-                            <div className="text-[11px] text-neutral-300 mt-1">
-                              {existing.missionTitle ? `${existing.missionTitle} • ` : ''}
+                            <div className="text-[11px] text-[#949ba8] mt-1">
+                              {existing.missionTitle ? `${existing.missionTitle} · ` : ''}
                               {existing.progressPercent !== undefined ? `${existing.progressPercent}% complete` : ''}
-                              <div className="text-[10px] text-neutral-500 font-mono mt-0.5">
-                                {existing.timeString} • {new Date(existing.timestamp).toLocaleDateString()}{' '}
+                              <div className="text-[10px] text-[#949ba8]/80 font-mono mt-0.5 tabular-nums">
+                                {existing.timeString} · {new Date(existing.timestamp).toLocaleDateString()}{' '}
                                 {new Date(existing.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                               </div>
                             </div>
                           ) : (
-                            <span className="text-xs text-neutral-500 italic mt-0.5 block">Empty Save Slot</span>
+                            <span className="text-xs text-[#949ba8]/70 italic mt-0.5 block">Empty Save Slot</span>
                           )}
                         </div>
 
@@ -997,7 +998,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                                   setSaveError(`Could not export ${slotDef.label}.`);
                                 }
                               }}
-                              className="rounded-lg border border-neutral-700 bg-neutral-900 hover:bg-neutral-800 p-1.5 text-neutral-300 hover:text-amber-300 cursor-pointer"
+                              className="rounded-lg border border-white/15 bg-white/[0.04] hover:bg-white/[0.1] p-1.5 text-[#f5f3ef] hover:text-[#e6be70] cursor-pointer"
                               title="Export Save JSON"
                             >
                               <Download className="h-3.5 w-3.5" />
@@ -1011,9 +1012,9 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                                 handleExecuteSave(slotDef.id, slotDef.label);
                               }
                             }}
-                            className={`rounded-lg px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition-all cursor-pointer shadow ${
+                            className={`rounded-lg px-3 py-1.5 text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer shadow ${
                               existing
-                                ? 'bg-amber-600 hover:bg-amber-500 text-neutral-950'
+                                ? 'lsr-cta-gold text-neutral-950'
                                 : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                             }`}
                           >
@@ -1028,12 +1029,12 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
 
               {/* Overwrite Confirmation Overlay */}
               {confirmOverwriteSlot && (
-                <div className="rounded-xl border border-rose-900/80 bg-rose-950/40 p-3.5 flex flex-col gap-2 mt-1">
+                <div className="rounded-xl border border-rose-500/40 bg-rose-950/35 p-3.5 flex flex-col gap-2 mt-1">
                   <div className="flex items-center gap-2 text-rose-300 text-xs font-bold">
                     <ShieldAlert className="h-4 w-4 shrink-0 text-rose-400" />
                     <span>Overwrite Confirmation: {confirmOverwriteSlot.name}</span>
                   </div>
-                  <p className="text-[11px] text-neutral-300 leading-relaxed">
+                  <p className="text-[11px] text-[#f5f3ef]/85 leading-relaxed">
                     This slot already contains saved progression. Overwriting will replace it with your current storyline checkpoint.
                   </p>
                   <div className="flex items-center gap-2 mt-1">
@@ -1045,7 +1046,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                     </button>
                     <button
                       onClick={() => setConfirmOverwriteSlot(null)}
-                      className="rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-semibold text-xs px-3 py-1.5 cursor-pointer"
+                      className="rounded-lg lsr-btn-obsidian text-xs px-3 py-1.5 cursor-pointer"
                     >
                       Cancel
                     </button>

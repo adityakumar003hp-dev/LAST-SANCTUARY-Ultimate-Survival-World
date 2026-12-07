@@ -1119,10 +1119,21 @@ export class TownLifeManager {
     this.citizens.forEach((c, idx) => {
       const mesh = this.citizenMeshes.get(c.id);
       if (!mesh || !mesh.visible) return;
-      const groundY = getTerrainHeight(mesh.position.x, mesh.position.z);
-      if (Math.abs(mesh.position.y - groundY) > 0.02) {
-        mesh.position.y = groundY;
-        c.position[1] = groundY;
+      const prevGx = mesh.userData.__lastGroundX as number | undefined;
+      const prevGz = mesh.userData.__lastGroundZ as number | undefined;
+      if (
+        prevGx === undefined ||
+        prevGz === undefined ||
+        Math.abs(mesh.position.x - prevGx) > 0.04 ||
+        Math.abs(mesh.position.z - prevGz) > 0.04
+      ) {
+        const groundY = getTerrainHeight(mesh.position.x, mesh.position.z);
+        mesh.userData.__lastGroundX = mesh.position.x;
+        mesh.userData.__lastGroundZ = mesh.position.z;
+        if (Math.abs(mesh.position.y - groundY) > 0.02) {
+          mesh.position.y = groundY;
+          c.position[1] = groundY;
+        }
       }
       let bones = mesh.userData.__humanRig as HumanRigBones | undefined;
       if (!bones) {

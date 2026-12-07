@@ -53,9 +53,24 @@ function getCrossGrassGeometry(): THREE.BufferGeometry {
 }
 
 const _tmpVertexColor = new THREE.Color();
+const _baseColor = new THREE.Color();
+const _cliffColor = new THREE.Color(0x60656a);
+const _sandColor = new THREE.Color(0x7a6b4a);
+const _grassDummy = new THREE.Object3D();
+const waterGeoPool = new Map<number, THREE.BufferGeometry>();
 const terrainMatPool = new Map<string, THREE.MeshStandardMaterial>();
 const bladeMatPool = new Map<number, THREE.MeshStandardMaterial>();
 const waterMatPool = new Map<string, THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial>();
+
+function getSharedWaterGeo(segments: number): THREE.BufferGeometry {
+  const cached = waterGeoPool.get(segments);
+  if (cached) return cached;
+  const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segments, segments);
+  geo.rotateX(-Math.PI / 2);
+  geo.userData.__sharedResource = true;
+  waterGeoPool.set(segments, geo);
+  return geo;
+}
 
 let sharedWreckGeos: {
   body: THREE.BoxGeometry;
@@ -191,9 +206,7 @@ export class ChunkGenerator {
 
     const pos = geometry.attributes.position;
     const colors = new Float32Array(pos.count * 3);
-    const baseColor = new THREE.Color(biomeDef.groundColor);
-    const cliffColor = new THREE.Color(0x60656a); // Granite cliff rock
-    const sandColor = new THREE.Color(0x7a6b4a);  // Lowland alluvial silt
+    _baseColor.setHex(biomeDef.groundColor);
 
     for (let i = 0; i < pos.count; i++) {
       // Local plane geometry is centered at 0, offset by world origin + half size
@@ -223,18 +236,18 @@ export class ChunkGenerator {
 
       // Natural vertex color variation based on biome and micro-noise (zero allocation)
       const tintFactor = 0.88 + (Math.sin(wx * 0.08) * Math.cos(wz * 0.08) + 1.0) * 0.12;
-      _tmpVertexColor.copy(baseColor).multiplyScalar(tintFactor);
+      _tmpVertexColor.copy(_baseColor).multiplyScalar(tintFactor);
 
       // Natural slope exposure: If slope > 28 degrees (ny < 0.85), blend toward exposed rock cliff!
       if (ny < 0.85) {
         const cliffBlend = Math.min(1.0, (0.85 - ny) / 0.35);
-        _tmpVertexColor.lerp(cliffColor, cliffBlend * 0.85);
+        _tmpVertexColor.lerp(_cliffColor, cliffBlend * 0.85);
       }
 
       // Shoreline / riverbed moist silt (y < 0.4)
       if (y < 0.4) {
         const siltBlend = Math.min(1.0, (0.4 - y) / 1.2);
-        _tmpVertexColor.lerp(sandColor, siltBlend * 0.7);
+        _tmpVertexColor.lerp(_sandColor, siltBlend * 0.7);
       }
 
       colors[i * 3 + 0] = _tmpVertexColor.r;
@@ -252,6 +265,8 @@ export class ChunkGenerator {
     const terrainMesh = new THREE.Mesh(geometry, terrainMat);
     terrainMesh.position.set(minX + CHUNK_SIZE * 0.5, 0, minZ + CHUNK_SIZE * 0.5);
     terrainMesh.receiveShadow = quality !== 'low';
+    terrainMesh.matrixAutoUpdate = false;
+    terrainMesh.updateMatrix();
     group.add(terrainMesh);
 
     // 1b. Volumetric Alpha-Tested Wind-Animated 3D Grass Blade Clumps for Near LOD (LOD 0)
@@ -261,7 +276,6 @@ export class ChunkGenerator {
       const bladeMat = getSharedBladeMat(biomeDef.groundColor);
 
       const instancedTufts = new THREE.InstancedMesh(bladeGeo, bladeMat, tuftCount);
-      const dummy = new THREE.Object3D();
 
       let placed = 0;
       let s = (coord.cx * 82739) ^ (coord.cz * 48271) ^ worldSeed;
@@ -279,19 +293,21 @@ export class ChunkGenerator {
         const ry = TerrainGenerator.getHeight(rx, rz, worldSeed);
         if (ry < -0.2) continue;
 
-        dummy.position.set(rx, ry - 0.03, rz);
-        dummy.rotation.y = prng() * Math.PI * 2;
+        _grassDummy.position.set(rx, ry - 0.03, rz);
+        _grassDummy.rotation.set(0, prng() * Math.PI * 2, 0);
         const sc = 0.8 + prng() * 0.55;
-        dummy.scale.set(sc, sc * (0.85 + prng() * 0.4), sc);
-        dummy.updateMatrix();
+        _grassDummy.scale.set(sc, sc * (0.85 + prng() * 0.4), sc);
+        _grassDummy.updateMatrix();
 
-        instancedTufts.setMatrixAt(placed++, dummy.matrix);
+        instancedTufts.setMatrixAt(placed++, _grassDummy.matrix);
       }
       if (placed > 0) {
         instancedTufts.count = placed;
         instancedTufts.instanceMatrix.needsUpdate = true;
         instancedTufts.computeBoundingSphere();
-        instancedTufts.receiveShadow = quality === 'high' || quality === 'ultra';
+        instancedTufts.receiveShadow = false;
+        instancedTufts.matrixAutoUpdate = false;
+        instancedTufts.updateMatrix();
         group.add(instancedTufts);
       } else {
         instancedTufts.dispose();
@@ -312,20 +328,23 @@ export class ChunkGenerator {
       minElevation < -0.58
     ) {
       const waterColor = biomeDef.waterColor || (!earthInfo.isLand ? 0x0e4f6e : 0x165270);
-      const waterGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 24, 24);
-      waterGeo.rotateX(-Math.PI / 2);
+      const waterGeo = getSharedWaterGeo(lodLevel === 0 ? 24 : 8);
 
-      const useClearcoat = quality === 'high' || quality === 'ultra';
+      const useClearcoat = quality === 'ultra';
       const waterMat = getSharedWaterMat(waterColor, useClearcoat);
 
       waterMesh = new THREE.Mesh(waterGeo, waterMat);
       waterMesh.position.set(minX + CHUNK_SIZE * 0.5, -0.55, minZ + CHUNK_SIZE * 0.5);
+      waterMesh.matrixAutoUpdate = false;
+      waterMesh.updateMatrix();
       group.add(waterMesh);
     }
 
     // 3. Roads & Pathways
     const roadMesh = RoadGenerator.generateChunkRoadMesh(minX, minZ, CHUNK_SIZE, worldSeed);
     if (roadMesh) {
+      roadMesh.matrixAutoUpdate = false;
+      roadMesh.updateMatrix();
       group.add(roadMesh);
     }
 
@@ -359,12 +378,18 @@ export class ChunkGenerator {
           const wreckGroup = new THREE.Group();
           const body = new THREE.Mesh(wrecks.body, wrecks.rustMat);
           body.position.y = 0.55;
+          body.matrixAutoUpdate = false;
+          body.updateMatrix();
           const cabin = new THREE.Mesh(wrecks.cabin, wrecks.rustMat);
           cabin.position.set(0, 1.32, -0.2);
+          cabin.matrixAutoUpdate = false;
+          cabin.updateMatrix();
           wreckGroup.add(body, cabin);
           wreckGroup.position.set(rx, ry, rz);
           wreckGroup.rotation.y = rand() * Math.PI * 2;
           wreckGroup.rotation.z = (rand() - 0.5) * 0.14;
+          wreckGroup.matrixAutoUpdate = false;
+          wreckGroup.updateMatrix();
           group.add(wreckGroup);
         } else {
           // Concrete rubble pile / overgrown debris
@@ -373,6 +398,8 @@ export class ChunkGenerator {
           rubble.scale.set(1.3 * rubbleScale, 0.55 * rubbleScale, 1.1 * rubbleScale);
           rubble.position.set(rx, ry + 0.35, rz);
           rubble.rotation.y = rand() * Math.PI;
+          rubble.matrixAutoUpdate = false;
+          rubble.updateMatrix();
           group.add(rubble);
         }
       }

@@ -15,14 +15,20 @@ import {
 export const CHUNK_SIZE = 256; // 256 x 256 real-world meters per chunk
 
 let activeEarthOrigin: EarthOrigin = DEFAULT_EARTH_ORIGIN;
+let activeEarthOriginVersion: number = 0;
 
 export class WorldCoordinates {
   public static setWorldOrigin(origin: EarthOrigin): void {
     activeEarthOrigin = origin;
+    activeEarthOriginVersion++;
   }
 
   public static getWorldOrigin(): EarthOrigin {
     return activeEarthOrigin;
+  }
+
+  public static getOriginVersion(): number {
+    return activeEarthOriginVersion;
   }
 
   /**

@@ -222,16 +222,16 @@ export const MapModal: React.FC<MapModalProps> = ({
   const safeRadiusPx = (safeZoneRadius / viewSpan) * mapWidth;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4 select-none font-sans">
-      <div className="flex h-[90vh] w-full max-w-5xl flex-col rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl text-neutral-100 overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060a]/82 backdrop-blur-md p-2 sm:p-4 select-none font-sans">
+      <div className="flex h-[90vh] w-full max-w-5xl flex-col rounded-2xl lsr-obsidian-glass lsr-corner-accent shadow-2xl text-[#f5f3ef] overflow-hidden">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-800 px-5 py-3.5 bg-neutral-900/40">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5 bg-white/[0.02]">
           <div className="flex items-center gap-3">
-            <div className="rounded-lg bg-amber-500/10 p-2 border border-amber-500/20 text-amber-400">
+            <div className="rounded-xl bg-[#d4a353]/15 p-2 border border-[#d4a353]/35 text-[#e6be70]">
               {activeTab === 'atlas' ? (
                 <Globe className="h-5 w-5 text-sky-400" />
               ) : activeTab === 'outbreak' ? (
-                <Activity className="h-5 w-5 text-orange-400" />
+                <Activity className="h-5 w-5 text-[#e6be70]" />
               ) : activeTab === 'biomes' ? (
                 <Activity className="h-5 w-5 text-rose-400" />
               ) : (
@@ -240,7 +240,7 @@ export const MapModal: React.FC<MapModalProps> = ({
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-bold tracking-wide">
+                <h2 className="text-base font-display font-bold tracking-[0.04em]">
                   {activeTab === 'atlas'
                     ? 'Real Earth Global Atlas & Outbreak Telemetry'
                     : activeTab === 'outbreak'
@@ -249,11 +249,11 @@ export const MapModal: React.FC<MapModalProps> = ({
                         ? 'Global Outbreak Tracker — 37 Biomes (D3 Live Telemetry)'
                         : 'Topographical World Cartography'}
                 </h2>
-                <span className="rounded bg-neutral-800 px-2 py-0.5 text-xs font-mono text-emerald-400 border border-neutral-700">
-                  {currentBiome.name}
+                <span className="text-xs font-mono text-emerald-400">
+                  · {currentBiome.name}
                 </span>
               </div>
-              <p className="text-xs text-neutral-400 font-mono">
+              <p className="text-xs text-[#949ba8] font-mono tabular-nums">
                 {EarthProjection.formatLatLon(earthLat, earthLon)} · {nearestCityName ? `${nearestCityName} · ` : ''}
                 {countryName} ({continentOrOcean}) · {realElevationMeters}m ASL
               </p>
@@ -262,12 +262,12 @@ export const MapModal: React.FC<MapModalProps> = ({
 
           <div className="flex items-center gap-2">
             {/* Quad Tab Toggle */}
-            <div className="flex flex-wrap rounded-xl border border-neutral-800 bg-neutral-900 p-0.5 text-xs font-semibold">
+            <div className="flex flex-wrap rounded-xl border border-white/10 bg-white/[0.03] p-0.5 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setActiveTab('local')}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 cursor-pointer transition-colors ${
-                  activeTab === 'local' ? 'bg-amber-500 text-neutral-950 font-bold' : 'text-neutral-300 hover:text-white'
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 cursor-pointer transition-colors font-display ${
+                  activeTab === 'local' ? 'lsr-cta-gold text-neutral-950 font-bold' : 'text-[#949ba8] hover:text-[#f5f3ef]'
                 }`}
               >
                 <Compass className="h-3.5 w-3.5" />
@@ -276,8 +276,8 @@ export const MapModal: React.FC<MapModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('atlas')}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 cursor-pointer transition-colors ${
-                  activeTab === 'atlas' ? 'bg-sky-500 text-neutral-950 font-bold' : 'text-neutral-300 hover:text-white'
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 cursor-pointer transition-colors font-display ${
+                  activeTab === 'atlas' ? 'bg-sky-400 text-neutral-950 font-bold' : 'text-[#949ba8] hover:text-[#f5f3ef]'
                 }`}
               >
                 <Globe className="h-3.5 w-3.5" />
@@ -286,8 +286,8 @@ export const MapModal: React.FC<MapModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('outbreak')}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 cursor-pointer transition-colors ${
-                  activeTab === 'outbreak' ? 'bg-orange-500 text-neutral-950 font-bold' : 'text-neutral-300 hover:text-white'
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 cursor-pointer transition-colors font-display ${
+                  activeTab === 'outbreak' ? 'lsr-cta-gold text-neutral-950 font-bold' : 'text-[#949ba8] hover:text-[#f5f3ef]'
                 }`}
               >
                 <Activity className="h-3.5 w-3.5" />
@@ -296,8 +296,8 @@ export const MapModal: React.FC<MapModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('biomes')}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 cursor-pointer transition-colors ${
-                  activeTab === 'biomes' ? 'bg-rose-500 text-neutral-950 font-bold' : 'text-neutral-300 hover:text-white'
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 cursor-pointer transition-colors font-display ${
+                  activeTab === 'biomes' ? 'bg-rose-400 text-neutral-950 font-bold' : 'text-[#949ba8] hover:text-[#f5f3ef]'
                 }`}
               >
                 <Activity className="h-3.5 w-3.5" />
@@ -307,7 +307,8 @@ export const MapModal: React.FC<MapModalProps> = ({
 
             <button
               onClick={onClose}
-              className="rounded-lg p-1.5 hover:bg-neutral-800 transition-colors text-neutral-400 hover:text-white cursor-pointer"
+              className="rounded-xl p-1.5 bg-white/[0.04] border border-white/10 hover:border-[#d4a353]/50 transition-colors text-[#949ba8] hover:text-[#f5f3ef] cursor-pointer"
+              aria-label="Close Map"
             >
               <X className="h-5 w-5" />
             </button>

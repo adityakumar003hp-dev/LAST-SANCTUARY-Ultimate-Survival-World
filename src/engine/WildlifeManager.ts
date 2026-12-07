@@ -67,6 +67,22 @@ export interface WildlifeSpecies {
   vocalPitch?: number;
 }
 
+export interface WildlifeRigCache {
+  legL?: THREE.Object3D;
+  legR?: THREE.Object3D;
+  legBackL?: THREE.Object3D;
+  legBackR?: THREE.Object3D;
+  tailBase?: THREE.Object3D;
+  tailMid?: THREE.Object3D;
+  tailTip?: THREE.Object3D;
+  tailOld?: THREE.Object3D;
+  head?: THREE.Object3D;
+  jaw?: THREE.Object3D;
+  chest?: THREE.Object3D;
+  wingL?: THREE.Object3D;
+  wingR?: THREE.Object3D;
+}
+
 export interface WildlifeAgent {
   id: string;
   species: WildlifeSpecies;
@@ -97,6 +113,7 @@ export interface WildlifeAgent {
   deathTimer?: number;
   infectionStage?: 'normal' | 'stunned' | 'zombie';
   infectionTimer?: number;
+  rigBones?: WildlifeRigCache;
 }
 
 // 40+ dynamic species categorized with realistic trophic links
@@ -671,8 +688,17 @@ const _cullSphere = new THREE.Sphere();
 export class WildlifeManager {
   private scene: THREE.Scene;
   private agents = new Map<string, WildlifeAgent>();
+  private _creaturesCache: WildlifeAgent[] = [];
+  private _creaturesDirty = true;
   public get creatures(): WildlifeAgent[] {
-    return Array.from(this.agents.values());
+    if (this._creaturesDirty) {
+      this._creaturesCache.length = 0;
+      for (const a of this.agents.values()) {
+        this._creaturesCache.push(a);
+      }
+      this._creaturesDirty = false;
+    }
+    return this._creaturesCache;
   }
   private seed: number;
   private spawnClock = 0;
@@ -861,7 +887,8 @@ export class WildlifeManager {
         const shiver = Math.sin(this.particleTimer * 24 + id.charCodeAt(0)) * 0.09;
         a.group.rotation.z = THREE.MathUtils.damp(a.group.rotation.z, 0.22 + shiver, 8, delta);
         a.group.rotation.x = THREE.MathUtils.damp(a.group.rotation.x, 0.16, 6, delta);
-        const head = a.group.getObjectByName('head');
+        const rig = this.getOrCacheRigBones(a);
+        const head = rig.head;
         if (head) {
           head.rotation.x = THREE.MathUtils.damp(head.rotation.x, 0.42, 6, delta);
           head.rotation.y = shiver * 1.6;
@@ -887,7 +914,7 @@ export class WildlifeManager {
       // 4. Locomotion & Physics Integration (throttle offscreen distant non-sprinting wildlife)
       const isOffscreenFar = !a.group.visible && distSqToPlayer > 75 * 75 && !isSprinting;
       if (!isOffscreenFar || (Math.floor(this.particleTimer * 30 + predators + herbivores) % 2 === 0)) {
-        this.applyAgentLocomotion(a, isOffscreenFar ? Math.min(delta * 2, 0.1) : delta);
+        this.applyAgentLocomotion(a, isOffscreenFar ? Math.min(delta * 2, 0.1) : delta, distSqToPlayer < 3025);
       }
     }
 
@@ -1263,11 +1290,34 @@ export class WildlifeManager {
     };
 
     this.agents.set(childId, childAgent);
+    this._creaturesDirty = true;
     soundEngine.playCreatureCall(species.kind === 'bird', (species.vocalPitch || 400) * 1.5); // Cute high-pitch baby chirp
   }
 
+  private getOrCacheRigBones(a: WildlifeAgent): WildlifeRigCache {
+    if (a.rigBones) return a.rigBones;
+    const g = a.group;
+    const rig: WildlifeRigCache = {
+      legL: g.getObjectByName('leg_left'),
+      legR: g.getObjectByName('leg_right'),
+      legBackL: g.getObjectByName('leg_back_l'),
+      legBackR: g.getObjectByName('leg_back_r'),
+      tailBase: g.getObjectByName('tail_base'),
+      tailMid: g.getObjectByName('tail_mid'),
+      tailTip: g.getObjectByName('tail_tip'),
+      tailOld: g.getObjectByName('tail'),
+      head: g.getObjectByName('head'),
+      jaw: g.getObjectByName('jaw'),
+      chest: g.getObjectByName('chest'),
+      wingL: g.getObjectByName('wing_left'),
+      wingR: g.getObjectByName('wing_right'),
+    };
+    a.rigBones = rig;
+    return rig;
+  }
+
   // --- LOCOMOTION & KINEMATICS ---
-  private applyAgentLocomotion(a: WildlifeAgent, delta: number) {
+  private applyAgentLocomotion(a: WildlifeAgent, delta: number, animateLimbs: boolean = true) {
     if (a.state === 'rest' || a.state === 'dead') return;
 
     _tempDir.subVectors(a.target, a.group.position).setY(0);
@@ -1317,11 +1367,12 @@ export class WildlifeManager {
       const flightAlt = 8.0 + Math.sin(this.particleTimer * 1.8 + idPhase + a.group.position.x * 0.08) * 2.5;
       const ground = getTerrainHeight(a.group.position.x, a.group.position.z, this.seed);
       a.group.position.y = Math.max(ground + 0.5, ground + flightAlt);
-      if (a.group.visible) {
+      if (a.group.visible && animateLimbs) {
         const bankTarget = Math.sin(this.particleTimer * 1.4 + idPhase) * (a.state === 'flee' ? 0.34 : 0.20);
         a.group.rotation.z = THREE.MathUtils.damp(a.group.rotation.z, bankTarget, 5, delta);
-        const wingL = a.group.getObjectByName('wing_left');
-        const wingR = a.group.getObjectByName('wing_right');
+        const rig = this.getOrCacheRigBones(a);
+        const wingL = rig.wingL;
+        const wingR = rig.wingR;
         if (wingL && wingR) {
           const flapFreq = a.state === 'flee' || a.state === 'hunt' ? 18.0 : 12.5;
           const flap = Math.sin(this.particleTimer * flapFreq + idPhase) * (a.state === 'flee' ? 0.72 : 0.54);
@@ -1332,9 +1383,10 @@ export class WildlifeManager {
     } else if (a.species.kind === 'aquatic') {
       const ground = getTerrainHeight(a.group.position.x, a.group.position.z, this.seed);
       a.group.position.y = Math.min(-0.35, ground + 0.5) + Math.sin(this.particleTimer * 2.2 + idPhase) * 0.08;
-      if (a.group.visible) {
+      if (a.group.visible && animateLimbs) {
         a.group.rotation.z = Math.sin(this.particleTimer * 4.5 + idPhase) * 0.12;
-        const tailOld = a.group.getObjectByName('tail') || a.group.getObjectByName('tail_base');
+        const rig = this.getOrCacheRigBones(a);
+        const tailOld = rig.tailOld || rig.tailBase;
         if (tailOld) {
           tailOld.rotation.y = Math.sin(this.particleTimer * 9.0 + idPhase) * 0.35;
         }
@@ -1343,24 +1395,15 @@ export class WildlifeManager {
       const ground = getTerrainHeight(a.group.position.x, a.group.position.z, this.seed);
       const isMoving = distToTarget > 0.35;
       a.group.position.y = ground;
-      if (a.group.visible) {
+      if (a.group.visible && animateLimbs) {
         this.animateAgentLimbs(a, isMoving, delta, idPhase);
       }
     }
   }
 
   private animateAgentLimbs(a: WildlifeAgent, isMoving: boolean, _delta: number, idPhase: number = 0) {
-    const legL = a.group.getObjectByName('leg_left');
-    const legR = a.group.getObjectByName('leg_right');
-    const legBackL = a.group.getObjectByName('leg_back_l');
-    const legBackR = a.group.getObjectByName('leg_back_r');
-    const tailBase = a.group.getObjectByName('tail_base');
-    const tailMid = a.group.getObjectByName('tail_mid');
-    const tailTip = a.group.getObjectByName('tail_tip');
-    const tailOld = a.group.getObjectByName('tail');
-    const head = a.group.getObjectByName('head');
-    const jaw = a.group.getObjectByName('jaw');
-    const chest = a.group.getObjectByName('chest');
+    const rig = this.getOrCacheRigBones(a);
+    const { legL, legR, legBackL, legBackR, tailBase, tailMid, tailTip, tailOld, head, jaw, chest } = rig;
 
     const t = this.particleTimer;
 
@@ -1521,6 +1564,7 @@ export class WildlifeManager {
     };
 
     this.agents.set(id, agent);
+    this._creaturesDirty = true;
   }
 
   // --- BIOLOGICAL SCANNER DOSSIER API ---
@@ -2437,6 +2481,7 @@ export class WildlifeManager {
       }
     });
     this.agents.delete(id);
+    this._creaturesDirty = true;
   }
 
   public updateFrustumCulling(frustum: THREE.Frustum, camPos: THREE.Vector3) {
@@ -2466,6 +2511,7 @@ export class WildlifeManager {
       this.disposeAgent(id, a);
     }
     this.agents.clear();
+    this._creaturesDirty = true;
     this.scene.remove(this.particleGroup);
   }
 }

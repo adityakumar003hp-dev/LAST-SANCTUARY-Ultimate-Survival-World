@@ -19,7 +19,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
       <button
         type="button"
         onClick={install}
-        className={`flex items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+        className={`lsr-btn-obsidian flex items-center justify-center gap-2 rounded-xl border-[#e5b963]/40 text-[#f4d58d] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
           compact ? 'px-3 py-2 text-xs' : 'w-full py-2.5 px-4 text-xs sm:text-sm'
         }`}
       >
@@ -35,11 +35,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className={`flex items-center justify-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/80 hover:bg-neutral-800 text-neutral-300 font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+          className={`lsr-btn-obsidian flex items-center justify-center gap-2 rounded-xl font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
             compact ? 'px-3 py-2 text-xs' : 'w-full py-2.5 px-4 text-xs sm:text-sm'
           }`}
         >
-          <Smartphone className="h-4 w-4 text-amber-400 shrink-0" />
+          <Smartphone className="h-4 w-4 text-[#e5b963] shrink-0" />
           <span>Install on iOS</span>
         </button>
 
