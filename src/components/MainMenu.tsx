@@ -20,10 +20,20 @@ import {
   ArrowRight,
   Compass,
   ChevronDown,
+  Edit3,
+  UserCheck,
 } from 'lucide-react';
 import { Difficulty, EarthOriginConfig, GameMode, SandboxSettings, SaveSlotMetadata } from '../types/game';
+import { AuthUser, SurvivorProfileData } from '../types/auth';
+import type { ProfileTabId } from './SurvivorProfileModal';
 import { REAL_WORLD_START_REGIONS, EarthProjection } from '../engine/geo/EarthProjection';
-import { getAllSaveSlots, deleteSaveSlot, downloadSaveSlotJson, validateAndImportSaveJson } from '../utils/storage';
+import {
+  getAllSaveSlots,
+  deleteSaveSlot,
+  downloadSaveSlotJson,
+  validateAndImportSaveJson,
+  renameSaveSlot,
+} from '../utils/storage';
 import { getLeaderboardRuns, LeaderboardEntry } from '../utils/blueprintShare';
 import { soundEngine } from '../utils/audio';
 import { seedAllVerificationTestSaves } from '../utils/checkpointTestSaves';
@@ -48,6 +58,10 @@ interface MainMenuProps {
   onLoadSaveSlot: (slotId: string) => void;
   onOpenAchievements?: () => void;
   onOpenCompendium?: () => void;
+  onOpenProfile?: (tab?: ProfileTabId) => void;
+  onSaveSlotsChanged?: (hasSaves: boolean) => void;
+  currentUser?: AuthUser | null;
+  survivorProfile?: SurvivorProfileData | null;
   hasContinue: boolean;
   isLaunching?: boolean;
   launchError?: string | null;
@@ -60,6 +74,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onLoadSaveSlot,
   onOpenAchievements,
   onOpenCompendium,
+  onOpenProfile,
+  onSaveSlotsChanged,
+  currentUser = null,
+  survivorProfile = null,
   hasContinue,
   isLaunching = false,
   launchError = null,
@@ -74,6 +92,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const [leaderboardRuns, setLeaderboardRuns] = useState<LeaderboardEntry[]>([]);
   const [saveSlots, setSaveSlots] = useState<SaveSlotMetadata[]>([]);
   const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<SaveSlotMetadata | null>(null);
+  const [renamingSlotId, setRenamingSlotId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const [isSeedingTestSaves, setIsSeedingTestSaves] = useState(false);
   const [saveStatus, setSaveStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -83,7 +103,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const [vistaImgFailed, setVistaImgFailed] = useState(false);
 
   // New Game Form
-  const [characterName, setCharacterName] = useState('Survivor');
+  const [characterName, setCharacterName] = useState(
+    survivorProfile?.designation || currentUser?.username || 'Survivor'
+  );
   const [difficulty, setDifficulty] = useState<Difficulty>('standard');
   const [gameMode, setGameMode] = useState<GameMode>('survival');
   const [seed, setSeed] = useState(42);
@@ -101,11 +123,20 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   useEffect(() => {
     loadSlots();
     setLeaderboardRuns(getLeaderboardRuns());
-  }, []);
+  }, [currentUser?.userId]);
+
+  useEffect(() => {
+    if (survivorProfile?.designation) {
+      setCharacterName(survivorProfile.designation);
+    } else if (currentUser?.username) {
+      setCharacterName(currentUser.username);
+    }
+  }, [survivorProfile?.designation, currentUser?.username]);
 
   const loadSlots = async () => {
     const slots = await getAllSaveSlots();
     setSaveSlots(slots);
+    onSaveSlotsChanged?.(slots.length > 0);
   };
 
   const handleLaunchNew = () => {
@@ -203,27 +234,51 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           </a>
         </nav>
 
-        {/* Zone 3: Primary Owner Portal Action */}
+        {/* Zone 3: Active Survivor Profile & Security Portal */}
         <div className="flex items-center shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playUIClick();
-              setShowOwnerVault(true);
-            }}
-            aria-label="Open Owner Aditya Encrypted Vault"
-            title="Open Owner Vault (Password Protected)"
-            className="lsr-btn-obsidian inline-flex items-center gap-2 rounded-lg px-3 sm:px-3.5 py-2 text-[10px] sm:text-xs font-mono font-semibold tracking-[0.12em] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <span className="inline-flex h-2.5 w-3.5 overflow-hidden rounded-[2px] border border-white/25 shrink-0 flex-col">
-              <span className="h-1/3 w-full bg-[#FF9933]" />
-              <span className="h-1/3 w-full bg-white" />
-              <span className="h-1/3 w-full bg-[#138808]" />
-            </span>
-            <span className="text-[#f4d58d] hidden sm:inline">OWNER-ADITYA · MADE IN INDIA</span>
-            <span className="text-[#f4d58d] sm:hidden">OWNER VAULT</span>
-            <Lock className="h-3 w-3 text-[#e5b963]/80 shrink-0" />
-          </button>
+          {currentUser && onOpenProfile ? (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUIClick();
+                onOpenProfile('overview');
+              }}
+              aria-label="Open Survivor Profile and Account Security"
+              title={`${currentUser.username} (${currentUser.userId})`}
+              className="lsr-btn-obsidian inline-flex items-center gap-2 rounded-lg px-3 sm:px-3.5 py-2 text-[10px] sm:text-xs font-mono font-semibold tracking-[0.06em] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <UserCheck className="h-3.5 w-3.5 text-[#e5b963] shrink-0" />
+              <span className="text-white truncate max-w-[120px] sm:max-w-[160px]">
+                {survivorProfile?.designation || currentUser.username}
+              </span>
+              <span className="hidden md:inline text-[#f4d58d]">· {currentUser.userId}</span>
+              {currentUser.isGuest && (
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] text-amber-300">
+                  GUEST
+                </span>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUIClick();
+                setShowOwnerVault(true);
+              }}
+              aria-label="Open Owner Aditya Encrypted Vault"
+              title="Open Owner Vault (Password Protected)"
+              className="lsr-btn-obsidian inline-flex items-center gap-2 rounded-lg px-3 sm:px-3.5 py-2 text-[10px] sm:text-xs font-mono font-semibold tracking-[0.12em] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span className="inline-flex h-2.5 w-3.5 overflow-hidden rounded-[2px] border border-white/25 shrink-0 flex-col">
+                <span className="h-1/3 w-full bg-[#FF9933]" />
+                <span className="h-1/3 w-full bg-white" />
+                <span className="h-1/3 w-full bg-[#138808]" />
+              </span>
+              <span className="text-[#f4d58d] hidden sm:inline">OWNER-ADITYA · MADE IN INDIA</span>
+              <span className="text-[#f4d58d] sm:hidden">OWNER VAULT</span>
+              <Lock className="h-3 w-3 text-[#e5b963]/80 shrink-0" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -240,6 +295,25 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <span>37 Earth Biomes</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
               <span>WGS-84 Telemetry</span>
+              <span aria-hidden="true" className="text-slate-500">·</span>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUIClick();
+                  setShowOwnerVault(true);
+                }}
+                aria-label="Open Owner Aditya Encrypted Vault"
+                title="Open Owner Vault (Password Protected)"
+                className="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold tracking-[0.08em] text-[#f4d58d] hover:text-white transition-colors cursor-pointer"
+              >
+                <span className="inline-flex h-2.5 w-3.5 overflow-hidden rounded-[2px] border border-white/25 shrink-0 flex-col">
+                  <span className="h-1/3 w-full bg-[#FF9933]" />
+                  <span className="h-1/3 w-full bg-white" />
+                  <span className="h-1/3 w-full bg-[#138808]" />
+                </span>
+                <span>OWNER-ADITYA, MADE IN INDIA</span>
+                <Lock className="h-3 w-3 text-[#e5b963]/80" />
+              </button>
             </div>
 
             <h1
@@ -390,6 +464,32 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
               {/* Clean Metrics & Archive Access */}
               <div className="flex flex-1 flex-col justify-between gap-4 p-5">
+                {currentUser && onOpenProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUIClick();
+                      onOpenProfile('overview');
+                    }}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[#e5b963]/30 bg-[#e5b963]/8 px-3.5 py-2.5 text-left hover:border-[#e5b963]/60 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[#e5b963]">
+                        {currentUser.isGuest ? 'Temporary Guest Identity' : 'Active Survivor Dossier'}
+                      </div>
+                      <div className="text-xs font-bold text-white truncate mt-0.5">
+                        {survivorProfile?.designation || currentUser.username}{' '}
+                        <span className="font-mono font-normal text-slate-400">
+                          · {currentUser.userId}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-mono text-[#f4d58d] shrink-0">
+                      Profile →
+                    </span>
+                  </button>
+                )}
+
                 <div className="grid grid-cols-3 gap-3 text-center tabular-nums">
                   <div className="py-1">
                     <div className="font-display text-lg font-bold text-white">37</div>
@@ -932,7 +1032,40 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   >
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-sm text-white">{slot.name}</span>
+                        {renamingSlotId === slot.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              maxLength={64}
+                              className="rounded-lg border border-[#e5b963]/50 bg-[#04060a] px-2.5 py-1 text-xs text-white focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const trimmed = renameDraft.trim();
+                                if (!trimmed) return;
+                                await renameSaveSlot(slot.id, trimmed);
+                                setRenamingSlotId(null);
+                                await loadSlots();
+                                setSaveStatus({ type: 'success', text: `Renamed save to "${trimmed}".` });
+                              }}
+                              className="rounded-lg bg-[#e5b963] px-2.5 py-1 text-[11px] font-bold text-[#090b10] cursor-pointer"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRenamingSlotId(null)}
+                              className="rounded-lg bg-white/10 px-2 py-1 text-[11px] text-slate-300 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="font-bold text-sm text-white">{slot.name}</span>
+                        )}
                         {slot.isFreeExploration ? (
                           <span className="text-[11px] font-mono text-sky-300">
                             · Free Exploration
@@ -977,6 +1110,17 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                         className="lsr-cta-gold rounded-lg px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
                       >
                         Load
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingSlotId(slot.id);
+                          setRenameDraft(slot.name);
+                        }}
+                        className="rounded-lg p-2 text-slate-400 hover:text-[#f4d58d] hover:bg-white/10 cursor-pointer transition-colors"
+                        title="Rename Save Slot"
+                      >
+                        <Edit3 className="h-4 w-4" />
                       </button>
                       <button
                         type="button"

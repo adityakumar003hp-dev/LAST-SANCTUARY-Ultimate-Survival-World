@@ -88,7 +88,22 @@ import { Orion9TerminalModal } from './components/Orion9TerminalModal';
 import type { Orion9TerminalSnapshot } from './engine/world/Orion9Types';
 import { CornerMinimap } from './components/CornerMinimap';
 import { ArmoryCatalogItem } from './data/armoryCatalog';
-import { loadGameFromSlot, getAllSaveSlots } from './utils/storage';
+import { loadGameFromSlot, getAllSaveSlots, setActiveAccountStorageScope } from './utils/storage';
+import { fetchAuthSession, fetchCurrentPolicy } from './utils/authClient';
+import { buildProfilePatchFromSave, syncLiveProfileToServer } from './utils/profileSync';
+import type {
+  ActiveSessionInfo,
+  AuthSessionSnapshot,
+  AuthUser,
+  OnboardingStage,
+  PolicyDocument,
+  PolicyStatus,
+  SurvivorProfileData,
+} from './types/auth';
+import { StartupSplashScreen } from './components/StartupSplashScreen';
+import { PrivacyPolicyScreen } from './components/PrivacyPolicyScreen';
+import { AuthPortalScreen } from './components/AuthPortalScreen';
+import { SurvivorProfileModal } from './components/SurvivorProfileModal';
 import { soundEngine } from './utils/audio';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { BIOMES } from './engine/world/BiomeGenerator';
@@ -131,6 +146,20 @@ const BlueprintManagerModal = lazy(() =>
 const SETTINGS_STORAGE_KEY = 'last_sanctuary_settings_v1';
 
 export default function App() {
+  const [onboardingStage, setOnboardingStage] = useState<OnboardingStage>('startup');
+  const [bootstrapReady, setBootstrapReady] = useState(false);
+  const [bootstrapStatus, setBootstrapStatus] = useState('Verifying Sanctuary policy & identity session...');
+  const [policyDoc, setPolicyDoc] = useState<PolicyDocument | null>(null);
+  const [policyStatus, setPolicyStatus] = useState<PolicyStatus>({
+    policyVersion: '2026-12-08',
+    accepted: false,
+    acceptedAt: null,
+    requiresRenewal: true,
+  });
+  const [authSession, setAuthSession] = useState<AuthSessionSnapshot | null>(null);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isPolicyReviewOpen, setIsPolicyReviewOpen] = useState(false);
+
   const [gameState, setGameState] = useState<'menu' | 'playing' | 'gameover'>('menu');
   const [hasContinue, setHasContinue] = useState(false);
 
@@ -343,6 +372,11 @@ export default function App() {
   statsRef.current = stats;
   const dayCountRef = useRef(dayCount);
   dayCountRef.current = dayCount;
+  const authSessionRef = useRef(authSession);
+  authSessionRef.current = authSession;
+  const careerStatsRef = useRef(careerStats);
+  careerStatsRef.current = careerStats;
+  const lastProfilePlaySyncMsRef = useRef<number>(Date.now());
 
   // Performance Diagnostics Overlay & Graphics Manager Modal
   const [isPerfOpen, setIsPerfOpen] = useState(false);
@@ -490,11 +524,194 @@ export default function App() {
     );
   }, [gameState, dayCount, stats.level, quests]);
 
-  // Check for existing save on mount & auto-save synchronously if tab closes during active play
+  // Bootstrap Auth Session & Privacy Policy Status cleanly before loading 3D world
   useEffect(() => {
-    getAllSaveSlots().then((slots) => {
-      if (slots.length > 0) setHasContinue(true);
+    let active = true;
+    (async () => {
+      try {
+        const [policyRes, sessionRes] = await Promise.all([
+          fetchCurrentPolicy().catch(() => null),
+          fetchAuthSession().catch(() => null),
+        ]);
+        if (!active) return;
+
+        if (policyRes) {
+          setPolicyDoc(policyRes.policy);
+          setPolicyStatus({
+            policyVersion: policyRes.policyVersion,
+            accepted: policyRes.accepted,
+            acceptedAt: policyRes.acceptedAt,
+            requiresRenewal: policyRes.requiresRenewal,
+          });
+        }
+
+        if (sessionRes) {
+          setAuthSession(sessionRes);
+          if (!policyRes && sessionRes.policy) {
+            setPolicyStatus(sessionRes.policy);
+          } else if (policyRes && sessionRes.policy && sessionRes.policy.accepted) {
+            setPolicyStatus((prev) => ({
+              ...prev,
+              accepted: sessionRes.policy.accepted || prev.accepted,
+              acceptedAt: sessionRes.policy.acceptedAt || prev.acceptedAt,
+              requiresRenewal: sessionRes.policy.requiresRenewal && prev.requiresRenewal,
+            }));
+          }
+
+          if (sessionRes.authenticated && sessionRes.user) {
+            setActiveAccountStorageScope({
+              userId: sessionRes.user.userId,
+              isGuest: sessionRes.user.isGuest,
+              isAuthenticated: true,
+            });
+            survivorNameRef.current = sessionRes.profile?.designation || sessionRes.user.username;
+            const slots = await getAllSaveSlots();
+            if (active) setHasContinue(slots.length > 0);
+            setBootstrapStatus('Authenticated Survivor Dossier synchronized.');
+          } else {
+            setActiveAccountStorageScope({
+              userId: 'unauthenticated',
+              isGuest: true,
+              isAuthenticated: false,
+            });
+            setHasContinue(false);
+            setBootstrapStatus('Ready for Sanctuary Privacy Charter & Authentication.');
+          }
+        } else {
+          setActiveAccountStorageScope({
+            userId: 'unauthenticated',
+            isGuest: true,
+            isAuthenticated: false,
+          });
+          setBootstrapStatus('Security handshake complete.');
+        }
+      } finally {
+        if (active) setBootstrapReady(true);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleStartupComplete = useCallback(() => {
+    const needsPolicy = !policyStatus.accepted || policyStatus.requiresRenewal;
+    if (needsPolicy) {
+      setOnboardingStage('privacy');
+      return;
+    }
+    if (!authSession?.authenticated || !authSession.user) {
+      setOnboardingStage('auth');
+      return;
+    }
+    setOnboardingStage('profile');
+  }, [policyStatus.accepted, policyStatus.requiresRenewal, authSession]);
+
+  const handlePolicyAccepted = useCallback(
+    async (acceptedAtIso: string, version: string) => {
+      setPolicyStatus({
+        policyVersion: version,
+        accepted: true,
+        acceptedAt: acceptedAtIso,
+        requiresRenewal: false,
+      });
+      if (isPolicyReviewOpen) {
+        setIsPolicyReviewOpen(false);
+        return;
+      }
+      if (authSession?.authenticated && authSession.user) {
+        setOnboardingStage('profile');
+      } else {
+        setOnboardingStage('auth');
+      }
+    },
+    [authSession, isPolicyReviewOpen]
+  );
+
+  const handleAuthenticated = useCallback(async (snapshot: AuthSessionSnapshot) => {
+    setAuthSession(snapshot);
+    setPolicyStatus(snapshot.policy);
+    if (snapshot.user) {
+      setActiveAccountStorageScope({
+        userId: snapshot.user.userId,
+        isGuest: snapshot.user.isGuest,
+        isAuthenticated: true,
+      });
+      survivorNameRef.current = snapshot.profile?.designation || snapshot.user.username;
+      const slots = await getAllSaveSlots();
+      setHasContinue(slots.length > 0);
+    }
+    setOnboardingStage('profile');
+  }, []);
+
+  const handleProfileUpdated = useCallback(
+    (nextProfile: SurvivorProfileData, nextSessions?: ActiveSessionInfo[]) => {
+      survivorNameRef.current = nextProfile.designation || survivorNameRef.current;
+      setAuthSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              profile: nextProfile,
+              activeSessions: nextSessions ?? prev.activeSessions,
+            }
+          : prev
+      );
+    },
+    []
+  );
+
+  const handleUserUpgraded = useCallback(
+    async (nextUser: AuthUser, nextProfile: SurvivorProfileData) => {
+      setActiveAccountStorageScope({
+        userId: nextUser.userId,
+        isGuest: nextUser.isGuest,
+        isAuthenticated: true,
+      });
+      survivorNameRef.current = nextProfile.designation || nextUser.username;
+      const freshSession = await fetchAuthSession().catch(() => null);
+      if (freshSession) {
+        setAuthSession(freshSession);
+      } else {
+        setAuthSession((prev) =>
+          prev ? { ...prev, user: nextUser, profile: nextProfile } : prev
+        );
+      }
+      const slots = await getAllSaveSlots();
+      setHasContinue(slots.length > 0);
+    },
+    []
+  );
+
+  const handleLoggedOut = useCallback(() => {
+    launchSeqRef.current += 1;
+    isLaunchingRef.current = false;
+    if (engineRef.current) {
+      engineRef.current.dispose();
+      engineRef.current = null;
+    }
+    setIsPauseOpen(false);
+    setIsProfileModalOpen(false);
+    setGameState('menu');
+    setHasContinue(false);
+    setActiveAccountStorageScope({
+      userId: 'unauthenticated',
+      isGuest: true,
+      isAuthenticated: false,
     });
+    setAuthSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            authenticated: false,
+            user: null,
+            session: null,
+            activeSessions: [],
+            profile: null,
+          }
+        : null
+    );
+    setOnboardingStage('auth');
   }, []);
 
   useEffect(() => {
@@ -776,6 +993,28 @@ export default function App() {
           setHasContinue(true);
           setAutoSaveToast(`Checkpoint Saved · Day ${info.dayCount} ${info.timeString}`);
           setTimeout(() => setAutoSaveToast(null), 3200);
+          if (authSessionRef.current?.authenticated) {
+            const nowMs = Date.now();
+            const deltaSec = Math.max(0, Math.round((nowMs - lastProfilePlaySyncMsRef.current) / 1000));
+            lastProfilePlaySyncMsRef.current = nowMs;
+            loadGameFromSlot(info.slotId)
+              .then((saved) => {
+                if (!saved) return null;
+                const patch = buildProfilePatchFromSave(
+                  saved,
+                  authSessionRef.current?.profile ?? null,
+                  careerStatsRef.current,
+                  deltaSec
+                );
+                return syncLiveProfileToServer(patch);
+              })
+              .then((updatedProfile) => {
+                if (updatedProfile) {
+                  setAuthSession((prev) => (prev ? { ...prev, profile: updatedProfile } : prev));
+                }
+              })
+              .catch(() => undefined);
+          }
         },
         onOpenDialogue: (dialogue: SurvivorDialogue) => setActiveDialogue(dialogue),
         onVehicleChange: (veh: VehicleState | null, speed: number) => {
@@ -996,7 +1235,10 @@ export default function App() {
             soundEngine.setVolumes(settings.masterVolume, settings.sfxVolume, settings.musicVolume);
             engine.setPaused(false);
             engineRef.current = engine;
+            lastProfilePlaySyncMsRef.current = Date.now();
             setIsPauseOpen(false);
+            setIsProfileModalOpen(false);
+            setOnboardingStage('menu');
             setIsLaunching(false);
             isLaunchingRef.current = false;
             setGameState('playing');
@@ -1311,6 +1553,8 @@ export default function App() {
     isExtractionVictoryOpen ||
     isEndingModalOpen ||
     isGraphicsManagerOpen ||
+    isProfileModalOpen ||
+    isPolicyReviewOpen ||
     !!activeDialogue ||
     !!activeFriendModal ||
     !!openChestStructure;
@@ -2176,18 +2420,123 @@ export default function App() {
       {/* Three.js Isolated Canvas Mount (Persistent Ref) */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 
-      {/* Title / Main Menu */}
-      {gameState === 'menu' && (
+      {/* 1. Startup Animation Gate */}
+      {gameState === 'menu' && onboardingStage === 'startup' && (
+        <StartupSplashScreen
+          bootstrapReady={bootstrapReady}
+          statusLabel={bootstrapStatus}
+          onComplete={handleStartupComplete}
+        />
+      )}
+
+      {/* 2. Privacy Policy & Charter Screen */}
+      {gameState === 'menu' && onboardingStage === 'privacy' && policyDoc && (
+        <PrivacyPolicyScreen
+          policy={policyDoc}
+          policyStatus={policyStatus}
+          onAccepted={handlePolicyAccepted}
+        />
+      )}
+
+      {/* 3. Custom Cryptographic User Authentication Portal */}
+      {gameState === 'menu' && onboardingStage === 'auth' && (
+        <AuthPortalScreen
+          policyStatus={policyStatus}
+          onAuthenticated={handleAuthenticated}
+          onOpenPrivacyPolicy={() => setIsPolicyReviewOpen(true)}
+        />
+      )}
+
+      {/* 4. Dedicated Onboarding Survivor Profile Gate */}
+      {gameState === 'menu' &&
+        onboardingStage === 'profile' &&
+        authSession?.authenticated &&
+        authSession.user &&
+        authSession.profile && (
+          <SurvivorProfileModal
+            isOpen={true}
+            isOnboardingGate={true}
+            user={authSession.user}
+            profile={authSession.profile}
+            activeSessions={authSession.activeSessions ?? []}
+            policyStatus={policyStatus}
+            onProfileUpdated={handleProfileUpdated}
+            onUserUpgraded={handleUserUpgraded}
+            onLoggedOut={handleLoggedOut}
+            onProceedToMenu={() => setOnboardingStage('menu')}
+            onLoadSaveSlot={(slotId) => {
+              setOnboardingStage('menu');
+              loadSaveSlot(slotId);
+            }}
+            onStartNewGame={() => setOnboardingStage('menu')}
+            onOpenPrivacyPolicy={() => setIsPolicyReviewOpen(true)}
+          />
+        )}
+
+      {/* 5. Title / Existing Main Menu */}
+      {gameState === 'menu' && onboardingStage === 'menu' && (
         <MainMenu
           onStartNewGame={startNewGame}
           onContinueGame={continueGame}
           onLoadSaveSlot={loadSaveSlot}
           onOpenAchievements={() => setIsAchievementsOpen(true)}
           onOpenCompendium={() => setIsCompendiumOpen(true)}
+          onOpenProfile={() => setIsProfileModalOpen(true)}
+          onSaveSlotsChanged={(hasSaves) => setHasContinue(hasSaves)}
+          currentUser={authSession?.user ?? null}
+          survivorProfile={authSession?.profile ?? null}
           hasContinue={hasContinue}
           isLaunching={isLaunching}
           launchError={launchError}
           onDismissError={() => setLaunchError(null)}
+        />
+      )}
+
+      {/* On-Demand Survivor Profile Dashboard (From Main Menu or Pause Menu) */}
+      {isProfileModalOpen &&
+        authSession?.authenticated &&
+        authSession.user &&
+        authSession.profile && (
+          <SurvivorProfileModal
+            isOpen={isProfileModalOpen}
+            isOnboardingGate={false}
+            user={authSession.user}
+            profile={authSession.profile}
+            activeSessions={authSession.activeSessions ?? []}
+            policyStatus={policyStatus}
+            onProfileUpdated={handleProfileUpdated}
+            onUserUpgraded={handleUserUpgraded}
+            onLoggedOut={handleLoggedOut}
+            onProceedToMenu={() => {
+              setIsProfileModalOpen(false);
+              setOnboardingStage('menu');
+            }}
+            onLoadSaveSlot={(slotId) => {
+              setIsProfileModalOpen(false);
+              loadSaveSlot(slotId);
+            }}
+            onStartNewGame={() => {
+              setIsProfileModalOpen(false);
+              setOnboardingStage('menu');
+            }}
+            onOpenPrivacyPolicy={() => setIsPolicyReviewOpen(true)}
+            onClose={() => {
+              setIsProfileModalOpen(false);
+              if (gameState === 'playing' && engineRef.current) {
+                engineRef.current.setPaused(false);
+              }
+            }}
+          />
+        )}
+
+      {/* Review-Mode Privacy Policy Modal */}
+      {isPolicyReviewOpen && policyDoc && (
+        <PrivacyPolicyScreen
+          policy={policyDoc}
+          policyStatus={policyStatus}
+          reviewOnly={true}
+          onAccepted={handlePolicyAccepted}
+          onCloseReview={() => setIsPolicyReviewOpen(false)}
         />
       )}
 
@@ -3037,6 +3386,14 @@ export default function App() {
                 if (engineRef.current) engineRef.current.setPaused(false);
                 setIsGraphicsManagerOpen(true);
               }}
+              onOpenProfile={
+                authSession?.authenticated
+                  ? () => {
+                      setIsPauseOpen(false);
+                      setIsProfileModalOpen(true);
+                    }
+                  : undefined
+              }
             />
           )}
 

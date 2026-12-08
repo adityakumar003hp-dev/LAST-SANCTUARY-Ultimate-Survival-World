@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { AuthDatabase, loadOrInitServerSecrets } from './server/authDb';
+import { createAuthRouter } from './server/authRoutes';
 
 interface OwnerVaultPayload {
   projectName: string;
@@ -64,10 +66,11 @@ const RATE_LOCK_MS = 5 * 60 * 1000;
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const VAULT_FILE_PATH = path.resolve(DATA_DIR, 'owner-vault.enc.json');
+const AUTH_DB_PATH = path.resolve(DATA_DIR, 'last-sanctuary.sqlite');
 
-const SESSION_SIGNING_KEY: Buffer = process.env.SESSION_SECRET?.trim()
-  ? crypto.createHash('sha256').update(process.env.SESSION_SECRET.trim()).digest()
-  : crypto.randomBytes(32);
+const SERVER_SECRETS = loadOrInitServerSecrets(DATA_DIR);
+const SESSION_SIGNING_KEY: Buffer = SERVER_SECRETS.sessionSigningKey;
+const authDb = new AuthDatabase(AUTH_DB_PATH, SERVER_SECRETS.keyLookupPepper);
 
 const activeSessions = new Map<string, ActiveSession>();
 const revokedTokens = new Map<string, number>();
@@ -405,8 +408,12 @@ function requireAuth(
 
 async function startServer(): Promise<void> {
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '64kb' }));
+  app.use('/api/saves', express.json({ limit: '16mb' }));
+  app.use(express.json({ limit: '256kb' }));
+
+  app.use('/api', createAuthRouter(authDb, SESSION_SIGNING_KEY));
 
   app.use('/api/owner-vault', (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');

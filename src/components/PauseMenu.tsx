@@ -20,6 +20,7 @@ import {
   Upload,
   BookMarked,
   Camera,
+  UserCheck,
 } from 'lucide-react';
 import {
   GameSettings,
@@ -66,6 +67,7 @@ interface PauseMenuProps {
   currentWeather?: WeatherType;
   onForceWeather?: (weather: WeatherType | 'auto') => void;
   onOpenGraphicsManager?: () => void;
+  onOpenProfile?: () => void;
 }
 
 interface QualityModeOption {
@@ -145,6 +147,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
   currentWeather = 'clear',
   onForceWeather,
   onOpenGraphicsManager,
+  onOpenProfile,
 }) => {
   const [activeTab, setActiveTab] = useState<'main' | 'picture_quality' | 'settings' | 'controls' | 'save_slots'>('main');
   const [controlsCategory, setControlsCategory] = useState<'mobile' | 'desktop'>('desktop');
@@ -368,6 +371,20 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                 >
                   <Award className="h-4 w-4 text-[#e6be70]" />
                   <span>Achievements &amp; Survival Summary</span>
+                </button>
+              )}
+
+              {onOpenProfile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUIClick();
+                    onOpenProfile();
+                  }}
+                  className="flex items-center justify-center gap-2 rounded-xl lsr-btn-obsidian py-2.5 sm:py-3 text-sm font-semibold transition-all cursor-pointer"
+                >
+                  <UserCheck className="h-4 w-4 text-[#e6be70]" />
+                  <span>Survivor Profile &amp; Account Security</span>
                 </button>
               )}
 
