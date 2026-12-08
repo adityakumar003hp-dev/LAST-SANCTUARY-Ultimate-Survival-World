@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
-import { AuthDatabase, loadOrInitServerSecrets } from '../server/authDb';
-import { createAuthRouter } from '../server/authRoutes';
+import { AuthDatabase, loadOrInitServerSecrets } from '../server/authDb.ts';
+import { createAuthRouter } from '../server/authRoutes.ts';
 
 class CookieJar {
   private cookies = new Map<string, string>();
@@ -125,22 +125,32 @@ async function runSuite() {
     assert.ok(Date.parse(acceptA.json.acceptedAt) > 0);
     pass('1. Privacy Policy versioned fetch & timestamped acceptance');
 
-    // 2. Account registration + immutable SRV ID + unique CSPRNG 256-digit keys
+    // 2. Account registration (email + username + password) + immutable SRV ID + unique 256-digit keys
     const regA = await apiCall(srv.baseUrl, jarA, 'POST', '/api/auth/register', {
+      email: 'alpha@sanctuary.world',
       username: 'vanguard_alpha',
       password: 'AlphaPassword!99',
       policyAccepted: true,
     });
     assert.equal(regA.status, 201);
     assert.match(regA.json.user.userId, /^SRV-[A-Z0-9]+$/);
+    assert.equal(regA.json.user.email, 'alpha@sanctuary.world');
     assert.match(regA.json.accountKeyOnce, /^[0-9]{256}$/);
+    assert.equal(regA.json.credentialHistory.length, 1);
+    assert.equal(regA.json.credentialHistory[0].eventType, 'issued');
     const keyA: string = regA.json.accountKeyOnce;
     const userIdA: string = regA.json.user.userId;
+
+    // Backup confirmation timestamp
+    const confA = await apiCall(srv.baseUrl, jarA, 'POST', '/api/auth/confirm-credential-backup', {});
+    assert.equal(confA.status, 200);
+    assert.ok(Date.parse(confA.json.confirmedAt) > 0);
 
     await apiCall(srv.baseUrl, jarB, 'POST', '/api/policy/accept', {
       version: pol1.json.policyVersion,
     });
     const regB = await apiCall(srv.baseUrl, jarB, 'POST', '/api/auth/register', {
+      email: 'bravo@sanctuary.world',
       username: 'ranger_bravo',
       password: 'BravoPassword!88',
       policyAccepted: true,
@@ -149,7 +159,7 @@ async function runSuite() {
     assert.match(regB.json.accountKeyOnce, /^[0-9]{256}$/);
     assert.notEqual(regB.json.user.userId, userIdA);
     assert.notEqual(regB.json.accountKeyOnce, keyA);
-    pass('2. New account registration, immutable SRV ID & unique 256-digit keys');
+    pass('2. Email+Username registration, immutable SRV ID, backup confirmation & 256-digit keys');
 
     // 3. Exact 256-digit key length/character validation
     for (const badKey of [keyA.slice(0, 255), `${keyA}0`, `${keyA.slice(0, 255)}a`, 'not-a-key']) {
@@ -160,44 +170,67 @@ async function runSuite() {
     }
     pass('3. Strict 256-digit numeric validation rejects 255/257/non-digit keys');
 
-    // 4. Duplicate username rejection
-    const dupRes = await apiCall(srv.baseUrl, new CookieJar(), 'POST', '/api/auth/register', {
+    // 4. Case-insensitive duplicate username & duplicate email rejection
+    const dupUser = await apiCall(srv.baseUrl, new CookieJar(), 'POST', '/api/auth/register', {
+      email: 'unique-other@sanctuary.world',
       username: 'Vanguard_Alpha',
       password: 'AnotherPassword!11',
       policyAccepted: true,
     });
-    assert.equal(dupRes.status, 409);
-    pass('4. Case-insensitive duplicate username rejection (HTTP 409)');
+    assert.equal(dupUser.status, 409);
 
-    // 5. Password login + invalid password rejection
+    const dupEmail = await apiCall(srv.baseUrl, new CookieJar(), 'POST', '/api/auth/register', {
+      email: 'ALPHA@sanctuary.world',
+      username: 'distinct_handle',
+      password: 'AnotherPassword!11',
+      policyAccepted: true,
+    });
+    assert.equal(dupEmail.status, 409);
+    pass('4. Case-insensitive duplicate username and duplicate email rejection (HTTP 409)');
+
+    // 5. Email or Username + Password login + invalid password rejection
     const badLogin = await apiCall(srv.baseUrl, new CookieJar(), 'POST', '/api/auth/login', {
-      username: 'vanguard_alpha',
+      identifier: 'vanguard_alpha',
       password: 'WrongPassword!00',
     });
     assert.equal(badLogin.status, 401);
 
-    const loginA2 = await apiCall(srv.baseUrl, jarA2, 'POST', '/api/auth/login', {
-      username: 'vanguard_alpha',
+    const loginByEmail = await apiCall(srv.baseUrl, jarA2, 'POST', '/api/auth/login', {
+      identifier: 'alpha@sanctuary.world',
       password: 'AlphaPassword!99',
     });
-    assert.equal(loginA2.status, 200);
-    assert.equal(loginA2.json.user.userId, userIdA);
+    assert.equal(loginByEmail.status, 200);
+    assert.equal(loginByEmail.json.user.userId, userIdA);
     assert.ok(jarA2.getCookie('lsr_session')?.startsWith('lsr_tok_'));
-    pass('5. Password login verification & HttpOnly session cookie issuance');
 
-    // 6. 256-digit account-key login
+    const loginByUsername = await apiCall(srv.baseUrl, new CookieJar(), 'POST', '/api/auth/login', {
+      identifier: 'vanguard_alpha',
+      password: 'AlphaPassword!99',
+    });
+    assert.equal(loginByUsername.status, 200);
+    assert.equal(loginByUsername.json.user.userId, userIdA);
+    pass('5. Email/Username password login & HttpOnly session cookie issuance');
+
+    // 6. 256-digit account-key login + account identifier match enforcement
+    const mismatchKeyLogin = await apiCall(srv.baseUrl, new CookieJar(), 'POST', '/api/auth/login-key', {
+      identifier: 'ranger_bravo',
+      accountKey: keyA,
+    });
+    assert.equal(mismatchKeyLogin.status, 401);
+
     const loginKeyA3 = await apiCall(srv.baseUrl, jarA3, 'POST', '/api/auth/login-key', {
+      identifier: 'alpha@sanctuary.world',
       accountKey: keyA,
     });
     assert.equal(loginKeyA3.status, 200);
     assert.equal(loginKeyA3.json.user.userId, userIdA);
-    pass('6. 256-digit account-key login');
+    pass('6. 256-digit credential login verifies account match & blocks cross-user spoofing');
 
-    // 7. Individual session revocation (jarA revokes jarA2)
+    // 7. Individual session revocation & explicit session expiration enforcement
     const sessList = await apiCall(srv.baseUrl, jarA, 'GET', '/api/auth/session');
     assert.equal(sessList.status, 200);
     assert.ok(sessList.json.activeSessions.length >= 3);
-    const jarA2SessionId = loginA2.json.session.sessionId;
+    const jarA2SessionId = loginByEmail.json.session.sessionId;
     const revOne = await apiCall(
       srv.baseUrl,
       jarA,
@@ -211,9 +244,23 @@ async function runSuite() {
     assert.equal(checkA2Revoked.json.authenticated, false);
     const checkAStillAlive = await apiCall(srv.baseUrl, jarA, 'GET', '/api/auth/session');
     assert.equal(checkAStillAlive.json.authenticated, true);
-    pass('7. Individual session revocation rejects targeted session only');
 
-    // 8. Account key rotation (requires reauth + invalidates old key)
+    // Explicit expiration test
+    const expiredJar = new CookieJar();
+    const loginExp = await apiCall(srv.baseUrl, expiredJar, 'POST', '/api/auth/login', {
+      identifier: 'vanguard_alpha',
+      password: 'AlphaPassword!99',
+    });
+    assert.equal(loginExp.status, 200);
+    const expSessionId: string = loginExp.json.session.sessionId;
+    (srv.authDb as any).db
+      .prepare('UPDATE sessions SET expires_at = ? WHERE session_id = ?')
+      .run(Date.now() - 5000, expSessionId);
+    const checkExpired = await apiCall(srv.baseUrl, expiredJar, 'GET', '/api/auth/session');
+    assert.equal(checkExpired.json.authenticated, false);
+    pass('7. Individual session revocation and expired-session rejection');
+
+    // 8. Account key rotation (requires reauth + invalidates old key + writes credentialHistory)
     const rotFail = await apiCall(srv.baseUrl, jarA, 'POST', '/api/auth/rotate-key', {
       currentPassword: 'WrongPassword!',
     });
@@ -224,6 +271,10 @@ async function runSuite() {
     });
     assert.equal(rotOk.status, 200);
     assert.match(rotOk.json.accountKeyOnce, /^[0-9]{256}$/);
+    assert.equal(rotOk.json.credentialVersion, 2);
+    assert.ok(Array.isArray(rotOk.json.credentialHistory) && rotOk.json.credentialHistory.length === 2);
+    assert.equal(rotOk.json.credentialHistory[0].eventType, 'rotated');
+    assert.equal(rotOk.json.credentialHistory[1].eventType, 'revoked');
     const rotatedKeyA: string = rotOk.json.accountKeyOnce;
     assert.notEqual(rotatedKeyA, keyA);
 
@@ -235,11 +286,11 @@ async function runSuite() {
       accountKey: rotatedKeyA,
     });
     assert.equal(newKeyLogin.status, 200);
-    pass('8. Account-key rotation requires reauth & immediately invalidates old key');
+    pass('8. Credential rotation requires reauth, updates history, & invalidates old credential');
 
     // 9. Password recovery via verified key + prior session revocation
     const recRes = await apiCall(srv.baseUrl, new CookieJar(), 'POST', '/api/auth/recover-password', {
-      username: 'vanguard_alpha',
+      identifier: 'alpha@sanctuary.world',
       accountKey: rotatedKeyA,
       newPassword: 'AlphaRecovered!2026',
     });
@@ -250,16 +301,16 @@ async function runSuite() {
     const jarAAfterRecover = await apiCall(srv.baseUrl, jarA, 'GET', '/api/auth/session');
     assert.equal(jarAAfterRecover.json.authenticated, false);
     const loginRecovered = await apiCall(srv.baseUrl, jarA, 'POST', '/api/auth/login', {
-      username: 'vanguard_alpha',
+      identifier: 'vanguard_alpha',
       password: 'AlphaRecovered!2026',
     });
     assert.equal(loginRecovered.status, 200);
-    pass('9. Password recovery via 256-digit key revokes old sessions & updates password');
+    pass('9. Password recovery via 256-digit credential revokes old sessions & updates password');
 
     // 10. Global session-version revocation (Log Out All Devices)
     const jarAConcurrent = new CookieJar();
     const loginConcurrent = await apiCall(srv.baseUrl, jarAConcurrent, 'POST', '/api/auth/login', {
-      username: 'vanguard_alpha',
+      identifier: 'vanguard_alpha',
       password: 'AlphaRecovered!2026',
     });
     assert.equal(loginConcurrent.status, 200);
@@ -272,7 +323,7 @@ async function runSuite() {
 
     // 11. Single session logout
     const reLoginA = await apiCall(srv.baseUrl, jarA, 'POST', '/api/auth/login', {
-      username: 'vanguard_alpha',
+      identifier: 'vanguard_alpha',
       password: 'AlphaRecovered!2026',
     });
     assert.equal(reLoginA.status, 200);
@@ -282,18 +333,20 @@ async function runSuite() {
     assert.equal(afterLogout.json.authenticated, false);
     pass('11. Single session logout clears cookie & rejects subsequent session calls');
 
-    // Re-authenticate A for profile/save/restart checks
+    // Re-authenticate A for profile/achievements/save/restart checks
     await apiCall(srv.baseUrl, jarA, 'POST', '/api/auth/login', {
-      username: 'vanguard_alpha',
+      identifier: 'vanguard_alpha',
       password: 'AlphaRecovered!2026',
     });
 
-    // 12. Profile isolation & immutable identity field protection
+    // 12. Profile isolation, achievements table sync & immutable identity protection
+    const achTime = new Date().toISOString();
     const profileAttemptForge = await apiCall(srv.baseUrl, jarA, 'PUT', '/api/profile', {
       designation: 'Commander Alpha',
       userId: regB.json.user.userId,
       username: 'hacked',
       isGuest: true,
+      achievementsUnlocked: [{ id: 'first_blood', unlockedAt: achTime }],
     });
     assert.equal(profileAttemptForge.status, 200);
     assert.equal(profileAttemptForge.json.profile.userId, userIdA);
@@ -301,13 +354,19 @@ async function runSuite() {
     assert.equal(profileAttemptForge.json.profile.isGuest, false);
     assert.equal(profileAttemptForge.json.profile.designation, 'Commander Alpha');
 
+    const profileA = await apiCall(srv.baseUrl, jarA, 'GET', '/api/profile');
+    assert.equal(profileA.status, 200);
+    assert.equal(profileA.json.achievements.length, 1);
+    assert.equal(profileA.json.achievements[0].achievementId, 'first_blood');
+
     const profileB = await apiCall(srv.baseUrl, jarB, 'GET', '/api/profile');
     assert.equal(profileB.status, 200);
     assert.equal(profileB.json.profile.userId, regB.json.user.userId);
     assert.notEqual(profileB.json.profile.designation, 'Commander Alpha');
-    pass('12. Profile isolation & immutable identity protection');
+    assert.equal(profileB.json.achievements.length, 0);
+    pass('12. Profile isolation, normalized achievements sync & immutable identity protection');
 
-    // 13. Per-user Save Slot isolation & Guest temporary save upgrade
+    // 13. Per-user Save Slot isolation & GUEST_<HEX> temporary save upgrade
     const sampleSave = {
       version: 5,
       metadata: {
@@ -356,11 +415,11 @@ async function runSuite() {
     const deleteAByB = await apiCall(srv.baseUrl, jarB, 'DELETE', '/api/saves/slot_alpha_1');
     assert.equal(deleteAByB.status, 404);
 
-    // Guest temporary session + [TEMP] save + upgrade confirmation gate
+    // Guest temporary session (GUEST_<8HEX>) + [TEMP] save + email upgrade
     const guestStart = await apiCall(srv.baseUrl, jarGuest, 'POST', '/api/auth/guest', {});
     assert.equal(guestStart.status, 201);
     assert.equal(guestStart.json.user.isGuest, true);
-    assert.match(guestStart.json.user.userId, /^GUEST-/);
+    assert.match(guestStart.json.user.userId, /^GUEST_[0-9A-F]{8}$/);
 
     const putGuestSave = await apiCall(srv.baseUrl, jarGuest, 'PUT', '/api/saves/guest_slot', {
       worldState: {
@@ -373,6 +432,7 @@ async function runSuite() {
     assert.match(putGuestSave.json.saveName, /^\[TEMP\]/);
 
     const upgradeNoConfirm = await apiCall(srv.baseUrl, jarGuest, 'POST', '/api/auth/upgrade-guest', {
+      email: 'converted@sanctuary.world',
       username: 'converted_survivor',
       password: 'ConvertedPass!99',
       confirmGuestTransfer: false,
@@ -380,14 +440,16 @@ async function runSuite() {
     assert.equal(upgradeNoConfirm.status, 400);
 
     const upgradeOk = await apiCall(srv.baseUrl, jarGuest, 'POST', '/api/auth/upgrade-guest', {
+      email: 'converted@sanctuary.world',
       username: 'converted_survivor',
       password: 'ConvertedPass!99',
       confirmGuestTransfer: true,
     });
     assert.equal(upgradeOk.status, 201);
     assert.equal(upgradeOk.json.user.isGuest, false);
+    assert.equal(upgradeOk.json.user.email, 'converted@sanctuary.world');
     assert.match(upgradeOk.json.accountKeyOnce, /^[0-9]{256}$/);
-    pass('13. Save slot ownership isolation, Guest [TEMP] rules & confirmed upgrade');
+    pass('13. Save slot ownership isolation, GUEST_<HEX> IDs, & confirmed email upgrade');
 
     // 14. Anti-plaintext database audit (raw SQLite inspection)
     const rawUserRow = srv.authDb.getUserById(userIdA)!;
@@ -398,8 +460,16 @@ async function runSuite() {
     assert.ok(!rawUserRow.account_key_hash.includes(rotatedKeyA));
     assert.ok(!rawUserRow.password_hash.includes('AlphaRecovered!2026'));
 
-    const allSessionsA = srv.authDb.listActiveSessionsForUser(userIdA, 'none');
-    assert.ok(allSessionsA.length >= 1);
+    const credHistoryRows = (srv.authDb as any).db
+      .prepare('SELECT key_hash, key_salt FROM account_credential_history WHERE user_id = ?')
+      .all(userIdA) as Array<{ key_hash: string; key_salt: string }>;
+    assert.equal(credHistoryRows.length, 2);
+    for (const row of credHistoryRows) {
+      assert.match(row.key_hash, /^[0-9a-f]{128}$/);
+      assert.ok(!row.key_hash.includes(keyA));
+      assert.ok(!row.key_hash.includes(rotatedKeyA));
+    }
+
     const dbCheckRow = (srv.authDb as any).db
       .prepare('SELECT token_hash FROM sessions WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1')
       .get(userIdA) as { token_hash: string };
@@ -419,6 +489,7 @@ async function runSuite() {
     assert.equal(afterRestartSession.status, 200);
     assert.equal(afterRestartSession.json.authenticated, true);
     assert.equal(afterRestartSession.json.user.userId, userIdA);
+    assert.equal(afterRestartSession.json.achievements.length, 1);
 
     const freshLoginAfterRestart = await apiCall(
       srv.baseUrl,
@@ -426,7 +497,7 @@ async function runSuite() {
       'POST',
       '/api/auth/login',
       {
-        username: 'vanguard_alpha',
+        identifier: 'alpha@sanctuary.world',
         password: 'AlphaRecovered!2026',
       }
     );
@@ -435,7 +506,7 @@ async function runSuite() {
     const savesAfterRestart = await apiCall(srv.baseUrl, jarA, 'GET', '/api/saves/slot_alpha_1');
     assert.equal(savesAfterRestart.status, 200);
     assert.equal(savesAfterRestart.json.save.worldState.metadata.name, 'Alpha Bastion');
-    pass('15. Existing account, session & saved world survive full server restart');
+    pass('15. Existing account, achievements, session & saved world survive full server restart');
 
     // 16. Account deletion with reauthentication & cascade wipe
     const delFail = await apiCall(srv.baseUrl, jarB, 'POST', '/api/auth/delete-account', {
@@ -452,7 +523,7 @@ async function runSuite() {
     assert.equal(delOk.json.deleted, true);
 
     const loginDeletedB = await apiCall(srv.baseUrl, new CookieJar(), 'POST', '/api/auth/login', {
-      username: 'ranger_bravo',
+      identifier: 'ranger_bravo',
       password: 'BravoPassword!88',
     });
     assert.equal(loginDeletedB.status, 401);

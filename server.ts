@@ -1,10 +1,12 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { AuthDatabase, loadOrInitServerSecrets } from './server/authDb';
-import { createAuthRouter } from './server/authRoutes';
+import { AuthDatabase, loadOrInitServerSecrets } from './server/authDb.ts';
+import { createAuthRouter } from './server/authRoutes.ts';
 
 interface OwnerVaultPayload {
   projectName: string;
@@ -64,7 +66,26 @@ const RATE_WINDOW_MS = 5 * 60 * 1000;
 const RATE_MAX_FAILURES = 8;
 const RATE_LOCK_MS = 5 * 60 * 1000;
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+function resolveWritableDataDir(): string {
+  const candidates = [
+    process.env.SANCTUARY_DATA_DIR?.trim(),
+    path.resolve(process.cwd(), '.data'),
+    path.join(os.tmpdir(), 'last-sanctuary-data'),
+  ].filter((d): d is string => Boolean(d));
+
+  for (const dir of candidates) {
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      fs.accessSync(dir, fs.constants.W_OK);
+      return dir;
+    } catch {
+      // Try next writable candidate
+    }
+  }
+  return path.join(os.tmpdir(), 'last-sanctuary-data');
+}
+
+const DATA_DIR = resolveWritableDataDir();
 const VAULT_FILE_PATH = path.resolve(DATA_DIR, 'owner-vault.enc.json');
 const AUTH_DB_PATH = path.resolve(DATA_DIR, 'last-sanctuary.sqlite');
 
@@ -658,12 +679,17 @@ async function startServer(): Promise<void> {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR !== 'true',
+        allowedHosts: true,
+        hmr: hmrDisabled ? false : { server: httpServer },
+        watch: hmrDisabled ? null : {},
       },
       appType: 'spa',
     });
@@ -676,7 +702,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`LAST SANCTUARY: REBIRTH server listening on http://0.0.0.0:${PORT}`);
   });
 }

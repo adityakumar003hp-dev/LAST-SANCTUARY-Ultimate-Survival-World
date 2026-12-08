@@ -3,12 +3,32 @@ export type OnboardingStage = 'startup' | 'privacy' | 'auth' | 'profile' | 'menu
 export interface AuthUser {
   userId: string;
   username: string;
+  email: string | null;
   isGuest: boolean;
   createdAt: string;
   accountStatus: string;
   sessionVersion: number;
+  credentialVersion: number;
+  credentialRotatedAt: string | null;
+  backupConfirmedAt: string | null;
   policyVersion: string | null;
   policyAcceptedAt: string | null;
+  securityTokenMasked?: string;
+}
+
+export interface CredentialHistoryItem {
+  historyId: string;
+  credentialVersion: number;
+  eventType: 'issued' | 'rotated' | 'revoked';
+  fingerprintPrefix: string;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface DbAchievementItem {
+  achievementId: string;
+  unlockedAt: string;
+  progressValue: number;
 }
 
 export interface ActiveSessionInfo {
@@ -141,6 +161,8 @@ export interface AuthSessionSnapshot {
     deviceLabel: string;
   } | null;
   activeSessions?: ActiveSessionInfo[];
+  credentialHistory?: CredentialHistoryItem[];
+  achievements?: DbAchievementItem[];
   profile: SurvivorProfileData | null;
   policy: PolicyStatus;
   cookieProtection: CookieProtectionSummary;

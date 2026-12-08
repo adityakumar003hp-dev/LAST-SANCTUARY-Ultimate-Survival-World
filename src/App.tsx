@@ -103,7 +103,7 @@ import type {
 import { StartupSplashScreen } from './components/StartupSplashScreen';
 import { PrivacyPolicyScreen } from './components/PrivacyPolicyScreen';
 import { AuthPortalScreen } from './components/AuthPortalScreen';
-import { SurvivorProfileModal } from './components/SurvivorProfileModal';
+import { SurvivorProfileModal, type ProfileTabId } from './components/SurvivorProfileModal';
 import { soundEngine } from './utils/audio';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { BIOMES } from './engine/world/BiomeGenerator';
@@ -158,6 +158,8 @@ export default function App() {
   });
   const [authSession, setAuthSession] = useState<AuthSessionSnapshot | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabId>('overview');
+  const [isAccountPortalOpen, setIsAccountPortalOpen] = useState(false);
   const [isPolicyReviewOpen, setIsPolicyReviewOpen] = useState(false);
 
   const [gameState, setGameState] = useState<'menu' | 'playing' | 'gameover'>('menu');
@@ -692,6 +694,7 @@ export default function App() {
     }
     setIsPauseOpen(false);
     setIsProfileModalOpen(false);
+    setIsAccountPortalOpen(false);
     setGameState('menu');
     setHasContinue(false);
     setActiveAccountStorageScope({
@@ -707,6 +710,8 @@ export default function App() {
             user: null,
             session: null,
             activeSessions: [],
+            credentialHistory: [],
+            achievements: [],
             profile: null,
           }
         : null
@@ -2442,7 +2447,9 @@ export default function App() {
       {gameState === 'menu' && onboardingStage === 'auth' && (
         <AuthPortalScreen
           policyStatus={policyStatus}
+          activeSession={authSession}
           onAuthenticated={handleAuthenticated}
+          onLoggedOut={handleLoggedOut}
           onOpenPrivacyPolicy={() => setIsPolicyReviewOpen(true)}
         />
       )}
@@ -2456,9 +2463,12 @@ export default function App() {
           <SurvivorProfileModal
             isOpen={true}
             isOnboardingGate={true}
+            initialTab="overview"
             user={authSession.user}
             profile={authSession.profile}
             activeSessions={authSession.activeSessions ?? []}
+            credentialHistory={authSession.credentialHistory ?? []}
+            achievements={authSession.achievements ?? []}
             policyStatus={policyStatus}
             onProfileUpdated={handleProfileUpdated}
             onUserUpgraded={handleUserUpgraded}
@@ -2470,6 +2480,7 @@ export default function App() {
             }}
             onStartNewGame={() => setOnboardingStage('menu')}
             onOpenPrivacyPolicy={() => setIsPolicyReviewOpen(true)}
+            onOpenAccountPortal={() => setIsAccountPortalOpen(true)}
           />
         )}
 
@@ -2481,7 +2492,10 @@ export default function App() {
           onLoadSaveSlot={loadSaveSlot}
           onOpenAchievements={() => setIsAchievementsOpen(true)}
           onOpenCompendium={() => setIsCompendiumOpen(true)}
-          onOpenProfile={() => setIsProfileModalOpen(true)}
+          onOpenProfile={(tab = 'overview') => {
+            setProfileInitialTab(tab);
+            setIsProfileModalOpen(true);
+          }}
           onSaveSlotsChanged={(hasSaves) => setHasContinue(hasSaves)}
           currentUser={authSession?.user ?? null}
           survivorProfile={authSession?.profile ?? null}
@@ -2500,9 +2514,12 @@ export default function App() {
           <SurvivorProfileModal
             isOpen={isProfileModalOpen}
             isOnboardingGate={false}
+            initialTab={profileInitialTab}
             user={authSession.user}
             profile={authSession.profile}
             activeSessions={authSession.activeSessions ?? []}
+            credentialHistory={authSession.credentialHistory ?? []}
+            achievements={authSession.achievements ?? []}
             policyStatus={policyStatus}
             onProfileUpdated={handleProfileUpdated}
             onUserUpgraded={handleUserUpgraded}
@@ -2520,6 +2537,10 @@ export default function App() {
               setOnboardingStage('menu');
             }}
             onOpenPrivacyPolicy={() => setIsPolicyReviewOpen(true)}
+            onOpenAccountPortal={() => {
+              setIsProfileModalOpen(false);
+              setIsAccountPortalOpen(true);
+            }}
             onClose={() => {
               setIsProfileModalOpen(false);
               if (gameState === 'playing' && engineRef.current) {
@@ -2528,6 +2549,24 @@ export default function App() {
             }}
           />
         )}
+
+      {/* On-Demand Account Switcher Modal (PlayDuoChess User Account View) */}
+      {isAccountPortalOpen && (
+        <AuthPortalScreen
+          policyStatus={policyStatus}
+          activeSession={authSession}
+          onAuthenticated={async (snap) => {
+            setIsAccountPortalOpen(false);
+            await handleAuthenticated(snap);
+          }}
+          onLoggedOut={() => {
+            setIsAccountPortalOpen(false);
+            handleLoggedOut();
+          }}
+          onOpenPrivacyPolicy={() => setIsPolicyReviewOpen(true)}
+          onClose={() => setIsAccountPortalOpen(false)}
+        />
+      )}
 
       {/* Review-Mode Privacy Policy Modal */}
       {isPolicyReviewOpen && policyDoc && (

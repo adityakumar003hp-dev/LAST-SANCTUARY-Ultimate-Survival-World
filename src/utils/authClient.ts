@@ -1,6 +1,9 @@
 import type {
   ActiveSessionInfo,
   AuthSessionSnapshot,
+  AuthUser,
+  CredentialHistoryItem,
+  DbAchievementItem,
   PolicyDocument,
   PolicyStatus,
   SurvivorProfileData,
@@ -28,6 +31,76 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data;
 }
 
+export async function safeCopyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below for restricted iframe/mobile contexts
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', 'true');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function downloadCredentialBackupFile(params: {
+  userId: string;
+  username: string;
+  email?: string | null;
+  credential256: string;
+}): void {
+  const formatted = params.credential256.match(/.{1,32}/g)?.join('\n') ?? params.credential256;
+  const content = [
+    '====================================================================',
+    'LAST SANCTUARY: ULTIMATE SURVIVAL WORLD — CRYPTOGRAPHIC BACKUP CARD',
+    '====================================================================',
+    `Survivor ID   : ${params.userId}`,
+    `Username      : ${params.username}`,
+    `Email Address : ${params.email || 'N/A'}`,
+    `Generated At  : ${new Date().toISOString()}`,
+    '',
+    '256-DECIMAL-DIGIT ACCOUNT CREDENTIAL (~850 BITS ENTROPY BEARER SECRET):',
+    formatted,
+    '',
+    'COMPACT SINGLE-LINE CREDENTIAL:',
+    params.credential256,
+    '',
+    'SECURITY WARNING:',
+    '- Store this backup offline in a password manager or locked drive.',
+    '- The server stores ONLY a salted scrypt hash and CANNOT recover this',
+    '  plaintext credential later.',
+    '- Anyone possessing this credential can log in or recover your password.',
+    '- This bearer credential is NOT an encryption key for your save data.',
+    '====================================================================',
+    '',
+  ].join('\n');
+
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `last-sanctuary-${params.userId}-credential-backup.txt`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export async function fetchCurrentPolicy(): Promise<
   { policy: PolicyDocument } & PolicyStatus
 > {
@@ -50,6 +123,7 @@ export async function fetchAuthSession(): Promise<AuthSessionSnapshot> {
 }
 
 export async function registerAccount(params: {
+  email: string;
   username: string;
   password: string;
   policyAccepted: boolean;
@@ -57,6 +131,7 @@ export async function registerAccount(params: {
   user: AuthSessionSnapshot['user'];
   accountKeyOnce: string;
   session: AuthSessionSnapshot['session'];
+  credentialHistory: CredentialHistoryItem[];
   profile: SurvivorProfileData;
 }> {
   return apiRequest('/api/auth/register', {
@@ -65,31 +140,46 @@ export async function registerAccount(params: {
   });
 }
 
+export async function confirmCredentialBackup(): Promise<{ confirmedAt: string }> {
+  return apiRequest('/api/auth/confirm-credential-backup', {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
 export async function loginWithPassword(params: {
-  username: string;
+  identifier: string;
   password: string;
 }): Promise<AuthSessionSnapshot> {
   return apiRequest('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ identifier: params.identifier, username: params.identifier, password: params.password }),
+  });
+}
+
+export async function loginWithAccountKey(params: {
+  identifier?: string;
+  accountKey: string;
+}): Promise<AuthSessionSnapshot> {
+  return apiRequest('/api/auth/login-key', {
     method: 'POST',
     body: JSON.stringify(params),
   });
 }
 
-export async function loginWithAccountKey(accountKey: string): Promise<AuthSessionSnapshot> {
-  return apiRequest('/api/auth/login-key', {
-    method: 'POST',
-    body: JSON.stringify({ accountKey }),
-  });
-}
-
 export async function recoverPasswordWithKey(params: {
-  username: string;
+  identifier: string;
   accountKey: string;
   newPassword: string;
 }): Promise<{ recovered: boolean; sessionsRevoked: boolean }> {
   return apiRequest('/api/auth/recover-password', {
     method: 'POST',
-    body: JSON.stringify(params),
+    body: JSON.stringify({
+      identifier: params.identifier,
+      username: params.identifier,
+      accountKey: params.accountKey,
+      newPassword: params.newPassword,
+    }),
   });
 }
 
@@ -102,6 +192,7 @@ export async function rotateGuestSession(): Promise<AuthSessionSnapshot> {
 }
 
 export async function upgradeGuestToRegistered(params: {
+  email: string;
   username: string;
   password: string;
   confirmGuestTransfer: boolean;
@@ -110,6 +201,7 @@ export async function upgradeGuestToRegistered(params: {
   upgraded: boolean;
   user: AuthSessionSnapshot['user'];
   accountKeyOnce: string;
+  credentialHistory: CredentialHistoryItem[];
   profile: SurvivorProfileData;
 }> {
   return apiRequest('/api/auth/upgrade-guest', {
@@ -121,7 +213,13 @@ export async function upgradeGuestToRegistered(params: {
 export async function rotateAccountKeyWithReauth(reauth: {
   currentPassword?: string;
   currentAccountKey?: string;
-}): Promise<{ rotated: boolean; accountKeyOnce: string }> {
+}): Promise<{
+  rotated: boolean;
+  accountKeyOnce: string;
+  credentialVersion: number;
+  rotatedAt: string;
+  credentialHistory: CredentialHistoryItem[];
+}> {
   return apiRequest('/api/auth/rotate-key', {
     method: 'POST',
     body: JSON.stringify(reauth),
@@ -177,8 +275,11 @@ export async function deleteAccountWithReauth(params: {
 }
 
 export async function fetchSurvivorProfile(): Promise<{
+  user?: AuthUser;
   profile: SurvivorProfileData;
   activeSessions: ActiveSessionInfo[];
+  credentialHistory?: CredentialHistoryItem[];
+  achievements?: DbAchievementItem[];
 }> {
   return apiRequest('/api/profile');
 }

@@ -32,15 +32,15 @@ export const CURRENT_POLICY_DOCUMENT: PolicySummaryDocument = {
       id: 'usage',
       title: '2. Account Information Usage',
       points: [
-        'Account records are used exclusively to authenticate sessions, isolate per-player profiles and save slots, support password recovery, and synchronize progression across reloads.',
-        'Guest sessions operate under isolated temporary identifiers (GUEST-...) and do not write into permanent registered-player accounts unless explicitly upgraded by you.',
+        'Account records (immutable Survivor ID, email address, and unique username) are used exclusively to authenticate sessions, isolate per-player profiles and save slots, support password recovery, and synchronize progression across reloads.',
+        'Guest sessions operate under isolated temporary identifiers (GUEST_...) and do not write into permanent registered-player accounts unless explicitly upgraded by you.',
       ],
     },
     {
       id: 'storage',
       title: '3. Save Data Storage & Ownership',
       points: [
-        'All persistent accounts, active sessions, survivor profiles, and survival save slots are stored in the server SQLite database with strict per-user ownership validation.',
+        'All persistent accounts, active sessions, survivor profiles, achievements, and survival save slots are stored in the server SQLite database with strict per-user ownership validation.',
         'Scoped client checkpoints act solely as offline resilience mirrors for the currently active Survivor ID.',
       ],
     },
@@ -48,8 +48,8 @@ export const CURRENT_POLICY_DOCUMENT: PolicySummaryDocument = {
       id: 'security',
       title: '4. Cryptographic Security Practices',
       points: [
-        'Passwords and 256-digit account keys are never stored in plaintext; the server stores only per-user salted scrypt hashes and verifies credentials using constant-time comparison.',
-        'The 256-digit account key is a high-entropy bearer credential generated via Node.js CSPRNG and shown only once at creation or deliberate rotation (it is not an encryption key for your data).',
+        'Passwords and 256-digit account credentials are never stored in plaintext; the server stores only per-user salted scrypt hashes and verifies credentials using constant-time comparison.',
+        'The 256-digit decimal credential carries ~850 bits of CSPRNG entropy as a bearer recovery secret, shown once at creation or deliberate rotation (it is not an encryption key for your data).',
         'Sessions use cryptographically random tokens stored only as SHA-256 token hashes in SQLite and delivered via HttpOnly cookies (never stored in localStorage).',
       ],
     },
@@ -72,6 +72,7 @@ export interface ScryptSecretHash {
 export interface DbUserRow {
   user_id: string;
   username: string;
+  email: string | null;
   account_key_salt: string;
   account_key_hash: string;
   account_key_lookup: string;
@@ -80,9 +81,27 @@ export interface DbUserRow {
   created_at: string;
   account_status: string;
   session_version: number;
+  credential_version: number;
+  credential_rotated_at: string | null;
+  backup_confirmed_at: string | null;
   policy_version: string | null;
   policy_accepted_at: string | null;
   is_guest: number;
+}
+
+export interface CredentialHistorySummary {
+  historyId: string;
+  credentialVersion: number;
+  eventType: 'issued' | 'rotated' | 'revoked';
+  fingerprintPrefix: string;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface DbAchievementRow {
+  achievementId: string;
+  unlockedAt: string;
+  progressValue: number;
 }
 
 export interface DbSessionRow {
@@ -412,7 +431,15 @@ export function generateSurvivorId(): string {
 }
 
 export function generateGuestUserId(): string {
-  return `GUEST-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  return `GUEST_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+}
+
+export function computeMaskedSecurityToken(sessionId: string, isGuest: boolean): string {
+  const digest = crypto.createHash('sha256').update(sessionId).digest('base64url').replace(/[^A-Za-z0-9]/g, '');
+  const prefix = isGuest ? 'g_' : 's_';
+  const head = digest.slice(0, 4);
+  const tail = digest.slice(-5);
+  return `${prefix}${head}...${tail}`;
 }
 
 export class AuthDatabase {
@@ -437,6 +464,7 @@ export class AuthDatabase {
       CREATE TABLE IF NOT EXISTS users (
         user_id TEXT PRIMARY KEY,
         username TEXT NOT NULL,
+        email TEXT DEFAULT NULL,
         account_key_salt TEXT NOT NULL,
         account_key_hash TEXT NOT NULL,
         account_key_lookup TEXT NOT NULL,
@@ -445,6 +473,9 @@ export class AuthDatabase {
         created_at TEXT NOT NULL,
         account_status TEXT NOT NULL DEFAULT 'active',
         session_version INTEGER NOT NULL DEFAULT 1,
+        credential_version INTEGER NOT NULL DEFAULT 1,
+        credential_rotated_at TEXT DEFAULT NULL,
+        backup_confirmed_at TEXT DEFAULT NULL,
         policy_version TEXT DEFAULT NULL,
         policy_accepted_at TEXT DEFAULT NULL,
         is_guest INTEGER NOT NULL DEFAULT 0
@@ -482,6 +513,21 @@ export class AuthDatabase {
         FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS account_credential_history (
+        history_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        credential_version INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        key_salt TEXT NOT NULL,
+        key_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT DEFAULT NULL,
+        FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_cred_history_user
+        ON account_credential_history (user_id, created_at DESC);
+
       CREATE TABLE IF NOT EXISTS survivor_profiles (
         user_id TEXT PRIMARY KEY,
         survivor_profile_json TEXT NOT NULL,
@@ -492,6 +538,15 @@ export class AuthDatabase {
         achievements_json TEXT NOT NULL,
         settings_json TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS achievements (
+        user_id TEXT NOT NULL,
+        achievement_id TEXT NOT NULL,
+        unlocked_at TEXT NOT NULL,
+        progress_value REAL NOT NULL DEFAULT 1,
+        PRIMARY KEY (user_id, achievement_id),
         FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE
       );
 
@@ -511,6 +566,27 @@ export class AuthDatabase {
       CREATE INDEX IF NOT EXISTS idx_saves_user_ts
         ON survival_saves (user_id, save_timestamp DESC);
     `);
+
+    // Safe forward schema migration for pre-existing SQLite databases
+    const cols = this.db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+    const colNames = new Set(cols.map((c) => c.name));
+    if (!colNames.has('email')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN email TEXT DEFAULT NULL;');
+    }
+    if (!colNames.has('credential_version')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN credential_version INTEGER NOT NULL DEFAULT 1;');
+    }
+    if (!colNames.has('credential_rotated_at')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN credential_rotated_at TEXT DEFAULT NULL;');
+    }
+    if (!colNames.has('backup_confirmed_at')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN backup_confirmed_at TEXT DEFAULT NULL;');
+    }
+
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_nocase
+        ON users (LOWER(email)) WHERE email IS NOT NULL;
+    `);
   }
 
   public getUserById(userId: string): DbUserRow | null {
@@ -524,6 +600,26 @@ export class AuthDatabase {
     const row = this.db
       .prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1')
       .get(username) as DbUserRow | undefined;
+    return row ?? null;
+  }
+
+  public getUserByEmail(email: string): DbUserRow | null {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) return null;
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE email IS NOT NULL AND LOWER(email) = LOWER(?) LIMIT 1')
+      .get(normalized) as DbUserRow | undefined;
+    return row ?? null;
+  }
+
+  public getUserByEmailOrUsername(identifier: string): DbUserRow | null {
+    const cleaned = identifier.trim();
+    if (!cleaned) return null;
+    const row = this.db
+      .prepare(
+        'SELECT * FROM users WHERE LOWER(username) = LOWER(?) OR (email IS NOT NULL AND LOWER(email) = LOWER(?)) LIMIT 1'
+      )
+      .get(cleaned, cleaned) as DbUserRow | undefined;
     return row ?? null;
   }
 
@@ -543,6 +639,7 @@ export class AuthDatabase {
 
   public createRegisteredUser(params: {
     username: string;
+    email?: string | null;
     password: string;
     policyVersion: string;
     policyAcceptedAt: string;
@@ -553,6 +650,7 @@ export class AuthDatabase {
     const keyLookup = computeKeyLookupDigest(accountKeyOnce, this.pepper);
     const passHash = hashSecretScrypt(params.password);
     const nowIso = new Date().toISOString();
+    const emailNormalized = params.email ? params.email.trim().toLowerCase() : null;
     const profile = createDefaultSurvivorProfile(userId, params.username, false);
 
     this.db.exec('BEGIN IMMEDIATE;');
@@ -560,14 +658,16 @@ export class AuthDatabase {
       this.db
         .prepare(
           `INSERT INTO users (
-            user_id, username, account_key_salt, account_key_hash, account_key_lookup,
+            user_id, username, email, account_key_salt, account_key_hash, account_key_lookup,
             password_salt, password_hash, created_at, account_status, session_version,
+            credential_version, credential_rotated_at, backup_confirmed_at,
             policy_version, policy_accepted_at, is_guest
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, 0)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, 1, NULL, NULL, ?, ?, 0)`
         )
         .run(
           userId,
           params.username,
+          emailNormalized,
           keyHash.saltHex,
           keyHash.hashHex,
           keyLookup,
@@ -577,6 +677,14 @@ export class AuthDatabase {
           params.policyVersion,
           params.policyAcceptedAt
         );
+
+      this.db
+        .prepare(
+          `INSERT INTO account_credential_history (
+            history_id, user_id, credential_version, event_type, key_salt, key_hash, created_at, revoked_at
+          ) VALUES (?, ?, 1, 'issued', ?, ?, ?, NULL)`
+        )
+        .run(`cred_${crypto.randomBytes(8).toString('hex')}`, userId, keyHash.saltHex, keyHash.hashHex, nowIso);
 
       this.saveProfileInternal(profile);
 
@@ -613,10 +721,11 @@ export class AuthDatabase {
       this.db
         .prepare(
           `INSERT INTO users (
-            user_id, username, account_key_salt, account_key_hash, account_key_lookup,
+            user_id, username, email, account_key_salt, account_key_hash, account_key_lookup,
             password_salt, password_hash, created_at, account_status, session_version,
+            credential_version, credential_rotated_at, backup_confirmed_at,
             policy_version, policy_accepted_at, is_guest
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, 1)`
+          ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, 'active', 1, 1, NULL, NULL, ?, ?, 1)`
         )
         .run(
           userId,
@@ -644,6 +753,7 @@ export class AuthDatabase {
   public upgradeGuestToRegistered(params: {
     guestUserId: string;
     username: string;
+    email?: string | null;
     password: string;
     transferGuestSaves: boolean;
     policyVersion: string;
@@ -656,6 +766,7 @@ export class AuthDatabase {
 
     const { user, accountKeyOnce, profile: freshProfile } = this.createRegisteredUser({
       username: params.username,
+      email: params.email ?? null,
       password: params.password,
       policyVersion: params.policyVersion,
       policyAcceptedAt: params.policyAcceptedAt,
@@ -856,14 +967,89 @@ export class AuthDatabase {
     }));
   }
 
-  public rotateAccountKey(userId: string): string {
+  public rotateAccountKey(userId: string): { accountKeyOnce: string; credentialVersion: number; rotatedAt: string } {
     const nextKey = generate256DigitAccountKey();
     const keyHash = hashSecretScrypt(nextKey);
     const keyLookup = computeKeyLookupDigest(nextKey, this.pepper);
+    const nowIso = new Date().toISOString();
+
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db
+        .prepare(
+          `UPDATE users
+           SET account_key_salt = ?, account_key_hash = ?, account_key_lookup = ?,
+               credential_version = credential_version + 1,
+               credential_rotated_at = ?,
+               backup_confirmed_at = NULL
+           WHERE user_id = ?`
+        )
+        .run(keyHash.saltHex, keyHash.hashHex, keyLookup, nowIso, userId);
+
+      const updated = this.getUserById(userId)!;
+      this.db
+        .prepare(
+          "UPDATE account_credential_history SET event_type = 'revoked', revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL"
+        )
+        .run(nowIso, userId);
+
+      this.db
+        .prepare(
+          `INSERT INTO account_credential_history (
+            history_id, user_id, credential_version, event_type, key_salt, key_hash, created_at, revoked_at
+          ) VALUES (?, ?, ?, 'rotated', ?, ?, ?, NULL)`
+        )
+        .run(
+          `cred_${crypto.randomBytes(8).toString('hex')}`,
+          userId,
+          updated.credential_version,
+          keyHash.saltHex,
+          keyHash.hashHex,
+          nowIso
+        );
+
+      this.db.exec('COMMIT;');
+      return { accountKeyOnce: nextKey, credentialVersion: updated.credential_version, rotatedAt: nowIso };
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  public confirmCredentialBackup(userId: string): string {
+    const nowIso = new Date().toISOString();
     this.db
-      .prepare('UPDATE users SET account_key_salt = ?, account_key_hash = ?, account_key_lookup = ? WHERE user_id = ?')
-      .run(keyHash.saltHex, keyHash.hashHex, keyLookup, userId);
-    return nextKey;
+      .prepare('UPDATE users SET backup_confirmed_at = ? WHERE user_id = ?')
+      .run(nowIso, userId);
+    return nowIso;
+  }
+
+  public listCredentialHistoryForUser(userId: string): CredentialHistorySummary[] {
+    const rows = this.db
+      .prepare(
+        `SELECT history_id, credential_version, event_type, key_salt, created_at, revoked_at
+         FROM account_credential_history
+         WHERE user_id = ?
+         ORDER BY credential_version DESC, created_at DESC
+         LIMIT 25`
+      )
+      .all(userId) as Array<{
+      history_id: string;
+      credential_version: number;
+      event_type: 'issued' | 'rotated' | 'revoked';
+      key_salt: string;
+      created_at: string;
+      revoked_at: string | null;
+    }>;
+
+    return rows.map((r) => ({
+      historyId: r.history_id,
+      credentialVersion: r.credential_version,
+      eventType: r.event_type,
+      fingerprintPrefix: r.key_salt.slice(0, 8),
+      createdAt: r.created_at,
+      revokedAt: r.revoked_at,
+    }));
   }
 
   public updatePasswordAndRevokeOtherSessions(userId: string, newPassword: string): void {
@@ -923,6 +1109,28 @@ export class AuthDatabase {
         JSON.stringify(profile.settings),
         profile.updatedAt
       );
+
+    if (Array.isArray(profile.achievementsUnlocked)) {
+      const insertAch = this.db.prepare(
+        'INSERT OR IGNORE INTO achievements (user_id, achievement_id, unlocked_at, progress_value) VALUES (?, ?, ?, 1)'
+      );
+      for (const ach of profile.achievementsUnlocked) {
+        if (ach && typeof ach.id === 'string' && typeof ach.unlockedAt === 'string') {
+          insertAch.run(profile.userId, ach.id, ach.unlockedAt);
+        }
+      }
+    }
+  }
+
+  public listAchievementsForUser(userId: string): DbAchievementRow[] {
+    const rows = this.db
+      .prepare('SELECT achievement_id, unlocked_at, progress_value FROM achievements WHERE user_id = ? ORDER BY unlocked_at ASC')
+      .all(userId) as Array<{ achievement_id: string; unlocked_at: string; progress_value: number }>;
+    return rows.map((r) => ({
+      achievementId: r.achievement_id,
+      unlockedAt: r.unlocked_at,
+      progressValue: r.progress_value,
+    }));
   }
 
   public getProfile(userId: string): SurvivorProfilePayload | null {
@@ -1078,6 +1286,8 @@ export class AuthDatabase {
     this.db.exec('BEGIN IMMEDIATE;');
     try {
       this.db.prepare('DELETE FROM survival_saves WHERE user_id = ?').run(userId);
+      this.db.prepare('DELETE FROM achievements WHERE user_id = ?').run(userId);
+      this.db.prepare('DELETE FROM account_credential_history WHERE user_id = ?').run(userId);
       this.db.prepare('DELETE FROM survivor_profiles WHERE user_id = ?').run(userId);
       this.db.prepare('DELETE FROM policy_acceptances WHERE user_id = ?').run(userId);
       this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);

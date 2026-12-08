@@ -4,13 +4,14 @@ import {
   AuthDatabase,
   CURRENT_POLICY_DOCUMENT,
   POLICY_VERSION,
+  computeMaskedSecurityToken,
   hashSessionToken,
   isValid256DigitAccountKey,
   verifySecretScrypt,
   type DbSessionRow,
   type DbUserRow,
   type SurvivorProfilePayload,
-} from './authDb';
+} from './authDb.ts';
 
 const AUTH_COOKIE_NAME = 'lsr_session';
 const POLICY_COOKIE_NAME = 'lsr_policy_ack';
@@ -208,12 +209,44 @@ function validateUsername(raw: unknown): { ok: true; value: string } | { ok: fal
   return { ok: true, value: trimmed };
 }
 
+function validateEmail(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') return { ok: false, error: 'Email address is required.' };
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed.length < 5 || trimmed.length > 160) {
+    return { ok: false, error: 'Email address must be between 5 and 160 characters.' };
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+    return { ok: false, error: 'Please enter a valid email address.' };
+  }
+  return { ok: true, value: trimmed };
+}
+
 function validatePassword(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
   if (typeof raw !== 'string') return { ok: false, error: 'Password is required.' };
   if (raw.length < 8 || raw.length > 128) {
     return { ok: false, error: 'Password must be between 8 and 128 characters.' };
   }
   return { ok: true, value: raw };
+}
+
+function serializeAuthUser(user: DbUserRow, sessionId?: string) {
+  return {
+    userId: user.user_id,
+    username: user.username,
+    email: user.email ?? null,
+    isGuest: user.is_guest === 1,
+    createdAt: user.created_at,
+    accountStatus: user.account_status,
+    sessionVersion: user.session_version,
+    credentialVersion: user.credential_version ?? 1,
+    credentialRotatedAt: user.credential_rotated_at ?? null,
+    backupConfirmedAt: user.backup_confirmed_at ?? null,
+    policyVersion: user.policy_version,
+    policyAcceptedAt: user.policy_accepted_at,
+    securityTokenMasked: sessionId
+      ? computeMaskedSecurityToken(sessionId, user.is_guest === 1)
+      : undefined,
+  };
 }
 
 function getDeviceLabel(req: Request): string {
@@ -410,24 +443,19 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
 
     const profile = db.getProfile(ctx.user.user_id);
     const activeSessions = db.listActiveSessionsForUser(ctx.user.user_id, ctx.session.session_id);
+    const credentialHistory =
+      ctx.user.is_guest === 1 ? [] : db.listCredentialHistoryForUser(ctx.user.user_id);
     res.json({
       authenticated: true,
-      user: {
-        userId: ctx.user.user_id,
-        username: ctx.user.username,
-        isGuest: ctx.user.is_guest === 1,
-        createdAt: ctx.user.created_at,
-        accountStatus: ctx.user.account_status,
-        sessionVersion: ctx.user.session_version,
-        policyVersion: ctx.user.policy_version,
-        policyAcceptedAt: ctx.user.policy_accepted_at,
-      },
+      user: serializeAuthUser(ctx.user, ctx.session.session_id),
       session: {
         sessionId: ctx.session.session_id,
         expiresAt: ctx.session.expires_at,
         deviceLabel: ctx.session.device_label,
       },
       activeSessions,
+      credentialHistory,
+      achievements: db.listAchievementsForUser(ctx.user.user_id),
       profile,
       policy,
       cookieProtection: {
@@ -448,7 +476,17 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
       return;
     }
 
-    const body = req.body as { username?: unknown; password?: unknown; policyAccepted?: unknown };
+    const body = req.body as {
+      email?: unknown;
+      username?: unknown;
+      password?: unknown;
+      policyAccepted?: unknown;
+    };
+    const eCheck = validateEmail(body?.email);
+    if (!eCheck.ok) {
+      res.status(400).json({ error: eCheck.error });
+      return;
+    }
     const uCheck = validateUsername(body?.username);
     if (!uCheck.ok) {
       res.status(400).json({ error: uCheck.error });
@@ -461,14 +499,20 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     }
 
     const policyStatus = getPolicyStatus(req, null);
-    const policyAcceptedAt = policyStatus.acceptedAt || (body?.policyAccepted === true ? new Date().toISOString() : null);
+    const policyAcceptedAt =
+      policyStatus.acceptedAt || (body?.policyAccepted === true ? new Date().toISOString() : null);
     if (!policyAcceptedAt) {
       res.status(403).json({ error: 'Privacy Policy acceptance is required before creating an account.' });
       return;
     }
 
-    const existing = db.getUserByUsername(uCheck.value);
-    if (existing) {
+    if (db.getUserByEmail(eCheck.value)) {
+      recordFailure(`reg:${ip}`);
+      res.status(409).json({ error: 'An account with this email address is already registered.' });
+      return;
+    }
+
+    if (db.getUserByUsername(uCheck.value)) {
       recordFailure(`reg:${ip}`);
       res.status(409).json({ error: 'That username is already registered. Choose another callsign.' });
       return;
@@ -476,6 +520,7 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
 
     const { user, accountKeyOnce, profile } = db.createRegisteredUser({
       username: uCheck.value,
+      email: eCheck.value,
       password: pCheck.value,
       policyVersion: POLICY_VERSION,
       policyAcceptedAt,
@@ -495,32 +540,31 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     appendSetCookie(res, buildCookieHeader(req, POLICY_COOKIE_NAME, signedPolicy, 365 * 24 * 60 * 60));
 
     res.status(201).json({
-      user: {
-        userId: user.user_id,
-        username: user.username,
-        isGuest: false,
-        createdAt: user.created_at,
-        sessionVersion: user.session_version,
-        policyVersion: user.policy_version,
-        policyAcceptedAt: user.policy_accepted_at,
-      },
+      user: serializeAuthUser(user, session.session_id),
       accountKeyOnce,
       session: {
         sessionId: session.session_id,
         expiresAt: session.expires_at,
+        deviceLabel: session.device_label,
       },
+      credentialHistory: db.listCredentialHistoryForUser(user.user_id),
       profile,
     });
   });
 
-  // --- 4. Password Login ---
+  // --- 4. Password Login (Email or Username + Password) ---
   router.post('/auth/login', (req, res) => {
     const ip = getClientIp(req);
-    const body = req.body as { username?: unknown; password?: unknown };
-    const usernameRaw = typeof body?.username === 'string' ? body.username.trim() : '';
+    const body = req.body as { identifier?: unknown; username?: unknown; password?: unknown };
+    const identifierRaw =
+      typeof body?.identifier === 'string'
+        ? body.identifier.trim()
+        : typeof body?.username === 'string'
+          ? body.username.trim()
+          : '';
     const passwordRaw = typeof body?.password === 'string' ? body.password : '';
 
-    const rateKey = `login:${ip}:${usernameRaw.toLowerCase()}`;
+    const rateKey = `login:${ip}:${identifierRaw.toLowerCase()}`;
     const rate = checkRate(rateKey);
     if (rate.blocked) {
       res.setHeader('Retry-After', String(rate.retryAfter));
@@ -528,12 +572,12 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
       return;
     }
 
-    if (!usernameRaw || !passwordRaw || passwordRaw.length > 128) {
-      res.status(400).json({ error: 'Username and password are required.' });
+    if (!identifierRaw || !passwordRaw || passwordRaw.length > 128) {
+      res.status(400).json({ error: 'Email or username and password are required.' });
       return;
     }
 
-    const user = db.getUserByUsername(usernameRaw);
+    const user = db.getUserByEmailOrUsername(identifierRaw);
     if (
       !user ||
       user.is_guest === 1 ||
@@ -541,12 +585,11 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
       !verifySecretScrypt(passwordRaw, user.password_salt, user.password_hash)
     ) {
       recordFailure(rateKey);
-      res.status(401).json({ error: 'Invalid username or password.' });
+      res.status(401).json({ error: 'Invalid email/username or password.' });
       return;
     }
 
     clearFailures(rateKey);
-    // Record policy renewal if user had cookie acceptance for current policy
     const policyStatus = getPolicyStatus(req, user);
     if (policyStatus.accepted && user.policy_version !== POLICY_VERSION && policyStatus.acceptedAt) {
       db.recordPolicyAcceptanceForUser(user.user_id, POLICY_VERSION, policyStatus.acceptedAt);
@@ -563,48 +606,67 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     setSessionCookie(req, res, rawToken, REGISTERED_SESSION_TTL_MS);
 
     res.json({
-      user: {
-        userId: updatedUser.user_id,
-        username: updatedUser.username,
-        isGuest: false,
-        createdAt: updatedUser.created_at,
-        sessionVersion: updatedUser.session_version,
-        policyVersion: updatedUser.policy_version,
-        policyAcceptedAt: updatedUser.policy_accepted_at,
-      },
+      authenticated: true,
+      user: serializeAuthUser(updatedUser, session.session_id),
       session: {
         sessionId: session.session_id,
         expiresAt: session.expires_at,
+        deviceLabel: session.device_label,
       },
+      activeSessions: db.listActiveSessionsForUser(updatedUser.user_id, session.session_id),
+      credentialHistory: db.listCredentialHistoryForUser(updatedUser.user_id),
+      achievements: db.listAchievementsForUser(updatedUser.user_id),
       profile: db.getProfile(updatedUser.user_id),
       policy: getPolicyStatus(req, updatedUser),
+      cookieProtection: {
+        httpOnly: true,
+        secureOverHttps: isHttpsRequest(req),
+        sameSite: isHttpsRequest(req) ? 'None; Partitioned' : 'Lax',
+      },
     });
   });
 
-  // --- 5. 256-Digit Cryptographic Account-Key Login ---
+  // --- 5. 256-Digit Cryptographic Account-Credential Login ---
   router.post('/auth/login-key', (req, res) => {
     const ip = getClientIp(req);
     const rateKey = `keylogin:${ip}`;
     const rate = checkRate(rateKey);
     if (rate.blocked) {
       res.setHeader('Retry-After', String(rate.retryAfter));
-      res.status(429).json({ error: `Too many failed key attempts. Try again in ${rate.retryAfter}s.` });
+      res.status(429).json({ error: `Too many failed credential attempts. Try again in ${rate.retryAfter}s.` });
       return;
     }
 
-    const body = req.body as { accountKey?: unknown };
+    const body = req.body as { identifier?: unknown; username?: unknown; accountKey?: unknown };
+    const identifierRaw =
+      typeof body?.identifier === 'string'
+        ? body.identifier.trim()
+        : typeof body?.username === 'string'
+          ? body.username.trim()
+          : '';
     const cleanKey = typeof body?.accountKey === 'string' ? body.accountKey.replace(/\s+/g, '') : '';
     if (!isValid256DigitAccountKey(cleanKey)) {
       recordFailure(rateKey);
-      res.status(400).json({ error: 'Account Key must contain exactly 256 decimal digits (0–9).' });
+      res.status(400).json({ error: 'Account Credential must contain exactly 256 decimal digits (0–9).' });
       return;
     }
 
     const user = db.getUserByAccountKey(cleanKey);
     if (!user || user.is_guest === 1 || user.account_status !== 'active') {
       recordFailure(rateKey);
-      res.status(401).json({ error: 'Invalid 256-digit Account Key.' });
+      res.status(401).json({ error: 'Invalid 256-digit cryptographic account credential.' });
       return;
+    }
+
+    if (identifierRaw.length > 0) {
+      const idLower = identifierRaw.toLowerCase();
+      const matchesUsername = user.username.toLowerCase() === idLower;
+      const matchesEmail = Boolean(user.email && user.email.toLowerCase() === idLower);
+      if (!matchesUsername && !matchesEmail) {
+        recordFailure(rateKey);
+        res.status(401).json({ error: 'Username/email does not match this 256-digit account credential.' });
+        return;
+      }
     }
 
     clearFailures(rateKey);
@@ -618,25 +680,27 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     setSessionCookie(req, res, rawToken, REGISTERED_SESSION_TTL_MS);
 
     res.json({
-      user: {
-        userId: user.user_id,
-        username: user.username,
-        isGuest: false,
-        createdAt: user.created_at,
-        sessionVersion: user.session_version,
-        policyVersion: user.policy_version,
-        policyAcceptedAt: user.policy_accepted_at,
-      },
+      authenticated: true,
+      user: serializeAuthUser(user, session.session_id),
       session: {
         sessionId: session.session_id,
         expiresAt: session.expires_at,
+        deviceLabel: session.device_label,
       },
+      activeSessions: db.listActiveSessionsForUser(user.user_id, session.session_id),
+      credentialHistory: db.listCredentialHistoryForUser(user.user_id),
+      achievements: db.listAchievementsForUser(user.user_id),
       profile: db.getProfile(user.user_id),
       policy: getPolicyStatus(req, user),
+      cookieProtection: {
+        httpOnly: true,
+        secureOverHttps: isHttpsRequest(req),
+        sameSite: isHttpsRequest(req) ? 'None; Partitioned' : 'Lax',
+      },
     });
   });
 
-  // --- 6. Secure Password Recovery (via verified username + 256-digit account key) ---
+  // --- 6. Secure Password Recovery (Email/Username + 256-digit credential) ---
   router.post('/auth/recover-password', (req, res) => {
     const ip = getClientIp(req);
     const rateKey = `recover:${ip}`;
@@ -647,18 +711,28 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
       return;
     }
 
-    const body = req.body as { username?: unknown; accountKey?: unknown; newPassword?: unknown };
-    const usernameRaw = typeof body?.username === 'string' ? body.username.trim() : '';
+    const body = req.body as {
+      identifier?: unknown;
+      username?: unknown;
+      accountKey?: unknown;
+      newPassword?: unknown;
+    };
+    const identifierRaw =
+      typeof body?.identifier === 'string'
+        ? body.identifier.trim()
+        : typeof body?.username === 'string'
+          ? body.username.trim()
+          : '';
     const cleanKey = typeof body?.accountKey === 'string' ? body.accountKey.replace(/\s+/g, '') : '';
     const pCheck = validatePassword(body?.newPassword);
 
-    if (!usernameRaw) {
-      res.status(400).json({ error: 'Username is required.' });
+    if (!identifierRaw) {
+      res.status(400).json({ error: 'Username or Email is required.' });
       return;
     }
     if (!isValid256DigitAccountKey(cleanKey)) {
       recordFailure(rateKey);
-      res.status(400).json({ error: 'Account Key must contain exactly 256 decimal digits.' });
+      res.status(400).json({ error: 'Account Credential must contain exactly 256 decimal digits.' });
       return;
     }
     if (!pCheck.ok) {
@@ -666,7 +740,7 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
       return;
     }
 
-    const user = db.getUserByUsername(usernameRaw);
+    const user = db.getUserByEmailOrUsername(identifierRaw);
     if (
       !user ||
       user.is_guest === 1 ||
@@ -674,7 +748,7 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
       !verifySecretScrypt(cleanKey, user.account_key_salt, user.account_key_hash)
     ) {
       recordFailure(rateKey);
-      res.status(401).json({ error: 'Account verification failed. Username or 256-digit Account Key is incorrect.' });
+      res.status(401).json({ error: 'Account verification failed. Email/Username or 256-digit credential is incorrect.' });
       return;
     }
 
@@ -694,15 +768,11 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     res.json({
       recovered: true,
       sessionsRevoked: true,
-      user: {
-        userId: updatedUser.user_id,
-        username: updatedUser.username,
-        isGuest: false,
-        sessionVersion: updatedUser.session_version,
-      },
+      user: serializeAuthUser(updatedUser, session.session_id),
       session: {
         sessionId: session.session_id,
         expiresAt: session.expires_at,
+        deviceLabel: session.device_label,
       },
     });
   });
@@ -723,17 +793,23 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     });
     setSessionCookie(req, res, rawToken, GUEST_SESSION_TTL_MS);
     res.status(201).json({
-      user: {
-        userId: user.user_id,
-        username: user.username,
-        isGuest: true,
-        createdAt: user.created_at,
-        sessionVersion: user.session_version,
-        policyVersion: user.policy_version,
-        policyAcceptedAt: user.policy_accepted_at,
+      authenticated: true,
+      user: serializeAuthUser(user, session.session_id),
+      session: {
+        sessionId: session.session_id,
+        expiresAt: session.expires_at,
+        deviceLabel: session.device_label,
       },
-      session: { sessionId: session.session_id, expiresAt: session.expires_at },
+      activeSessions: db.listActiveSessionsForUser(user.user_id, session.session_id),
+      credentialHistory: [],
+      achievements: [],
       profile,
+      policy: getPolicyStatus(req, user),
+      cookieProtection: {
+        httpOnly: true,
+        secureOverHttps: isHttpsRequest(req),
+        sameSite: isHttpsRequest(req) ? 'None; Partitioned' : 'Lax',
+      },
     });
   });
 
@@ -758,15 +834,23 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     });
     setSessionCookie(req, res, rawToken, GUEST_SESSION_TTL_MS);
     res.json({
-      user: {
-        userId: user.user_id,
-        username: user.username,
-        isGuest: true,
-        createdAt: user.created_at,
-        sessionVersion: user.session_version,
+      authenticated: true,
+      user: serializeAuthUser(user, session.session_id),
+      session: {
+        sessionId: session.session_id,
+        expiresAt: session.expires_at,
+        deviceLabel: session.device_label,
       },
-      session: { sessionId: session.session_id, expiresAt: session.expires_at },
+      activeSessions: db.listActiveSessionsForUser(user.user_id, session.session_id),
+      credentialHistory: [],
+      achievements: [],
       profile,
+      policy: getPolicyStatus(req, user),
+      cookieProtection: {
+        httpOnly: true,
+        secureOverHttps: isHttpsRequest(req),
+        sameSite: isHttpsRequest(req) ? 'None; Partitioned' : 'Lax',
+      },
     });
   });
 
@@ -777,6 +861,7 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
       return;
     }
     const body = req.body as {
+      email?: unknown;
       username?: unknown;
       password?: unknown;
       confirmGuestTransfer?: unknown;
@@ -784,6 +869,11 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     };
     if (body?.confirmGuestTransfer !== true) {
       res.status(400).json({ error: 'Explicit confirmation is required before upgrading guest progress.' });
+      return;
+    }
+    const eCheck = validateEmail(body?.email);
+    if (!eCheck.ok) {
+      res.status(400).json({ error: eCheck.error });
       return;
     }
     const uCheck = validateUsername(body?.username);
@@ -796,6 +886,10 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
       res.status(400).json({ error: pCheck.error });
       return;
     }
+    if (db.getUserByEmail(eCheck.value)) {
+      res.status(409).json({ error: 'An account with this email address is already registered.' });
+      return;
+    }
     if (db.getUserByUsername(uCheck.value)) {
       res.status(409).json({ error: 'That username is already registered.' });
       return;
@@ -806,6 +900,7 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     const { user, accountKeyOnce, profile } = db.upgradeGuestToRegistered({
       guestUserId: ctx.user.user_id,
       username: uCheck.value,
+      email: eCheck.value,
       password: pCheck.value,
       transferGuestSaves: body?.transferProgress !== false,
       policyVersion: POLICY_VERSION,
@@ -823,30 +918,35 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
 
     res.status(201).json({
       upgraded: true,
-      user: {
-        userId: user.user_id,
-        username: user.username,
-        isGuest: false,
-        createdAt: user.created_at,
-        sessionVersion: user.session_version,
-        policyVersion: user.policy_version,
-        policyAcceptedAt: user.policy_accepted_at,
-      },
+      user: serializeAuthUser(user, session.session_id),
       accountKeyOnce,
-      session: { sessionId: session.session_id, expiresAt: session.expires_at },
+      session: {
+        sessionId: session.session_id,
+        expiresAt: session.expires_at,
+        deviceLabel: session.device_label,
+      },
+      credentialHistory: db.listCredentialHistoryForUser(user.user_id),
       profile,
     });
   });
 
   // --- 8. Sensitive Account Operations (Reauthentication Required) ---
+  router.post('/auth/confirm-credential-backup', requireRegistered, (req, res) => {
+    const ctx = (req as Request & { authCtx: AuthenticatedContext }).authCtx;
+    const confirmedAt = db.confirmCredentialBackup(ctx.user.user_id);
+    res.json({ confirmedAt });
+  });
+
   router.post('/auth/rotate-key', requireRegistered, (req, res) => {
     const ctx = (req as Request & { authCtx: AuthenticatedContext }).authCtx;
     const body = req.body as { currentPassword?: unknown; currentAccountKey?: unknown };
     if (!verifyReauthCredential(ctx.user, body)) {
-      res.status(403).json({ error: 'Reauthentication required. Provide your current password or 256-digit Account Key.' });
+      res.status(403).json({
+        error: 'Reauthentication required. Provide your current password or 256-digit Account Credential.',
+      });
       return;
     }
-    const accountKeyOnce = db.rotateAccountKey(ctx.user.user_id);
+    const { accountKeyOnce, credentialVersion, rotatedAt } = db.rotateAccountKey(ctx.user.user_id);
     const rotated = db.rotateSession(ctx.session.session_id, getDeviceLabel(req), REGISTERED_SESSION_TTL_MS);
     if (rotated) {
       setSessionCookie(req, res, rotated.rawToken, REGISTERED_SESSION_TTL_MS);
@@ -854,7 +954,16 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     res.json({
       rotated: true,
       accountKeyOnce,
-      session: rotated ? { sessionId: rotated.session.session_id, expiresAt: rotated.session.expires_at } : null,
+      credentialVersion,
+      rotatedAt,
+      credentialHistory: db.listCredentialHistoryForUser(ctx.user.user_id),
+      session: rotated
+        ? {
+            sessionId: rotated.session.session_id,
+            expiresAt: rotated.session.expires_at,
+            deviceLabel: rotated.session.device_label,
+          }
+        : null,
     });
   });
 
@@ -862,7 +971,9 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     const ctx = (req as Request & { authCtx: AuthenticatedContext }).authCtx;
     const body = req.body as { currentPassword?: unknown; currentAccountKey?: unknown; newPassword?: unknown };
     if (!verifyReauthCredential(ctx.user, body)) {
-      res.status(403).json({ error: 'Reauthentication required. Provide your current password or 256-digit Account Key.' });
+      res.status(403).json({
+        error: 'Reauthentication required. Provide your current password or 256-digit Account Credential.',
+      });
       return;
     }
     const pCheck = validatePassword(body?.newPassword);
@@ -883,7 +994,11 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
     res.json({
       updated: true,
       sessionVersion: updatedUser.session_version,
-      session: { sessionId: session.session_id, expiresAt: session.expires_at },
+      session: {
+        sessionId: session.session_id,
+        expiresAt: session.expires_at,
+        deviceLabel: session.device_label,
+      },
     });
   });
 
@@ -976,8 +1091,12 @@ export function createAuthRouter(db: AuthDatabase, signingKey: Buffer): Router {
       return;
     }
     res.json({
+      user: serializeAuthUser(ctx.user, ctx.session.session_id),
       profile,
       activeSessions: db.listActiveSessionsForUser(ctx.user.user_id, ctx.session.session_id),
+      credentialHistory:
+        ctx.user.is_guest === 1 ? [] : db.listCredentialHistoryForUser(ctx.user.user_id),
+      achievements: db.listAchievementsForUser(ctx.user.user_id),
     });
   });
 
